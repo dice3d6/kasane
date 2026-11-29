@@ -99,6 +99,8 @@ struct Opt {
     style: Option<&'static Style>,
     /// 細さの下限（スタイルが決める。なければ既定）
     min_r: Option<f64>,
+    /// 細長さの下限（スタイルが決める。なければ 1 = 縛らない。GDR-FIT-008）
+    elong: f64,
     /// 明示したか（スタイルの値より優先する）
     set: Set,
     layers: Option<String>,
@@ -130,16 +132,19 @@ struct Style {
     pow: Option<f64>,
     /// 細さの下限（楕円・長方形の半径。三角形の高さはその 2 倍）
     min_r: Option<f64>,
+    /// 細長さの下限（GDR-FIT-008）
+    elong: Option<f64>,
 }
 
-const STYLES: [Style; 7] = [
-    Style { name: "poster", kinds: "ellipse", n: 4500, alpha: 1.0, colors: Some(6), batch: None, size: None, pow: None, min_r: Some(3.0) },
-    Style { name: "woodcut", kinds: "triangle", n: 4500, alpha: 1.0, colors: Some(3), batch: None, size: None, pow: None, min_r: Some(1.0) },
-    Style { name: "lowpoly", kinds: "triangle", n: 600, alpha: 1.0, colors: None, batch: None, size: None, pow: Some(3.0), min_r: None },
-    Style { name: "mosaic", kinds: "rect", n: 800, alpha: 1.0, colors: None, batch: None, size: None, pow: Some(3.0), min_r: None },
-    Style { name: "abstract", kinds: "ellipse", n: 225, alpha: 0.5, colors: None, batch: Some(1), size: None, pow: Some(2.0), min_r: None },
-    Style { name: "icon", kinds: "ellipse,triangle", n: 900, alpha: 1.0, colors: Some(4), batch: None, size: None, pow: None, min_r: Some(3.0) },
-    Style { name: "placeholder", kinds: "ellipse", n: 60, alpha: 0.5, colors: None, batch: Some(1), size: Some(64.0), pow: None, min_r: None },
+const STYLES: [Style; 8] = [
+    Style { name: "poster", kinds: "ellipse", n: 4500, alpha: 1.0, colors: Some(6), batch: None, size: None, pow: None, min_r: Some(3.0), elong: None },
+    Style { name: "woodcut", kinds: "triangle", n: 4500, alpha: 1.0, colors: Some(3), batch: None, size: None, pow: None, min_r: Some(1.0), elong: None },
+    Style { name: "lowpoly", kinds: "triangle", n: 600, alpha: 1.0, colors: None, batch: None, size: None, pow: Some(3.0), min_r: None, elong: None },
+    Style { name: "mosaic", kinds: "rect", n: 800, alpha: 1.0, colors: None, batch: None, size: None, pow: Some(3.0), min_r: None, elong: None },
+    Style { name: "abstract", kinds: "ellipse", n: 225, alpha: 0.5, colors: None, batch: Some(1), size: None, pow: Some(2.0), min_r: None, elong: None },
+    Style { name: "icon", kinds: "ellipse,triangle", n: 900, alpha: 1.0, colors: Some(4), batch: None, size: None, pow: None, min_r: Some(3.0), elong: None },
+    Style { name: "brush", kinds: "ellipse", n: 1500, alpha: 0.8, colors: None, batch: None, size: None, pow: None, min_r: Some(2.5), elong: Some(6.0) },
+    Style { name: "placeholder", kinds: "ellipse", n: 60, alpha: 0.5, colors: None, batch: Some(1), size: Some(64.0), pow: None, min_r: None, elong: None },
 ];
 
 /// パレットのときの細さの下限の既定（スタイルがなければ。GDR-FIT-007）
@@ -221,6 +226,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         palette: None,
         style: None,
         min_r: None,
+        elong: 1.0,
         set: Set::default(),
         layers: None,
         preview: None,
@@ -355,6 +361,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         o.batch = o.batch.or(st.batch);
         o.size = o.size.or(st.size);
         o.min_r = st.min_r;
+        o.elong = st.elong.unwrap_or(1.0);
     }
     if !(o.alpha > 0.0 && o.alpha <= 1.0) {
         return Err("--alpha は 0 より大きく 1 以下です".into());
@@ -710,7 +717,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     }
     let min_r = o.min_r.unwrap_or(if pal.is_empty() { fit::MIN_R } else { PALETTE_MIN_R });
     let min_h = if o.min_r.is_none() && pal.is_empty() { fit::MIN_H } else { 2.0 * min_r };
-    let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, min_r, min_h, ..Params::default() }, palette: pal };
+    let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, min_r, min_h, elong: o.elong, ..Params::default() }, palette: pal };
     let mut cur: Vec<f64> = (0..w * h * 3).map(|i| avg[i % 3]).collect();
     let plan = Plan { shapes: ly.n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
     let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, by_kind: [0; 3], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette, canvas: None };
@@ -972,6 +979,8 @@ mod tests {
         let st = args("a b --style poster -n 100 -a 0.5 --palette ff0000,0000ff").unwrap();
         assert_eq!((st.shapes, st.alpha, st.colors), (100, 0.5, None));
         assert_eq!(args("a b --style placeholder").unwrap().size, Some(64.0));
+        assert_eq!(args("a b --style brush").unwrap().elong, 6.0);
+        assert_eq!(args("a b").unwrap().elong, 1.0);
         assert!(args("a b.svg --quiz q.mov").unwrap_err().contains(".mp4"));
         assert!(args("a b.svg --aspect 9:16").unwrap_err().contains("動画"));
         assert!(args("a b.svg --movie m.mp4 --aspect 9:30").is_err());
