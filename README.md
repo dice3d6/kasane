@@ -2,7 +2,9 @@
 
 画像を、半透明の回転した楕円だけを重ねて近づけ、SVG に書き出すコマンドです。Rust の標準ライブラリだけで書いています（外部の crate はありません）。
 
-図形を 1 枚置くたびに、元の絵との差がいちばん小さくなる楕円（位置・大きさ・向き）を探します。色は形が決まれば計算で決まるので、探すのは形だけです。最初は大きな図形で、だんだん細かい図形になります。
+図形を置くたびに、元の絵との差がいちばん小さくなる楕円（位置・大きさ・向き）を探します。色は形が決まれば計算で決まるので、探すのは形だけです。候補は今の差の大きい所に置き、最初は大きな図形で、すぐに細かい図形になります。重ならない図形は同時に探すので、コアの数だけ速くなります。
+
+既定の設定は、元の絵の模写として見られる画質を目標にしています（長い辺 800px・図形 4 万 5 千枚ほど。Apple M4（10 コア）で 20 秒前後、SVG は 5MB 弱。コアが少ないとそのぶん遅く、1 コアでは数倍かかります）。
 
 ## 作り方
 
@@ -16,23 +18,30 @@ cargo build --release
 # 入力は 24 / 32 bit の非圧縮 BMP（macOS なら sips で変換できます）
 sips -s format bmp in.jpg --out in.bmp
 
-# 図形 2500 枚。500 枚ごとに途中の SVG も書く
-target/release/kasane in.bmp out.svg -n 2500 -e 500
+# 既定（模写の画質）。5000 枚ごとに途中の SVG も書く
+target/release/kasane in.bmp out.svg -e 5000
+
+# 速く粗く試す（0.2 秒ほど・150KB ほど）
+target/release/kasane in.bmp draft.svg -s 220 -n 1500 -k 2 --batch 4
 ```
+
+入力の長い辺が 800 を超えるときは、800 に縮めて評価し、その大きさで書き出します（`-s` で変えられます）。
 
 | オプション | 意味 | 既定 |
 |---|---|---|
-| `-n, --shapes N` | 図形の数 | 1000 |
+| `-n, --shapes N` | 探索する図形の数（重なりで捨てた分だけ、置く数は少し減る） | 45000 |
 | `-e, --every N` | N 枚ごとに途中の SVG も書く（`出力_N.svg`） | なし |
-| `-s, --size N` | 評価に使う大きさ（長い辺の画素）。大きいほど細かく、遅い | 220 |
+| `-s, --size N` | 評価と書き出しの大きさ（長い辺の画素）。大きいほど細かく、遅い | 入力の長い辺と 800 の小さいほう |
 | `-a, --alpha A` | 図形の不透明度 | 0.5 |
-| `-k, --searches K` | 1 枚あたりの探索の数。多いほど良く、遅い | 8 |
-| `--seed N` | 乱数の種（同じ版・同じ環境なら、`-j` によらず同じ結果） | 0 |
+| `-k, --searches K` | 1 枚あたりの探索の数。多いほど良く、遅い | 4 |
+| `--batch M` | 1 回に同時に探す数。重ならないものだけ置く（結果は M に依存する） | 16 |
+| `--pow P` | 図形の大きさの移り方。大きいほど早く細かくなる | 12 |
+| `--seed N` | 乱数の種（同じ版・同じ環境・同じ設定なら、`-j` によらず同じ結果） | 0 |
 | `-j, --threads N` | スレッドの数。結果は変わらず、速さだけが変わる | CPU の数 |
 | `--region FILE` | 描く範囲の多角形。外は描かず、SVG でも切り抜く | 全体 |
 | `--holes FILE` | 穴の多角形。まわりの色で埋めてから描く | なし |
 | `--fill h\|v` | 穴の埋め方（`h`：左右から混ぜる ／ `v`：下から写す） | `h` |
-| `--grow N` | 穴を広げる幅（評価の画素） | 3 |
+| `--grow N` | 穴を広げる幅（評価の画素。`-s` を変えると絵に対する幅も変わる） | 3 |
 
 書き出す SVG の座標は、評価に使う大きさ（`--size`）のものです。
 
@@ -47,15 +56,26 @@ target/release/kasane in.bmp out.svg -n 2500 -e 500
 
 ```sh
 # 背景：人物を穴として、左右から埋める
-kasane in.bmp bg.svg -n 300 --holes fig.txt --fill h --grow 6
+kasane in.bmp bg.svg -n 10000 --holes fig.txt --fill h --grow 20
 # 体：首の上（頭に隠れる所）を下から埋める
-kasane in.bmp body.svg -n 1500 --region body.txt --holes head.txt --fill v
+kasane in.bmp body.svg -n 20000 --region body.txt --holes head.txt --fill v
 # 頭
-kasane in.bmp head.svg -n 2000 --region head.txt
+kasane in.bmp head.svg -n 20000 --region head.txt
 ```
 
 ## 向くもの・向かないもの
 
 - 向く：正面を向いた胸像、地が無地に近い絵。大まかな形と色の面
-- 向かない：細い線や文字、模様の細かい所（細かくするほど図形が増え、時間もかかります）
+- 向かない：細い線や文字、模様の細かい所（既定でもややぼやけます）
 - 層に分けるときの多角形は、絵ごとに手で決める必要があります
+
+## 画質を測る（開発）
+
+```sh
+scripts/mk_photo.sh photo.bmp            # 基準の写真（macOS の壁紙を 800px に）
+python3 scripts/mk_bench.py syn.bmp      # 合成の絵
+target/release/kasane photo.bmp out.svg
+scripts/quality.sh photo.bmp out.svg out.png   # 描いた結果の RMSE / PSNR（out.png に描いた絵）
+```
+
+kasane が最後に出す「評価の中の PSNR」は、縁をぼかさずに数えた値で、描いた結果より数 dB 高く出ます。

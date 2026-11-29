@@ -12,19 +12,19 @@ use std::fmt::Write as _;
 
 const USAGE: &str = "使い方: kasane 入力.bmp 出力.svg [オプション]
 
-  -n, --shapes N     図形の数（既定 1000）
+  -n, --shapes N     探索する図形の数（既定 45000。重なりで捨てた分だけ、置く数は少し減る）
   -e, --every N      N 枚ごとに途中の SVG も書く（出力_N.svg）
   -s, --size N       評価と書き出しの大きさ（長い辺の画素。既定は入力の長い辺と 800 の小さいほう）
   -a, --alpha A      図形の不透明度（既定 0.5）
       --seed N       乱数の種（既定 0。同じ版・同じ環境なら -j によらず同じ結果）
-  -k, --searches K   1 枚あたりの探索の数（既定 8。多いほど良く、遅い）
+  -k, --searches K   1 枚あたりの探索の数（既定 4。多いほど良く、遅い）
       --batch M      1 回に同時に探す数（既定 16。重ならないものだけ置く）
-      --pow P        図形の大きさの移り方（大きいほど早く細かくなる。既定 3）
+      --pow P        図形の大きさの移り方（大きいほど早く細かくなる。既定 12）
   -j, --threads N    スレッドの数（既定 CPU の数。結果は変わらず、速さだけが変わる）
       --region FILE  描く範囲の多角形（外は描かず、SVG でも切り抜く）
       --holes FILE   穴の多角形（まわりの色で埋めてから描く。手前の層に隠れる所）
       --fill h|v     穴の埋め方（h：左右から混ぜる・既定 ／ v：下から写す）
-      --grow N       穴を広げる幅（評価の画素。既定 3）
+      --grow N       穴を広げる幅（評価の画素。既定 3。評価の大きさが変わると効きも変わる）
 
 多角形のファイルは 1 行に 1 つ、元の画像の座標で x y x y …
 入力は 24 / 32 bit の非圧縮 BMP（例: sips -s format bmp in.jpg --out in.bmp）";
@@ -57,14 +57,14 @@ fn parse() -> Result<Opt, String> {
     let mut o = Opt {
         input: String::new(),
         output: String::new(),
-        shapes: 1000,
+        shapes: 45000,
         every: None,
         size: None,
         batch: 16,
-        pow: 3.0,
+        pow: 12.0,
         alpha: 0.5,
         seed: 0,
-        searches: 8,
+        searches: 4,
         threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
         region: None,
         holes: None,
