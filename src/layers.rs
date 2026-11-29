@@ -18,7 +18,7 @@ pub struct Layer {
     pub grow: f64,
     /// 視差の強さ（0〜1）
     pub depth: f64,
-    /// 図形の種類（GDR-FIT-004）
+    /// 図形の種類（GDR-FIT-006）
     pub kinds: Kinds,
     /// 設定の行（`<metadata>` に書く）
     pub line: String,

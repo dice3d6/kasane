@@ -427,7 +427,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     Ok(d)
 }
 
-/// 図形を SVG の要素にする。楕円は <ellipse>、三角形と長方形は <polygon>（GDR-FIT-004）
+/// 図形を SVG の要素にする。楕円は <ellipse>、三角形と長方形は <polygon>（GDR-FIT-006）
 fn shape_svg(b: &Shape) -> String {
     let poly = |p: &[(f64, f64)]| {
         let pts: Vec<String> = p.iter().map(|(x, y)| format!("{x:.1},{y:.1}")).collect();
