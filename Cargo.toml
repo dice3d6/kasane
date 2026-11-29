@@ -1,6 +1,6 @@
 [package]
 name = "kasane"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 description = "画像を、半透明の回転した楕円だけを重ねて近づけ、SVG に書き出す"
 
