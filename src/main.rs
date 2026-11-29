@@ -14,10 +14,12 @@ const USAGE: &str = "使い方: kasane 入力.bmp 出力.svg [オプション]
 
   -n, --shapes N     図形の数（既定 1000）
   -e, --every N      N 枚ごとに途中の SVG も書く（出力_N.svg）
-  -s, --size N       評価に使う大きさ（長い辺の画素。既定 220）
+  -s, --size N       評価と書き出しの大きさ（長い辺の画素。既定は入力の長い辺と 800 の小さいほう）
   -a, --alpha A      図形の不透明度（既定 0.5）
       --seed N       乱数の種（既定 0。同じ版・同じ環境なら -j によらず同じ結果）
   -k, --searches K   1 枚あたりの探索の数（既定 8。多いほど良く、遅い）
+      --batch M      1 回に同時に探す数（既定 16。重ならないものだけ置く）
+      --pow P        図形の大きさの移り方（大きいほど早く細かくなる。既定 3）
   -j, --threads N    スレッドの数（既定 CPU の数。結果は変わらず、速さだけが変わる）
       --region FILE  描く範囲の多角形（外は描かず、SVG でも切り抜く）
       --holes FILE   穴の多角形（まわりの色で埋めてから描く。手前の層に隠れる所）
@@ -32,7 +34,9 @@ struct Opt {
     output: String,
     shapes: usize,
     every: Option<usize>,
-    size: f64,
+    size: Option<f64>,
+    batch: usize,
+    pow: f64,
     alpha: f64,
     seed: u64,
     searches: usize,
@@ -55,7 +59,9 @@ fn parse() -> Result<Opt, String> {
         output: String::new(),
         shapes: 1000,
         every: None,
-        size: 220.0,
+        size: None,
+        batch: 16,
+        pow: 3.0,
         alpha: 0.5,
         seed: 0,
         searches: 8,
@@ -71,7 +77,9 @@ fn parse() -> Result<Opt, String> {
             "-h" | "--help" => return Err(String::new()),
             "-n" | "--shapes" => o.shapes = num(&a, it.next())?,
             "-e" | "--every" => o.every = Some(num(&a, it.next())?),
-            "-s" | "--size" => o.size = num(&a, it.next())?,
+            "-s" | "--size" => o.size = Some(num(&a, it.next())?),
+            "--batch" => o.batch = num(&a, it.next())?,
+            "--pow" => o.pow = num(&a, it.next())?,
             "-a" | "--alpha" => o.alpha = num(&a, it.next())?,
             "--seed" => o.seed = num(&a, it.next())?,
             "-k" | "--searches" => o.searches = num(&a, it.next())?,
@@ -102,8 +110,14 @@ fn parse() -> Result<Opt, String> {
     if o.searches == 0 {
         return Err("--searches は 1 以上です".into());
     }
-    if !(o.size.is_finite() && o.size >= 1.0) {
+    if o.size.is_some_and(|s| !(s.is_finite() && s >= 1.0)) {
         return Err("--size は 1 以上の数です".into());
+    }
+    if o.batch == 0 {
+        return Err("--batch は 1 以上です".into());
+    }
+    if !(o.pow.is_finite() && o.pow > 0.0) {
+        return Err("--pow は 0 より大きい数です".into());
     }
     o.output = pos.pop().unwrap();
     o.input = pos.pop().unwrap();
@@ -130,7 +144,8 @@ fn main() {
 fn run(o: &Opt) -> Result<(), String> {
     let src = bmp::read(&o.input)?;
     // 評価用に縮小（面積平均）
-    let k = o.size / (src.w.max(src.h) as f64);
+    let size = o.size.unwrap_or((src.w.max(src.h) as f64).min(800.0));
+    let k = size / (src.w.max(src.h) as f64);
     let (w, h) = (((src.w as f64 * k) as usize).max(1), ((src.h as f64 * k) as usize).max(1));
     let span = |i: usize, lim: usize| {
         let a = ((i as f64 / k) as usize).min(lim - 1);
@@ -190,9 +205,9 @@ fn run(o: &Opt) -> Result<(), String> {
     let mut count = 0;
     let every = o.every.unwrap_or(o.shapes).max(1);
     let started = std::time::Instant::now();
-    let plan = Plan { shapes: o.shapes, searches: o.searches, threads: o.threads, seed: o.seed, max_r0: o.size / 3.0 };
+    let plan = Plan { shapes: o.shapes, searches: o.searches, threads: o.threads, seed: o.seed, max_r0: size / 3.0, pow: o.pow, batch: o.batch };
 
-    t.run(&mut cur, &plan, |n, best, _| {
+    let st = t.run(&mut cur, &plan, |n, best, _| {
         if let Some(b) = best {
             let e = b.e;
             write!(
@@ -220,7 +235,14 @@ fn run(o: &Opt) -> Result<(), String> {
         }
         Ok(())
     })?;
-    println!("RMSE {:.3}", t.rmse(&cur));
+    let r = t.rmse(&cur);
+    println!(
+        "図形 {}（重なりで捨てた {}）。評価の中の RMSE {:.3} / PSNR {:.2}（描いた結果は scripts/quality.sh で測る）",
+        st.placed,
+        st.discarded,
+        r,
+        20.0 * (255.0 / r.max(1e-9)).log10()
+    );
     Ok(())
 }
 

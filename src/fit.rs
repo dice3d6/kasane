@@ -93,12 +93,96 @@ pub struct Plan {
     pub seed: u64,
     /// 最初の図形の最大の半径（評価の画素）
     pub max_r0: f64,
+    /// 最大の半径の移り方の指数（GDR-FIT-003）
+    pub pow: f64,
+    /// 1 ラウンドで同時に探す数（M）（GDR-PERF-002）
+    pub batch: usize,
 }
 
 impl Plan {
-    /// 図形 n（1 から）の最大の半径。初めは大きく、だんだん細かく
+    /// 探索 n（1 から）の最大の半径。初めは大きく、だんだん細かく
     pub fn max_r(&self, n: usize) -> f64 {
-        (self.max_r0 * (1.0 - n as f64 / self.shapes as f64).powf(1.5)).max(3.0)
+        (self.max_r0 * (1.0 - n as f64 / self.shapes as f64).powf(self.pow)).max(3.0)
+    }
+}
+
+/// 山登りで動かした半径の下限（GDR-FIT-003）
+const MIN_R: f64 = 0.5;
+
+/// 置いた数と、重なりで捨てた数
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stats {
+    pub placed: usize,
+    pub discarded: usize,
+}
+
+/// 楕円の外接の箱 [x0, y0, x1, y1]
+pub fn bbox(e: &Ellipse) -> [f64; 4] {
+    let (si, co) = e.a.sin_cos();
+    let hx = (e.rx * e.rx * co * co + e.ry * e.ry * si * si).sqrt();
+    let hy = (e.rx * e.rx * si * si + e.ry * e.ry * co * co).sqrt();
+    [e.x - hx, e.y - hy, e.x + hx, e.y + hy]
+}
+
+/// 箱が交わるか（接するものも交わるとみなす）
+fn overlap(a: &[f64; 4], b: &[f64; 4]) -> bool {
+    a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}
+
+/// 今の差の二乗の分布（描いてよい画素だけ）。行の中の累積と、行の和の累積を持つ（GDR-FIT-003 §4.3）
+pub struct ErrMap {
+    w: usize,
+    /// 行の中の左からの累積（長さ w*h）
+    cum: Vec<f64>,
+    /// 行の和の累積（長さ h）
+    rows: Vec<f64>,
+}
+
+impl ErrMap {
+    pub fn new(t: &Target, cur: &[f64]) -> Self {
+        let mut em = ErrMap { w: t.w, cum: vec![0.0; t.w * t.h], rows: vec![0.0; t.h] };
+        em.update(t, cur, &vec![true; t.h]);
+        em
+    }
+
+    /// 印の付いた行だけ直し、行の和の累積を作り直す
+    pub fn update(&mut self, t: &Target, cur: &[f64], dirty: &[bool]) {
+        let w = self.w;
+        for y in 0..t.h {
+            if !dirty[y] {
+                continue;
+            }
+            let mut acc = 0.0;
+            for x in 0..w {
+                let i = y * w + x;
+                if t.mask[i] {
+                    for k in 0..3 {
+                        let d = t.px[i * 3 + k] - cur[i * 3 + k];
+                        acc += d * d;
+                    }
+                }
+                self.cum[i] = acc;
+            }
+        }
+        let mut acc = 0.0;
+        for y in 0..t.h {
+            acc += self.cum[y * w + w - 1];
+            self.rows[y] = acc;
+        }
+    }
+
+    /// 差に比例する確率で画素 (x, y) を選ぶ。差の合計が 0 なら None
+    pub fn sample(&self, r: &mut Rng) -> Option<(usize, usize)> {
+        let total = *self.rows.last()?;
+        if !(total > 0.0) {
+            return None;
+        }
+        let v = r.f() * total;
+        let y = self.rows.partition_point(|&q| q <= v).min(self.rows.len() - 1);
+        let base = if y == 0 { 0.0 } else { self.rows[y - 1] };
+        let row = &self.cum[y * self.w..(y + 1) * self.w];
+        let x = row.partition_point(|&q| q <= v - base).min(self.w - 1);
+        Some((x, y))
     }
 }
 
@@ -204,22 +288,21 @@ impl Target {
         Shape { e, color, delta: d }
     }
 
-    fn random(&self, r: &mut Rng, max_r: f64) -> Ellipse {
-        Ellipse {
-            x: r.f() * self.w as f64,
-            y: r.f() * self.h as f64,
-            rx: 1.0 + r.f() * max_r,
-            ry: 1.0 + r.f() * max_r,
-            a: r.f() * PI,
-        }
+    /// 乱択の候補。中心は差の分布から選ぶ（差の合計が 0 なら一様）（GDR-FIT-003）
+    fn random(&self, r: &mut Rng, max_r: f64, em: &ErrMap) -> Ellipse {
+        let (x, y) = match em.sample(r) {
+            Some((px, py)) => (px as f64 + r.f(), py as f64 + r.f()),
+            None => (r.f() * self.w as f64, r.f() * self.h as f64),
+        };
+        Ellipse { x, y, rx: 1.0 + r.f() * max_r, ry: 1.0 + r.f() * max_r, a: r.f() * PI }
     }
 
     /// 1 回の探索（乱択から山登り）。state は乱数の状態
-    pub fn search(&self, cur: &[f64], state: u64, max_r: f64) -> Shape {
+    pub fn search(&self, cur: &[f64], em: &ErrMap, state: u64, max_r: f64) -> Shape {
         let mut r = Rng::new(state);
         let mut best = Shape { e: Ellipse { x: 0., y: 0., rx: 1., ry: 1., a: 0. }, color: [0.; 3], delta: f64::INFINITY };
         for _ in 0..self.params.tries {
-            let t = self.eval(cur, self.random(&mut r, max_r));
+            let t = self.eval(cur, self.random(&mut r, max_r, em));
             if t.delta < best.delta {
                 best = t;
             }
@@ -227,14 +310,16 @@ impl Target {
         let mut miss = 0;
         while miss < self.params.patience {
             let mut e = best.e;
+            // 歩幅は図形の大きさに合わせる（GDR-FIT-003）
             match r.n(3) {
                 0 => {
-                    e.x += r.norm() * 4.0;
-                    e.y += r.norm() * 4.0;
+                    let st = 0.5 + 0.25 * e.rx.max(e.ry);
+                    e.x += r.norm() * st;
+                    e.y += r.norm() * st;
                 }
                 1 => {
-                    e.rx = (e.rx + r.norm() * 3.0).max(1.0);
-                    e.ry = (e.ry + r.norm() * 3.0).max(1.0);
+                    e.rx = (e.rx * (1.0 + 0.2 * r.norm()) + 0.3 * r.norm()).max(MIN_R);
+                    e.ry = (e.ry * (1.0 + 0.2 * r.norm()) + 0.3 * r.norm()).max(MIN_R);
                 }
                 _ => e.a += r.norm() * 0.3,
             }
@@ -249,56 +334,88 @@ impl Target {
         best
     }
 
-    /// 図形 n の探索を K 回行い、(Δ, s) でいちばん良いものを返す。結果はスレッドの数によらない
-    pub fn search_best(&self, cur: &[f64], plan: &Plan, n: usize) -> Option<Shape> {
+    /// 探索の番号 n0..n0+m の候補を、それぞれ K 回の探索から (Δ, s) で選ぶ（GDR-PERF-002）。
+    /// M×K 個の探索をスレッドに分ける。結果はスレッドの数によらない
+    fn search_round(&self, cur: &[f64], em: &ErrMap, plan: &Plan, n0: usize, m: usize) -> Vec<Option<Shape>> {
         let k = plan.searches.max(1);
-        let max_r = plan.max_r(n);
+        let jobs = m * k;
         let next = AtomicUsize::new(0);
         let work = || {
-            let mut best: Option<(Shape, usize)> = None;
+            let mut out: Vec<(usize, usize, Shape)> = Vec::new();
             loop {
-                let s = next.fetch_add(1, Ordering::Relaxed);
-                if s >= k {
+                let j = next.fetch_add(1, Ordering::Relaxed);
+                if j >= jobs {
                     break;
                 }
-                let t = self.search(cur, seed_for(plan.seed, n as u64, s as u64), max_r);
-                if better(&t, s, &best) {
-                    best = Some((t, s));
-                }
+                let (i, s) = (j / k, j % k);
+                let n = n0 + i;
+                out.push((i, s, self.search(cur, em, seed_for(plan.seed, n as u64, s as u64), plan.max_r(n))));
             }
-            best
+            out
         };
-        let threads = plan.threads.clamp(1, k);
-        let results: Vec<Option<(Shape, usize)>> = if threads == 1 {
-            vec![work()]
+        let threads = plan.threads.clamp(1, jobs);
+        let results: Vec<(usize, usize, Shape)> = if threads == 1 {
+            work()
         } else {
             std::thread::scope(|sc| {
                 let hs: Vec<_> = (0..threads).map(|_| sc.spawn(work)).collect();
-                hs.into_iter().map(|h| h.join().unwrap()).collect()
+                hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
             })
         };
-        let mut best = None;
-        for (t, s) in results.into_iter().flatten() {
-            if better(&t, s, &best) {
-                best = Some((t, s));
+        let mut best: Vec<Option<(Shape, usize)>> = vec![None; m];
+        for (i, s, t) in results {
+            if better(&t, s, &best[i]) {
+                best[i] = Some((t, s));
             }
         }
-        best.map(|(t, _)| t)
+        best.into_iter().map(|b| b.map(|(t, _)| t)).collect()
     }
 
-    /// 図形を計画どおり置いていく。step(n, 置いた図形, 今の絵) を図形ごとに呼ぶ
-    pub fn run<F>(&self, cur: &mut [f64], plan: &Plan, mut step: F) -> Result<(), String>
+    /// 図形 n の探索を K 回行い、(Δ, s) でいちばん良いものを返す（今の絵の差の分布を使う）
+    #[cfg(test)]
+    pub fn search_best(&self, cur: &[f64], plan: &Plan, n: usize) -> Option<Shape> {
+        let em = ErrMap::new(self, cur);
+        self.search_round(cur, &em, plan, n, 1).pop().flatten()
+    }
+
+    /// 図形を計画どおり置いていく。M 個ずつのラウンドで同時に探し、外接の箱が重ならないものを置く（GDR-PERF-002）。
+    /// step(n, 置いた図形, 今の絵) を探索の番号ごとに（ラウンドの終わりに、番号の順に）呼ぶ
+    pub fn run<F>(&self, cur: &mut [f64], plan: &Plan, mut step: F) -> Result<Stats, String>
     where
         F: FnMut(usize, Option<&Shape>, &[f64]) -> Result<(), String>,
     {
-        for n in 1..=plan.shapes {
-            let best = self.search_best(cur, plan, n).filter(|b| b.delta < 0.0);
-            if let Some(b) = &best {
-                self.apply(cur, b);
+        let mut em = ErrMap::new(self, cur);
+        let mut st = Stats::default();
+        let m = plan.batch.max(1);
+        let mut n0 = 1;
+        while n0 <= plan.shapes {
+            let len = m.min(plan.shapes - n0 + 1);
+            let cands = self.search_round(cur, &em, plan, n0, len);
+            let mut order: Vec<usize> = (0..len).filter(|&i| cands[i].is_some_and(|c| c.delta < 0.0)).collect();
+            order.sort_by(|&a, &b| cands[a].unwrap().delta.total_cmp(&cands[b].unwrap().delta).then(a.cmp(&b)));
+            let mut placed: Vec<Option<Shape>> = vec![None; len];
+            let mut boxes: Vec<[f64; 4]> = Vec::new();
+            let mut rows: Vec<bool> = vec![false; self.h];
+            for i in order {
+                let c = cands[i].unwrap();
+                let bx = bbox(&c.e);
+                if boxes.iter().any(|o| overlap(o, &bx)) {
+                    st.discarded += 1;
+                    continue;
+                }
+                boxes.push(bx);
+                self.apply(cur, &c);
+                self.spans(&c.e, |y, _, _| rows[y] = true);
+                placed[i] = Some(c);
+                st.placed += 1;
             }
-            step(n, best.as_ref(), cur)?;
+            em.update(self, cur, &rows);
+            for (i, p) in placed.iter().enumerate() {
+                step(n0 + i, p.as_ref(), cur)?;
+            }
+            n0 += len;
         }
-        Ok(())
+        Ok(st)
     }
 
     pub fn apply(&self, cur: &mut [f64], s: &Shape) {
@@ -391,8 +508,8 @@ mod tests {
         Ellipse {
             x: r.f() * (w as f64 + 40.0) - 20.0,
             y: r.f() * (h as f64 + 40.0) - 20.0,
-            rx: 1.0 + r.f() * 60.0 * r.f(),
-            ry: 1.0 + r.f() * 60.0 * r.f(),
+            rx: 0.5 + r.f() * 60.0 * r.f() * r.f(),
+            ry: 0.5 + r.f() * 60.0 * r.f() * r.f(),
             a: r.f() * 2.0 * PI,
         }
     }
@@ -462,24 +579,121 @@ mod tests {
         assert_ne!(seed_for(1, 1, 0), seed_for(0, 7634, 80));
     }
 
-    #[test]
-    fn same_result_for_any_threads() {
-        let t = target(60, 45, |x, y, c| ((x * 5 + y * 9 + c * 70) % 256) as f64, 0.5);
-        let shapes = |threads| {
-            let plan = Plan { shapes: 40, searches: 5, threads, seed: 42, max_r0: 20.0 };
-            let mut cur = vec![128.0; 60 * 45 * 3];
-            let mut out = Vec::new();
-            t.run(&mut cur, &plan, |_, s, _| {
+    fn plan(shapes: usize, batch: usize, threads: usize) -> Plan {
+        Plan { shapes, searches: 3, threads, seed: 42, max_r0: 8.0, pow: 3.0, batch }
+    }
+
+    fn run_all(t: &Target, p: &Plan) -> (Vec<Option<Shape>>, Vec<f64>, Stats) {
+        let mut cur = vec![128.0; t.w * t.h * 3];
+        let mut out = Vec::new();
+        let st = t
+            .run(&mut cur, p, |n, s, _| {
+                assert_eq!(n, out.len() + 1);
                 out.push(s.copied());
                 Ok(())
             })
             .unwrap();
-            (out, cur)
-        };
-        let one = shapes(1);
-        assert!(one.0.iter().flatten().count() > 10);
-        for j in [2, 4, 8] {
-            assert_eq!(one, shapes(j), "threads {j}");
+        (out, cur, st)
+    }
+
+    /// 10 画素四方の区画ごとに色がばらばらの絵（図形が局所にとどまる）
+    fn stripes() -> Target {
+        target(160, 120, |x, y, c| (mix(((x / 10) * 100 + y / 10) as u64 * 3 + c as u64) % 256) as f64, 0.5)
+    }
+
+    #[test]
+    fn same_result_for_any_threads() {
+        let t = stripes();
+        for batch in [1, 7] {
+            // 43 は 7 の倍数でない（最後のラウンドは残りの数）
+            let one = run_all(&t, &plan(43, batch, 1));
+            assert_eq!(one.0.len(), 43);
+            assert!(one.0.iter().flatten().count() > 10);
+            for j in [2, 4, 8] {
+                assert_eq!(one, run_all(&t, &plan(43, batch, j)), "batch {batch} threads {j}");
+            }
         }
+    }
+
+    #[test]
+    fn batch_one_is_sequential() {
+        // M = 1 は、1 枚ずつ探して置く動きと同じ
+        let t = stripes();
+        let p = plan(30, 1, 3);
+        let mut cur = vec![128.0; t.w * t.h * 3];
+        let mut seq = Vec::new();
+        for n in 1..=p.shapes {
+            let b = t.search_best(&cur, &p, n).filter(|b| b.delta < 0.0);
+            if let Some(b) = &b {
+                t.apply(&mut cur, b);
+            }
+            seq.push(b);
+        }
+        let got = run_all(&t, &p);
+        assert_eq!((got.0, got.1), (seq, cur));
+    }
+
+    #[test]
+    fn round_deltas_add_up() {
+        // 1 ラウンドで置いた図形の Δ の和は、前後の二乗誤差の差に等しい（重ならなければ独立）
+        let t = stripes();
+        let p = plan(24, 24, 4);
+        let (shapes, cur, st) = run_all(&t, &p);
+        let sse = |c: &[f64]| c.iter().zip(&t.px).map(|(a, b)| (a - b) * (a - b)).sum::<f64>();
+        let before = sse(&vec![128.0; t.w * t.h * 3]);
+        let sum: f64 = shapes.iter().flatten().map(|s| s.delta).sum();
+        assert!(st.placed > 1);
+        assert!((sse(&cur) - before - sum).abs() <= 1e-9 * before);
+    }
+
+    #[test]
+    fn disjoint_boxes_have_disjoint_pixels() {
+        let t = target(200, 150, |_, _, _| 0.0, 0.5);
+        let mut r = Rng::new(5);
+        for _ in 0..3000 {
+            let (a, b) = (rand_ellipse(&mut r, t.w, t.h), rand_ellipse(&mut r, t.w, t.h));
+            if overlap(&bbox(&a), &bbox(&b)) {
+                continue;
+            }
+            let mut pa = std::collections::HashSet::new();
+            t.each(&a, |i| {
+                pa.insert(i);
+            });
+            t.each(&b, |i| assert!(!pa.contains(&i), "{a:?} {b:?}"));
+        }
+    }
+
+    #[test]
+    fn errmap_update_matches_rebuild() {
+        let t = stripes();
+        let mut cur = vec![100.0; t.w * t.h * 3];
+        let mut em = ErrMap::new(&t, &cur);
+        let mut r = Rng::new(9);
+        for _ in 0..50 {
+            let s = t.eval(&cur, rand_ellipse(&mut r, t.w, t.h));
+            let mut rows = vec![false; t.h];
+            t.apply(&mut cur, &s);
+            t.spans(&s.e, |y, _, _| rows[y] = true);
+            em.update(&t, &cur, &rows);
+        }
+        let fresh = ErrMap::new(&t, &cur);
+        assert_eq!((em.cum, em.rows), (fresh.cum, fresh.rows));
+    }
+
+    #[test]
+    fn errmap_samples_only_where_wrong() {
+        let mut t = target(30, 20, |_, _, _| 50.0, 0.5);
+        // 差があるのは (7, 3) と (20, 15) だけ。(20, 15) は描いてはいけない画素
+        t.px[(3 * 30 + 7) * 3] = 200.0;
+        t.px[(15 * 30 + 20) * 3] = 200.0;
+        t.mask[15 * 30 + 20] = false;
+        let cur = vec![50.0; 30 * 20 * 3];
+        let em = ErrMap::new(&t, &cur);
+        let mut r = Rng::new(1);
+        for _ in 0..200 {
+            assert_eq!(em.sample(&mut r), Some((7, 3)));
+        }
+        let flat = ErrMap::new(&t, &t.px.clone());
+        assert_eq!(flat.sample(&mut r), None);
     }
 }
