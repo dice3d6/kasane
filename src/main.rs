@@ -849,7 +849,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         None => String::new(),
         Some(Area::Polys(ps)) => ps
             .iter()
-            .map(|p| format!(r#"<polygon points="{}"/>"#, p.iter().map(|(x, y)| format!("{:.1},{:.1}", x * k, y * k)).collect::<Vec<_>>().join(" ")))
+            .map(|p| format!(r#"<polygon points="{}"/>"#, p.iter().map(|(x, y)| format!("{},{}", num1(x * k), num1(y * k))).collect::<Vec<_>>().join(" ")))
             .collect(),
         Some(Area::Bits { .. }) => format!(r#"<path d="{}"/>"#, mask::runs_path(&m, w, h)),
     };
@@ -975,19 +975,17 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
 /// 図形を SVG の要素にする。楕円は <ellipse>、三角形と長方形は <polygon>（GDR-FIT-006）
 fn shape_svg(b: &Shape) -> String {
     let poly = |p: &[(f64, f64)]| {
-        let pts: Vec<String> = p.iter().map(|(x, y)| format!("{x:.1},{y:.1}")).collect();
+        let pts: Vec<String> = p.iter().map(|(x, y)| format!("{},{}", num1(*x), num1(*y))).collect();
         format!(r#"<polygon points="{}" fill="{}"/>"#, pts.join(" "), rgb(b.color))
     };
     match &b.e {
         Geom::Ellipse(e) => format!(
-            r#"<ellipse cx="{:.1}" cy="{:.1}" rx="{:.1}" ry="{:.1}" transform="rotate({:.1} {:.1} {:.1})" fill="{}"/>"#,
-            e.x,
-            e.y,
-            e.rx,
-            e.ry,
-            e.a * 180.0 / PI,
-            e.x,
-            e.y,
+            r#"<ellipse rx="{}" ry="{}" transform="translate({} {}) rotate({})" fill="{}"/>"#,
+            num1(e.rx),
+            num1(e.ry),
+            num1(e.x),
+            num1(e.y),
+            num1(e.a * 180.0 / PI),
             rgb(b.color)
         ),
         Geom::Rect(e) => poly(&e.corners()),
@@ -1084,10 +1082,22 @@ fn svg(cm: &Common, work: &Work, layers: &[(&Layer, &Drawn)]) -> String {
     )
 }
 
-/// 色を四捨五入して rgb(…) にする
+/// 色を四捨五入して 16 進にする（3 桁にできれば #rgb。GDR-IO-009）
 fn rgb(c: [f64; 3]) -> String {
     let q = |v: f64| v.round().clamp(0.0, 255.0) as u8;
-    format!("rgb({},{},{})", q(c[0]), q(c[1]), q(c[2]))
+    let v = [q(c[0]), q(c[1]), q(c[2])];
+    if v.iter().all(|x| x >> 4 == x & 15) {
+        format!("#{:x}{:x}{:x}", v[0] & 15, v[1] & 15, v[2] & 15)
+    } else {
+        format!("#{:02x}{:02x}{:02x}", v[0], v[1], v[2])
+    }
+}
+
+/// 数を小数 1 桁に丸めて書き、末尾の `.0` を省く（`-0` は `0`。GDR-IO-009）
+fn num1(v: f64) -> String {
+    let s = format!("{v:.1}");
+    let s = s.strip_suffix(".0").unwrap_or(&s);
+    if s == "-0" { "0".to_string() } else { s.to_string() }
 }
 
 /// 途中の SVG の名前。ファイル名の拡張子の前に _N を入れる（拡張子がなければ末尾に付ける）
@@ -1146,7 +1156,19 @@ mod tests {
 
     #[test]
     fn rgb_rounds() {
-        assert_eq!(rgb([0.4, 0.5, 254.6]), "rgb(0,1,255)");
+        assert_eq!(rgb([0.4, 0.5, 254.6]), "#0001ff");
+        assert_eq!(rgb([255.0, 255.0, 255.0]), "#fff");
+        assert_eq!(rgb([17.0, 34.0, 51.0]), "#123");
+        assert_eq!(rgb([225.0, 195.0, 176.0]), "#e1c3b0");
+        assert_eq!(num1(12.0), "12");
+        assert_eq!(num1(-0.04), "0");
+        assert_eq!(num1(3.25), format!("{:.1}", 3.25));
+        assert_eq!(num1(-7.56), "-7.6");
+        assert_eq!(num1(437.0), "437");
+        let s = Shape { e: Geom::Ellipse(fit::Ellipse { x: 129.2, y: 75.8, rx: 104.9, ry: 437.0, a: 97.9f64.to_radians() }), color: [225.0, 195.0, 176.0], delta: 0.0 };
+        assert_eq!(shape_svg(&s), r##"<ellipse rx="104.9" ry="437" transform="translate(129.2 75.8) rotate(97.9)" fill="#e1c3b0"/>"##);
+        let p = Shape { e: Geom::Tri([(1.0, 2.5), (3.0, 4.0), (5.0, 6.0)]), color: [17.0, 34.0, 51.0], delta: 0.0 };
+        assert_eq!(shape_svg(&p), r##"<polygon points="1,2.5 3,4 5,6" fill="#123"/>"##);
     }
 
     #[test]
