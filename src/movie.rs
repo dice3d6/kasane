@@ -195,6 +195,15 @@ impl<W: Write> Movie<W> {
     }
 }
 
+/// 一時ファイル。範囲を抜けたら（成功でも失敗でも）消す
+pub struct TempFile(pub std::path::PathBuf);
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// 描く前に、変換の道具があるかを確かめる
 pub fn check_tool() -> Result<(), String> {
     check_tool_at(AVCONVERT)
@@ -204,13 +213,13 @@ fn check_tool_at(path: &str) -> Result<(), String> {
     if std::path::Path::new(path).exists() {
         Ok(())
     } else {
-        Err(format!("--movie には macOS の {path} が要ります（見つかりません）"))
+        Err(format!("動画（--movie・--quiz）には macOS の {path} が要ります（見つかりません）"))
     }
 }
 
-/// 一時ファイルの .mov の場所（プロセスの番号入り）
-pub fn temp_path() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("kasane-movie-{}.mov", std::process::id()))
+/// 一時ファイルの .mov の場所（用途とプロセスの番号入り）
+pub fn temp_path(kind: &str) -> TempFile {
+    TempFile(std::env::temp_dir().join(format!("kasane-{kind}-{}.mov", std::process::id())))
 }
 
 /// .mov を avconvert で MP4 にする。成功は「終了コード 0・出力がある・空でない」

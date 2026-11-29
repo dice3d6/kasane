@@ -1,7 +1,7 @@
 //! kasane：画像を、半透明の回転した楕円（既定）・三角形・長方形を重ねて模写し、SVG に書き出す。
 //! 層に分けて動かすために、描く範囲と、埋めてから描く穴（多角形か白黒の絵）を指定できる。
 //! 層の設定ファイルで複数の層を一度に描き、動かして見るプレビューの HTML も書ける。
-//! 精度を段階で選べ（GDR-CLI-001）、制作の過程を MP4 の動画に書ける（GDR-IO-003）。
+//! 精度を段階で選べ（GDR-CLI-001）、制作の過程を MP4 の動画に書ける（GDR-IO-003）。クイズの演出の動画も書ける（GDR-IO-005）。
 
 mod bmp;
 mod fit;
@@ -9,6 +9,7 @@ mod geom;
 mod layers;
 mod mask;
 mod movie;
+mod quiz;
 
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
@@ -38,6 +39,9 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
   -j, --threads N    スレッドの数（既定 CPU の数。結果は変わらず、速さだけが変わる）
       --draft        -q draft の別名（速く粗く試す）
       --movie FILE   制作の過程を MP4 の動画（10 秒ほど）に書く（macOS の avconvert を使う。1 枚で描くときだけ）
+      --quiz FILE    クイズの演出の動画（21 秒ほど。題 → 図形が飛んできて収まる → 白黒から色へ鮮明に → ヒント → 正解は… → 写真へ）
+      --title 文字   クイズの題（既定「これは何でしょう？」）
+      --answer 文字  クイズの答え（最後に写真に重ねる）
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
       --region FILE  描く範囲（多角形か白黒の絵。外は描かず、SVG でも切り抜く）
       --holes FILE   穴（多角形か白黒の絵。まわりの色で埋めてから描く。手前の層に隠れる所）
@@ -68,6 +72,9 @@ struct Opt {
     quality: usize,
     quality_set: Option<&'static str>,
     movie: Option<String>,
+    quiz: Option<String>,
+    title: Option<String>,
+    answer: Option<String>,
     region: Option<String>,
     holes: Option<String>,
     fill: Fill,
@@ -140,6 +147,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         quality: NORMAL,
         quality_set: None,
         movie: None,
+        quiz: None,
+        title: None,
+        answer: None,
         region: None,
         holes: None,
         fill: Fill::Horizontal,
@@ -171,6 +181,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
                 set_quality(&mut o, &v)?;
             }
             "--movie" => o.movie = Some(it.next().ok_or("--movie に値がありません")?),
+            "--quiz" => o.quiz = Some(it.next().ok_or("--quiz に値がありません")?),
+            "--title" => o.title = Some(it.next().ok_or("--title に値がありません")?),
+            "--answer" => o.answer = Some(it.next().ok_or("--answer に値がありません")?),
             "--region" => {
                 o.region = Some(it.next().ok_or("--region に値がありません")?);
                 o.per_layer = true;
@@ -237,6 +250,20 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     }
     if o.preview.is_some() && o.layers.is_none() {
         return Err("--preview は --layers と一緒に使います".into());
+    }
+    if (o.title.is_some() || o.answer.is_some()) && o.quiz.is_none() {
+        return Err("--title・--answer は --quiz と一緒に使います".into());
+    }
+    if let Some(q) = &o.quiz {
+        if !q.to_ascii_lowercase().ends_with(".mp4") {
+            return Err(format!("--quiz は .mp4 のファイルです: {q}"));
+        }
+        if o.layers.is_some() {
+            return Err("--quiz は 1 枚で描くときだけ使えます（--layers と一緒には使えません）".into());
+        }
+        if pos.last().is_some_and(|out| out == q) || o.movie.as_ref() == Some(q) {
+            return Err("--quiz と出力の SVG・--movie が同じ名前です".into());
+        }
     }
     if let Some(m) = &o.movie {
         if !m.to_ascii_lowercase().ends_with(".mp4") {
@@ -331,6 +358,8 @@ struct Drawn {
     rmse: f64,
     /// 動画の結果（--movie のとき）
     movie: Option<Result<(), String>>,
+    /// クイズの動画の結果（--quiz のとき）
+    quiz: Option<Result<(), String>>,
 }
 
 /// 共通の設定
@@ -344,7 +373,7 @@ struct Common<'a> {
 fn run(o: &Opt) -> Result<(), String> {
     let src = bmp::load(&o.input)?;
     let lv = &LEVELS[o.quality];
-    if o.movie.is_some() {
+    if o.movie.is_some() || o.quiz.is_some() {
         movie::check_tool()?;
     }
     let size = o.size.unwrap_or(lv.size.unwrap_or((src.w.max(src.h) as f64).min(800.0)));
@@ -401,6 +430,10 @@ fn run(o: &Opt) -> Result<(), String> {
         if let (Some(res), Some(mp4)) = (&d.movie, &o.movie) {
             res.clone()?;
             say!("→ {mp4}（制作の過程の動画）");
+        }
+        if let (Some(res), Some(mp4)) = (&d.quiz, &o.quiz) {
+            res.clone()?;
+            say!("→ {mp4}（クイズの動画）");
         }
         return Ok(());
     }
@@ -475,20 +508,36 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, ..Params::default() } };
     let mut cur: Vec<f64> = (0..w * h * 3).map(|i| avg[i % 3]).collect();
     let plan = Plan { shapes: ly.n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
-    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, by_kind: [0; 3], discarded: 0, rmse: 0.0, movie: None };
+    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, by_kind: [0; 3], discarded: 0, rmse: 0.0, movie: None, quiz: None };
     let every = o.every.unwrap_or(ly.n).max(1);
     // 動画: コマは一時ファイルの .mov に書く（GDR-IO-003）
-    let tmp = movie::temp_path();
+    let tmp = movie::temp_path("movie");
     let mut mv = match &o.movie {
         None => None,
         Some(_) => {
-            let f = std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+            let f = std::fs::File::create(&tmp.0).map_err(|e| format!("{}: {e}", tmp.0.display()))?;
             Some(movie::Movie::start(std::io::BufWriter::new(f), &cur, w, h, ly.n).map_err(|e| format!("動画: {e}"))?)
         }
     };
+    // クイズ: 文字の絵を先に作り（sips の失敗を早く知る）、置いた図形の並びを持つ（GDR-IO-005）
+    let quiz_texts = match &o.quiz {
+        None => None,
+        Some(_) => {
+            let (fw, fh) = (w.div_ceil(8) * 8, h + h % 2);
+            if (quiz::total_frames(quiz::FLY_K) * fw * fh * 3) as u64 + 8 > u32::MAX as u64 {
+                return Err("--quiz: 動画が大きすぎます（-s を小さくしてください）".into());
+            }
+            Some(quiz::Texts::render(o.title.as_deref().unwrap_or(quiz::DEFAULT_TITLE), o.answer.as_deref(), fw, fh)?)
+        }
+    };
+    let base = cur.clone();
+    let mut placed: Vec<Shape> = Vec::new();
     let st = t.run(&mut cur, &plan, |n, best, now| {
         if let Some(m) = mv.as_mut() {
             m.step(n, now).map_err(|e| format!("動画: {e}"))?;
+        }
+        if let (Some(b), Some(_)) = (best, &quiz_texts) {
+            placed.push(*b);
         }
         if let Some(b) = best {
             d.shapes.push_str(&shape_svg(b));
@@ -509,10 +558,18 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     d.discarded = st.discarded;
     d.rmse = t.rmse(&cur);
     if let (Some(m), Some(mp4)) = (mv, &o.movie) {
-        let res = m.finish().map_err(|e| format!("動画: {e}")).and_then(|_| movie::convert(&tmp, mp4));
+        let res = m.finish().map_err(|e| format!("動画: {e}")).and_then(|_| movie::convert(&tmp.0, mp4));
         d.movie = Some(res);
     }
-    let _ = std::fs::remove_file(&tmp);
+    if let (Some(texts), Some(mp4)) = (&quiz_texts, &o.quiz) {
+        let qtmp = movie::temp_path("quiz");
+        let inp = quiz::Input { t: &t, shapes: &placed, base: &base, photo: &work.px, w, h, seed: o.seed };
+        let res = std::fs::File::create(&qtmp.0)
+            .map_err(|e| format!("{}: {e}", qtmp.0.display()))
+            .and_then(|f| quiz::write(&inp, texts, std::io::BufWriter::new(f)).map(|_| ()).map_err(|e| format!("クイズ: {e}")))
+            .and_then(|_| movie::convert(&qtmp.0, mp4));
+        d.quiz = Some(res);
+    }
     Ok(d)
 }
 
@@ -666,6 +723,11 @@ mod tests {
         assert!(args("a b --preview p.html").unwrap_err().contains("--layers"));
         assert!(args("a b --batch 0").is_err());
         assert!(args("a b --shape 3").unwrap_err().contains("--shapes"));
+        assert!(args("a b.svg --quiz q.mov").unwrap_err().contains(".mp4"));
+        assert!(args("a b.svg --title x").unwrap_err().contains("--quiz"));
+        assert!(args("a b.svg --quiz q.mp4 --movie q.mp4").unwrap_err().contains("同じ名前"));
+        assert!(args("a b.svg --quiz q.mp4 --layers l.txt").unwrap_err().contains("--layers"));
+        assert!(args("a b.svg --quiz q.mp4 --title これは --answer 答え --movie m.mp4").is_ok());
         assert!(args("a b --shapes triangle").unwrap_err().contains("読めません"));
         assert!(args("a b --shapez 3").unwrap_err().contains("--shape"));
         assert!(args("a b --layers l.txt --shape mix").unwrap_err().contains("--shape"));

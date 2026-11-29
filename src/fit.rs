@@ -641,7 +641,11 @@ impl Target {
     }
 
     pub fn apply(&self, cur: &mut [f64], s: &Shape) {
-        let al = self.params.alpha;
+        self.apply_alpha(cur, s, self.params.alpha);
+    }
+
+    /// 不透明度を与えて重ねる（クイズの飛び散る演出。探索では使わない）
+    pub fn apply_alpha(&self, cur: &mut [f64], s: &Shape, al: f64) {
         let mut v = Vec::new();
         self.cover(&s.e, |i, w| v.push((i, w)));
         for (i, w) in v {

@@ -58,6 +58,30 @@ impl Geom {
         }
     }
 
+    /// 図形の中心（楕円・長方形は中心、三角形は重心）
+    pub fn center(&self) -> (f64, f64) {
+        match self {
+            Geom::Ellipse(e) | Geom::Rect(e) => (e.x, e.y),
+            Geom::Tri(p) => centroid(p),
+        }
+    }
+
+    /// 平行移動し、中心のまわりに回した形（クイズの動き。GDR-IO-005）
+    pub fn moved(&self, dx: f64, dy: f64, rot: f64) -> Geom {
+        match *self {
+            Geom::Ellipse(e) => Geom::Ellipse(Ellipse { x: e.x + dx, y: e.y + dy, a: e.a + rot, ..e }),
+            Geom::Rect(e) => Geom::Rect(Ellipse { x: e.x + dx, y: e.y + dy, a: e.a + rot, ..e }),
+            Geom::Tri(p) => {
+                let (cx, cy) = centroid(&p);
+                let (si, co) = rot.sin_cos();
+                Geom::Tri(p.map(|(x, y)| {
+                    let (u, v) = (x - cx, y - cy);
+                    (cx + u * co - v * si + dx, cy + u * si + v * co + dy)
+                }))
+            }
+        }
+    }
+
     /// 外接の箱 [x0, y0, x1, y1]
     pub fn bbox(&self) -> [f64; 4] {
         match self {
