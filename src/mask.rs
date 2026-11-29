@@ -123,12 +123,10 @@ pub fn dilate(m: &[bool], w: usize, h: usize, r: i64) -> Vec<bool> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fill {
-    /// 左右の穴でない画素を、距離で混ぜる（背景向き）
+    /// 左右から距離で混ぜる。端の色は端のまわりの小さな窓（縦 ±4・外へ 3 画素）の平均（背景向き。GDR-LAYER-004）
     Horizontal,
     /// 下の穴でない画素を写す（首など、下から伸びるもの向き）
     Vertical,
-    /// 左右から混ぜるが、端の色を端のまわりの小さな窓の平均から取る（筋を弱める。GDR-LAYER-004 で比べる候補）
-    HorizontalWindow,
     /// 範囲の中で穴でない画素から、粗い段から細かい段へなめらかに埋める（押し上げと引き下ろし。GDR-LAYER-004）
     Smooth,
 }
@@ -138,7 +136,6 @@ impl Fill {
         match v {
             "h" => Some(Fill::Horizontal),
             "v" => Some(Fill::Vertical),
-            "hw" => Some(Fill::HorizontalWindow),
             "s" => Some(Fill::Smooth),
             _ => None,
         }
@@ -148,7 +145,6 @@ impl Fill {
         match self {
             Fill::Horizontal => "h",
             Fill::Vertical => "v",
-            Fill::HorizontalWindow => "hw",
             Fill::Smooth => "s",
         }
     }
@@ -237,11 +233,8 @@ pub fn fill_holes(tgt: &mut [f64], hole: &[bool], region: &[bool], w: usize, h: 
         return;
     }
     let orig = tgt.to_vec();
-    // 端の色: hw は端のまわりの窓（縦 ±4・外へ 3 画素）の穴でない画素の平均
+    // 端の色: 端のまわりの窓（縦 ±4・外へ 3 画素）の穴でない画素の平均（行ごとの色のぶれを抑え、横の筋を弱める）
     let edge = |x: usize, y: usize, step: i64| -> [f64; 3] {
-        if dir != Fill::HorizontalWindow {
-            return [orig[(y * w + x) * 3], orig[(y * w + x) * 3 + 1], orig[(y * w + x) * 3 + 2]];
-        }
         let (mut s, mut n) = ([0.0f64; 3], 0.0f64);
         for dy in -4i64..=4 {
             for k in 0..3i64 {
@@ -273,7 +266,7 @@ pub fn fill_holes(tgt: &mut [f64], hole: &[bool], region: &[bool], w: usize, h: 
                     if yy < h { px(yy * w + x) } else { avg }
                 }
                 Fill::Smooth => unreachable!(),
-                Fill::Horizontal | Fill::HorizontalWindow => {
+                Fill::Horizontal => {
                     let mut l = x as i64;
                     while l >= 0 && hole[y * w + l as usize] {
                         l -= 1;
@@ -368,7 +361,7 @@ mod tests {
         fill_holes(&mut t2, &[true; 15], &[true; 15], 5, 3, Fill::Smooth, [7.0, 8.0, 9.0]);
         assert_eq!(&t2[..3], &[7.0, 8.0, 9.0]);
         assert_eq!(Fill::parse("s"), Some(Fill::Smooth));
-        assert_eq!(Fill::parse(Fill::HorizontalWindow.name()), Some(Fill::HorizontalWindow));
+        assert_eq!(Fill::parse(Fill::Horizontal.name()), Some(Fill::Horizontal));
     }
 
     #[test]
@@ -377,5 +370,18 @@ mod tests {
         let mut t = vec![0.0, 0.0, 0.0, 9.0, 9.0, 9.0, 200.0, 200.0, 200.0];
         fill_holes(&mut t, &[false, true, false], &[true; 3], 3, 1, Fill::Horizontal, [0.0; 3]);
         assert_eq!(&t[3..6], &[100.0, 100.0, 100.0]);
+    }
+
+    #[test]
+    fn horizontal_fill_smooths_rows() {
+        // 端の画素が行ごとに 0 と 100 で入れ替わっても、窓の平均を取るので埋めた色の行どうしの差は小さい
+        let (w, h) = (5, 12);
+        let mut t: Vec<f64> = (0..w * h).flat_map(|i| { let v = if (i / w) % 2 == 0 { 0.0 } else { 100.0 }; [v; 3] }).collect();
+        let hole: Vec<bool> = (0..w * h).map(|i| (1..4).contains(&(i % w))).collect();
+        fill_holes(&mut t, &hole, &vec![true; w * h], w, h, Fill::Horizontal, [0.0; 3]);
+        for y in 4..8 {
+            let (a, b) = (t[(y * w + 2) * 3], t[((y + 1) * w + 2) * 3]);
+            assert!((a - b).abs() < 20.0, "{y} {a} {b}");
+        }
     }
 }
