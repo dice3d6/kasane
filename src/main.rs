@@ -4,6 +4,7 @@
 //! 精度を段階で選べ（GDR-CLI-001）、制作の過程を MP4 の動画に書ける（GDR-IO-003）。クイズの演出の動画も書ける（GDR-IO-005）。
 
 mod bmp;
+mod anim;
 mod camera;
 mod fit;
 mod geom;
@@ -44,6 +45,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --quiz FILE    クイズの演出の動画（21 秒ほど。題 → 図形が飛んできて収まる → 白黒から色へ鮮明に → ヒント → 正解は… → 写真へ）
       --aspect 幅:高さ 動画の画面の比（例 9:16・1:1・4:5。余白はぼかした絵で埋める。既定は絵の形）
       --camera FILE  層の奥行きで横に流れ、ゆっくり寄るカメラの動画（8 秒ほど。--layers と一緒に使う）
+      --anim FILE    層の動き（層の設定の move=blink・nod）の動画（6 秒。--layers と一緒に使う）
       --title 文字   クイズの題（既定「これは何でしょう？」）
       --answer 文字  クイズの答え（最後に写真に重ねる）
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
@@ -84,6 +86,7 @@ struct Opt {
     aspect: Option<(usize, usize)>,
     /// 層のカメラの動画（GDR-IO-007）
     camera: Option<String>,
+    anim: Option<String>,
     /// プレビューをスクロールで動かす（GDR-LAYER-003）
     scroll: bool,
     quiz: Option<String>,
@@ -213,6 +216,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         movie: None,
         aspect: None,
         camera: None,
+        anim: None,
         scroll: false,
         quiz: None,
         title: None,
@@ -288,6 +292,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
                 }
             }
             "--camera" => o.camera = Some(it.next().ok_or("--camera に値がありません")?),
+            "--anim" => o.anim = Some(it.next().ok_or("--anim に値がありません")?),
             "--aspect" => {
                 let v = it.next().ok_or("--aspect に値がありません（例 9:16）")?;
                 let bad = || format!("--aspect は 幅:高さ（例 9:16・1:1・4:5。比は 1:3〜3:1）です: {v}");
@@ -407,8 +412,19 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             return Err("--camera と出力の SVG・--preview が同じ名前です".into());
         }
     }
-    if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() {
-        return Err("--aspect は動画（--movie・--quiz・--camera）と一緒に使います".into());
+    if let Some(c) = &o.anim {
+        if !c.to_ascii_lowercase().ends_with(".mp4") {
+            return Err(format!("--anim は .mp4 のファイルです: {c}"));
+        }
+        if o.layers.is_none() {
+            return Err("--anim は --layers と一緒に使います".into());
+        }
+        if pos.last().is_some_and(|out| out == c) || o.preview.as_ref() == Some(c) || o.camera.as_ref() == Some(c) {
+            return Err("--anim と出力の SVG・--preview・--camera が同じ名前です".into());
+        }
+    }
+    if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() && o.anim.is_none() {
+        return Err("--aspect は動画（--movie・--quiz・--camera・--anim）と一緒に使います".into());
     }
     if (o.title.is_some() || o.answer.is_some()) && o.quiz.is_none() {
         return Err("--title・--answer は --quiz と一緒に使います".into());
@@ -536,7 +552,7 @@ struct Common<'a> {
 fn run(o: &Opt) -> Result<(), String> {
     let src = bmp::load(&o.input)?;
     let lv = &LEVELS[o.quality];
-    if o.movie.is_some() || o.quiz.is_some() || o.camera.is_some() {
+    if o.movie.is_some() || o.quiz.is_some() || o.camera.is_some() || o.anim.is_some() {
         movie::check_tool()?;
     }
     let size = o.size.unwrap_or(lv.size.unwrap_or((src.w.max(src.h) as f64).min(800.0)));
@@ -558,6 +574,8 @@ fn run(o: &Opt) -> Result<(), String> {
             kinds: o.kinds,
             colors: o.colors,
             palette: o.palette.clone(),
+            mv: Default::default(),
+            angle: 6.0,
             line: String::new(),
         }],
         Some(f) => {
@@ -633,6 +651,30 @@ fn run(o: &Opt) -> Result<(), String> {
             .and_then(|f| camera::write(&imgs, work.w, work.h, &scr, std::io::BufWriter::new(f)).map(|_| ()).map_err(|e| format!("カメラ: {e}")))
             .and_then(|_| movie::convert(&tmp.0, mp4))?;
         say!("→ {mp4}（カメラの動画）");
+    }
+    if let Some(mp4) = &o.anim {
+        // 層の動きの動画: まばたき・うなずき（GDR-ANIM-001）
+        let scr = movie::Screen::new(work.w, work.h, o.aspect);
+        if (anim::FRAMES * scr.fw * scr.fh * 3) as u64 + 8 > u32::MAX as u64 {
+            return Err("--anim: 動画が大きすぎます（-s を小さくしてください）".into());
+        }
+        if drawn.iter().all(|(l, _)| l.mv == anim::Move::None) {
+            say!("どの層にも move がないので、動きません（層の設定に move=blink・move=nod を書く）");
+        }
+        let imgs: Vec<camera::LayerImg> = drawn
+            .iter()
+            .map(|(l, d)| {
+                let (c, m) = d.canvas.as_ref().unwrap();
+                camera::prepare(c, m, work.w, work.h, l.depth)
+            })
+            .collect();
+        let moves: Vec<(anim::Move, f64)> = drawn.iter().map(|(l, _)| (l.mv, l.angle)).collect();
+        let tmp = movie::temp_path("anim");
+        std::fs::File::create(&tmp.0)
+            .map_err(|e| format!("{}: {e}", tmp.0.display()))
+            .and_then(|f| anim::write(&imgs, &moves, work.w, work.h, &scr, std::io::BufWriter::new(f)).map(|_| ()).map_err(|e| format!("動き: {e}")))
+            .and_then(|_| movie::convert(&tmp.0, mp4))?;
+        say!("→ {mp4}（動きの動画）");
     }
     if let Some(p) = &o.preview && o.scroll {
         let srcs: Vec<(f64, String)> = drawn.iter().map(|(_, d)| (d.depth, rel_path(p, &layer_name(&o.output, &d.name)))).collect();
@@ -770,7 +812,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     })?;
     d.discarded = st.discarded;
     d.rmse = t.rmse(&cur);
-    if o.camera.is_some() {
+    if o.camera.is_some() || o.anim.is_some() {
         d.canvas = Some((cur.clone(), t.mask.clone()));
     }
     if let (Some(m), Some(mp4)) = (mv, &o.movie) {
@@ -992,6 +1034,10 @@ mod tests {
         assert!(args("a b.svg --layers l.txt --preview p.html --preview-mode scroll").unwrap().scroll);
         assert!(args("a b.svg --layers l.txt --camera b.svg").is_err());
         assert!(args("a b.svg --layers l.txt --camera c.mp4 --aspect 9:16").is_ok());
+        assert!(args("a b.svg --anim c.mp4").unwrap_err().contains("--layers"));
+        assert!(args("a b.svg --layers l.txt --anim c.mov").is_err());
+        assert!(args("a b.svg --layers l.txt --anim c.mp4 --camera c.mp4").is_err());
+        assert!(args("a b.svg --layers l.txt --anim c.mp4 --aspect 1:1").is_ok());
         assert!(args("a b.svg --title x").unwrap_err().contains("--quiz"));
         assert!(args("a b.svg --quiz q.mp4 --movie q.mp4").unwrap_err().contains("同じ名前"));
         assert!(args("a b.svg --quiz q.mp4 --layers l.txt").unwrap_err().contains("--layers"));
@@ -1011,7 +1057,7 @@ mod tests {
         let work = shrink(&src, 40.0);
         let cm = Common { o: &o, size: 40.0, batch: 4, searches: 4 };
         let ls = match layers {
-            None => vec![Layer { name: String::new(), n: 30, region: None, holes: None, fill: Fill::Horizontal, grow: 3.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, line: String::new() }],
+            None => vec![Layer { name: String::new(), n: 30, region: None, holes: None, fill: Fill::Horizontal, grow: 3.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() }],
             Some(_) => layers::parse("bg n=20 shape=triangle,rect\nfg--x n=10 depth=1", std::path::Path::new("."), 30, 3.0).unwrap(),
         };
         let t0 = std::time::Instant::now();

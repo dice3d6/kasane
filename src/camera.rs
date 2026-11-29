@@ -18,6 +18,34 @@ pub struct LayerImg {
     pc: Vec<f64>,
     wt: Vec<f64>,
     pub depth: f64,
+    /// 範囲の外接の箱（x0, y0, x1, y1。絵の座標。動きの軸に使う。GDR-ANIM-001）
+    pub bbox: [f64; 4],
+    /// 首: 範囲のいちばん下（箱の高さの下 15%）の画素の重心（うなずきの軸。GDR-ANIM-001）
+    pub neck: (f64, f64),
+}
+
+/// 層の変形（GDR-ANIM-001）。outer: 軸 (px, py) のまわりに、縦の倍率 sy を掛けてから角度 θ 回す。
+/// inner: 高さ cy を軸に縦の倍率を掛ける（まばたき）。点は inner → outer の順に動く
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Xf {
+    pub outer: Option<(f64, f64, f64, f64)>,
+    pub inner: Option<(f64, f64)>,
+}
+
+impl Xf {
+    /// 出力の点 (x, y) に写る、層の点（逆の変換）
+    pub fn inverse(&self, mut x: f64, mut y: f64) -> (f64, f64) {
+        if let Some((px, py, th, sy)) = self.outer {
+            let (dx, dy) = (x - px, y - py);
+            let (c, s) = (th.cos(), th.sin());
+            x = px + c * dx + s * dy;
+            y = py + (-s * dx + c * dy) / sy;
+        }
+        if let Some((cy, sy)) = self.inner {
+            y = cy + (y - cy) / sy;
+        }
+        (x, y)
+    }
 }
 
 /// 層の絵と範囲から、合成の材料を作る。重み = 範囲を 1 画素ぶんぼかしたもの × 範囲（範囲の外は 0）
@@ -42,7 +70,24 @@ pub fn prepare(cur: &[f64], mask: &[bool], w: usize, h: usize, depth: f64) -> La
         }
     }
     let pc = (0..w * h * 3).map(|i| cur[i] * wt[i / 3]).collect();
-    LayerImg { pc, wt, depth }
+    let mut bbox = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for (i, _) in mask.iter().enumerate().filter(|(_, m)| **m) {
+        let (x, y) = ((i % w) as f64, (i / w) as f64);
+        bbox = [bbox[0].min(x), bbox[1].min(y), bbox[2].max(x + 1.0), bbox[3].max(y + 1.0)];
+    }
+    if bbox[0] > bbox[2] {
+        bbox = [0.0, 0.0, w as f64, h as f64];
+    }
+    let low = bbox[3] - 0.15 * (bbox[3] - bbox[1]);
+    let (mut sx, mut n) = (0.0, 0.0);
+    for (i, _) in mask.iter().enumerate().filter(|(_, m)| **m) {
+        if ((i / w) as f64 + 0.5) >= low {
+            sx += (i % w) as f64 + 0.5;
+            n += 1.0;
+        }
+    }
+    let neck = (if n > 0.0 { sx / n } else { (bbox[0] + bbox[2]) / 2.0 }, bbox[3]);
+    LayerImg { pc, wt, depth, bbox, neck }
 }
 
 /// 時刻 f（0〜FRAMES−1）の、depth 1 あたりの横のずらし（絵の幅に対する割合）と、全体の倍率
@@ -55,6 +100,11 @@ pub fn motion(f: usize) -> (f64, f64) {
 
 /// 層を奥から手前へ重ねる。層ごとの横のずらし（画素）と倍率を受け取る（双一次で読む）
 pub fn compose(layers: &[LayerImg], w: usize, h: usize, shifts: &[f64], scales: &[f64]) -> Vec<f64> {
+    compose_xf(layers, w, h, shifts, scales, &vec![Xf::default(); layers.len()])
+}
+
+/// compose に、層ごとの変形（GDR-ANIM-001）を足したもの。変形のない層は compose と同じ値を読む
+pub fn compose_xf(layers: &[LayerImg], w: usize, h: usize, shifts: &[f64], scales: &[f64], xfs: &[Xf]) -> Vec<f64> {
     let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
     let mut out: Vec<f64> = (0..w * h * 3).map(|i| DARK[i % 3]).collect();
     for (li, ly) in layers.iter().enumerate() {
@@ -63,6 +113,17 @@ pub fn compose(layers: &[LayerImg], w: usize, h: usize, shifts: &[f64], scales: 
             let v = cy + (y as f64 + 0.5 - cy) / sc - 0.5;
             for x in 0..w {
                 let u = cx + (x as f64 + 0.5 - cx) / sc - sh - 0.5;
+                let (u, v) = match xfs[li] {
+                    Xf { outer: None, inner: None } => (u, v),
+                    xf => {
+                        let (a, b) = xf.inverse(u + 0.5, v + 0.5);
+                        // 絵の外を読むときは描かない（端の画素を引き延ばさない）
+                        if a < -0.5 || b < -0.5 || a > w as f64 + 0.5 || b > h as f64 + 0.5 {
+                            continue;
+                        }
+                        (a - 0.5, b - 0.5)
+                    }
+                };
                 let (c, wt) = read4(ly, w, h, u, v);
                 if wt <= 0.0 {
                     continue;
@@ -151,6 +212,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn transform_inverse() {
+        // 回して縦につぶした点を逆の変換で戻すと元の点になる
+        let xf = Xf { outer: Some((20.0, 25.0, 0.3, 0.9)), inner: Some((12.0, 0.4)) };
+        let (x0, y0) = (17.0, 11.0);
+        let y1 = 12.0 + (y0 - 12.0) * 0.4;
+        let (dx, dy) = (x0 - 20.0, (y1 - 25.0) * 0.9);
+        let (c, s) = (0.3f64.cos(), 0.3f64.sin());
+        let (x2, y2) = (20.0 + c * dx - s * dy, 25.0 + s * dx + c * dy);
+        let (a, b) = xf.inverse(x2, y2);
+        assert!((a - x0).abs() < 1e-9 && (b - y0).abs() < 1e-9);
+        // 変形のない compose_xf は compose と同じ
+        let (ls, _, _, _) = layers();
+        assert_eq!(compose(&ls, 40, 30, &[1.5, 3.0], &[1.1, 1.1]), compose_xf(&ls, 40, 30, &[1.5, 3.0], &[1.1, 1.1], &[Xf::default(); 2]));
+        assert_eq!(ls[1].bbox, [10.0, 8.0, 25.0, 20.0]);
     }
 
     #[test]

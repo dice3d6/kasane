@@ -23,6 +23,9 @@ pub struct Layer {
     /// パレット（GDR-FIT-007）: 絵から選ぶ色の数か、指定の色
     pub colors: Option<usize>,
     pub palette: Option<Vec<[f64; 3]>>,
+    /// 動き（GDR-ANIM-001）と、うなずきの角度（度。符号で向き。正は時計回り）
+    pub mv: crate::anim::Move,
+    pub angle: f64,
     /// 設定の行（`<metadata>` に書く）
     pub line: String,
 }
@@ -50,7 +53,7 @@ pub fn parse(text: &str, base: &std::path::Path, default_n: usize, default_grow:
         if out.iter().any(|o| o.name == name) {
             return Err(at(format!("層の名前が重なっています: {name}")));
         }
-        let mut ly = Layer { name, n: default_n, region: None, holes: None, fill: Fill::Horizontal, grow: default_grow, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, line: l.to_string() };
+        let mut ly = Layer { name, n: default_n, region: None, holes: None, fill: Fill::Horizontal, grow: default_grow, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: l.to_string() };
         let path = |v: &str| base.join(v).to_string_lossy().into_owned();
         for kv in it {
             let (k, v) = kv.split_once('=').ok_or_else(|| at(format!("キー=値 の形ではありません: {kv}")))?;
@@ -65,7 +68,9 @@ pub fn parse(text: &str, base: &std::path::Path, default_n: usize, default_grow:
                 "colors" => ly.colors = Some(v.parse().ok().filter(|n| (2..=64).contains(n)).ok_or_else(bad)?),
                 "palette" => ly.palette = Some(crate::palette::parse(v).map_err(&at)?),
                 "depth" => ly.depth = v.parse().ok().filter(|d: &f64| (0.0..=1.0).contains(d)).ok_or_else(bad)?,
-                _ => return Err(at(format!("知らないキーです: {k}（n・region・holes・fill・grow・depth・shape・colors・palette）"))),
+                "move" => ly.mv = crate::anim::Move::parse(v).ok_or_else(bad)?,
+                "angle" => ly.angle = v.parse().ok().filter(|a: &f64| *a != 0.0 && a.abs() <= 30.0).ok_or_else(bad)?,
+                _ => return Err(at(format!("知らないキーです: {k}（n・region・holes・fill・grow・depth・shape・colors・palette・move・angle）"))),
             }
         }
         out.push(ly);
