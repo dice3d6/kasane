@@ -19,8 +19,12 @@ cargo install --path .         # どこからでも kasane で呼べるように
 # 入力は BMP・JPEG・PNG・HEIC など（BMP でなければ macOS の sips で変換して読みます）
 kasane in.jpg out.svg
 
-# 速く粗く試す（0.3 秒ほど）
-kasane in.jpg out.svg --draft
+# 精度を段階で選ぶ（draft・low・normal・high・max。既定 normal）
+kasane in.jpg out.svg -q low        # 3 秒ほど
+kasane in.jpg out.svg --draft       # -q draft の別名（1 秒未満）
+
+# 制作の過程を MP4 の動画（11 秒ほど）にも書く
+kasane in.jpg out.svg --movie out.mp4
 
 # 5000 枚ごとに途中の SVG も書く
 kasane in.jpg out.svg -e 5000
@@ -42,7 +46,9 @@ kasane in.jpg out.svg --shape triangle
 | `--pow P` | 図形の大きさの移り方。大きいほど早く細かくなる | 12 |
 | `--seed N` | 乱数の種（同じ版・同じ環境・同じ設定なら、`-j` によらず同じ結果） | 0 |
 | `-j, --threads N` | スレッドの数。結果は変わらず、速さだけが変わる | CPU の数 |
-| `--draft` | 速く粗く試す（大きさ 220・図形の数 1/20・`--batch 4`） | — |
+| `-q, --quality 段階` | 精度の段階（下の表）。`-n` と層の `n` には段階の倍率がかかる | `normal` |
+| `--draft` | `-q draft` の別名 | — |
+| `--movie FILE.mp4` | 制作の過程の動画も書く（下の「動画」） | なし |
 | `--shape 種類` | 図形の種類。`ellipse`・`triangle`・`rect` をカンマで並べる（`mix` は 3 種） | `ellipse` |
 | `--region FILE` | 描く範囲（多角形か白黒の絵）。外は描かず、SVG でも切り抜く | 全体 |
 | `--holes FILE` | 穴（多角形か白黒の絵）。まわりの色で埋めてから描く | なし |
@@ -50,6 +56,30 @@ kasane in.jpg out.svg --shape triangle
 | `--grow N` | 穴を広げる幅（元の絵の画素）。埋める色を輪郭の線から取らないため | 3 |
 | `--layers FILE` | 層の設定ファイル。層を順に描き、1 つの SVG と層ごとの SVG を書く | なし |
 | `--preview FILE` | 層を重ねて動かして見る HTML を書く（`--layers` と一緒に使う） | なし |
+
+## 精度の段階
+
+基準の写真（800×450）・Apple M4（10 コア）での値です。画質は描いた結果の PSNR（`scripts/quality.sh`）。
+
+| 段階 | 大きさ | 図形の数（倍率） | `-k` | `--batch` | 時間 | 画質 | SVG |
+|---|---|---|---|---|---|---|---|
+| `draft` | 220 | 2250（1/20） | 4 | 4 | 0.7 秒 | 26.5dB | 0.2MB |
+| `low` | 入力と 800 の小さいほう | 11250（1/4） | 1 | 16 | 3 秒 | 34.3dB | 1.1MB |
+| `normal`（既定） | 同上 | 45000（1） | 4 | 16 | 24 秒 | 40.5dB | 4.7MB |
+| `high` | 同上 | 90000（2） | 4 | 16 | 40 秒 | 42.5dB | 9.3MB |
+| `max` | 同上 | 135000（3） | 8 | 16 | 2 分 | 44.5dB | 14MB |
+
+- `-s`・`-k`・`--batch` を指定すると、段階の値より優先します。図形の数は、`-n`（と層の設定の `n`）を `normal` での数として読み、段階の倍率をかけます（`-q high -n 1000` は 2000 枚）
+- SVG の `<metadata>` には、倍率をかけた後の値（`n`・`size`・`searches`・`batch`）と `quality` を書きます。同じ SVG を作り直すときは、`-q` を付けずに `-s`・`-n`・`-k`・`--batch` をその値で渡してください
+
+## 動画
+
+`--movie out.mp4` で、図形が重なって絵ができていく過程を MP4（H.264・30 コマ毎秒・11 秒ほど）に書きます。描き終えた後に再生するもので、序盤（大きな図形が置かれていく所）ほどゆっくり見せます。
+
+- macOS に付属の `/usr/bin/avconvert` で作ります（ほかに入れる物はありません）。macOS 以外では使えません
+- 途中で圧縮しない動画を一時ファイルに書きます（既定の大きさで 350MB ほど。終わると消します。途中で止めると残ることがあります）
+- 動画は色を間引くので、SVG より少し粗く見えます。大きさは評価の大きさのまま（`--draft` なら 220px）
+- 1 枚で描くときだけ使えます（`--layers` とは一緒に使えません）。`--movie` を付けても SVG は変わりません
 
 ## 層に分けて動かす
 
@@ -74,7 +104,7 @@ head  n=15000 region=head.txt depth=1
 キーは `n`（図形の数）・`region`・`holes`・`fill`・`grow`（元の絵の画素）・`depth`（視差の強さ 0〜1）・`shape`（図形の種類。層ごとに変えられる）。名前は英字で始まる英数字・`_`・`-` です。
 
 ```sh
-kasane in.jpg out.svg --layers layers.txt --preview out.html --draft   # 下書き
+kasane in.jpg out.svg --layers layers.txt --preview out.html --draft   # 下書き（-q low でも）
 kasane in.jpg out.svg --layers layers.txt --preview out.html           # 仕上げ
 ```
 
