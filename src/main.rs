@@ -509,6 +509,8 @@ struct Work {
     k: f64,
     /// RGB を並べたもの（長さ w*h*3）
     px: Vec<f64>,
+    /// 透明のある絵のとき、評価の画素ごとの不透明（中心の元の画素が不透明。GDR-IO-008）
+    opaque: Option<Vec<bool>>,
 }
 
 /// 絵を、縦横比 w:h に真ん中で切り抜き、w×h に縮める（面積平均。--morph の B。GDR-ANIM-002）
@@ -554,23 +556,47 @@ fn shrink(src: &bmp::Image, size: f64) -> Work {
     let mut px = vec![0.0; w * h * 3];
     for y in 0..h {
         for x in 0..w {
-            let (mut s, mut n) = ([0.0; 3], 0.0);
+            // 透明のある絵は、不透明な元の画素だけを平均する（なければ全部。GDR-IO-008）
             let ((ya, yb), (xa, xb)) = (span(y, src.h), span(x, src.w));
-            for yy in ya..yb {
-                for xx in xa..xb {
-                    let p = src.px[yy * src.w + xx];
-                    for c in 0..3 {
-                        s[c] += p[c];
+            let sum = |only: bool| {
+                let (mut s, mut n) = ([0.0; 3], 0.0);
+                for yy in ya..yb {
+                    for xx in xa..xb {
+                        if only && !src.opaque.as_ref().is_some_and(|o| o[yy * src.w + xx]) {
+                            continue;
+                        }
+                        let p = src.px[yy * src.w + xx];
+                        for c in 0..3 {
+                            s[c] += p[c];
+                        }
+                        n += 1.0;
                     }
-                    n += 1.0;
                 }
+                (s, n)
+            };
+            let (mut s, mut n) = if src.opaque.is_some() { sum(true) } else { ([0.0; 3], 0.0) };
+            // 拡大するとき、範囲に不透明がなくても中心の元の画素が不透明なら、その色（輪郭を黒くしない）
+            let c = ((((y as f64 + 0.5) / k) as usize).min(src.h - 1)) * src.w + (((x as f64 + 0.5) / k) as usize).min(src.w - 1);
+            if n == 0.0 && src.opaque.as_ref().is_some_and(|o| o[c]) {
+                (s, n) = (src.px[c], 1.0);
+            }
+            if n == 0.0 {
+                (s, n) = sum(false);
             }
             for c in 0..3 {
                 px[(y * w + x) * 3 + c] = s[c] / n;
             }
         }
     }
-    Work { ow: src.w, oh: src.h, w, h, k, px }
+    let opaque = src.opaque.as_ref().map(|o| {
+        (0..w * h)
+            .map(|i| {
+                let (cx, cy) = ((((i % w) as f64 + 0.5) / k) as usize, (((i / w) as f64 + 0.5) / k) as usize);
+                o[cy.min(src.h - 1) * src.w + cx.min(src.w - 1)]
+            })
+            .collect()
+    });
+    Work { ow: src.w, oh: src.h, w, h, k, px, opaque }
 }
 
 /// 描いた層 1 つ
@@ -609,7 +635,17 @@ struct Common<'a> {
 }
 
 fn run(o: &Opt) -> Result<(), String> {
-    let src = bmp::load(&o.input)?;
+    let mut src = bmp::load(&o.input)?;
+    if src.opaque.is_some() {
+        if o.morph.is_some() {
+            say!("入力に透明な所がありますが、--morph では透明を見ずに描きます");
+            src.opaque = None;
+        } else if src.opaque.as_ref().is_some_and(|op| !op.contains(&true)) {
+            return Err("入力の絵に不透明な画素がありません（全部が透明です）".into());
+        } else {
+            say!("入力に透明な所があるので、不透明な所だけを描き、SVG の透明な所は透明のままにします");
+        }
+    }
     let lv = &LEVELS[o.quality];
     if o.movie.is_some() || o.quiz.is_some() || o.camera.is_some() || o.anim.is_some() || o.morph.is_some() {
         movie::check_tool()?;
@@ -671,7 +707,7 @@ fn run(o: &Opt) -> Result<(), String> {
         say!("→ {}（描いた結果の画質は scripts/quality.sh で測る）", o.output);
         if let (Some(mp4), Some(to)) = (&o.morph, &o.to) {
             // モーフィング: B を A と同じ大きさ・設定で描き、図形どうしを補間する（GDR-ANIM-002）
-            let wb = Work { px: fit_to(&bmp::load(to)?, work.w, work.h), ow: work.ow, oh: work.oh, w: work.w, h: work.h, k: work.k };
+            let wb = Work { px: fit_to(&bmp::load(to)?, work.w, work.h), ow: work.ow, oh: work.oh, w: work.w, h: work.h, k: work.k, opaque: None };
             let db = draw(&cm, &wb, ly, started)?;
             say!("変わった先 {to}: 図形 {}（重なりで捨てた {}）", db.count, db.discarded);
             let scr = movie::Screen::new(work.w, work.h, o.aspect);
@@ -780,7 +816,8 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     let (region, holes) = (read(&ly.region)?, read(&ly.holes)?);
     // 範囲と穴は元の絵の座標。評価の画素の中心で判定する
     let at = |i: usize| (((i % w) as f64 + 0.5) / k, ((i / w) as f64 + 0.5) / k);
-    let m: Vec<bool> = (0..w * h).map(|i| region.as_ref().is_none_or(|a| a.contains(at(i).0, at(i).1))).collect();
+    // 範囲 かつ 不透明（GDR-IO-008）
+    let m: Vec<bool> = (0..w * h).map(|i| region.as_ref().is_none_or(|a| a.contains(at(i).0, at(i).1)) && work.opaque.as_ref().is_none_or(|o| o[i])).collect();
     let hole0: Vec<bool> = (0..w * h).map(|i| holes.as_ref().is_some_and(|a| a.contains(at(i).0, at(i).1))).collect();
     let hole = mask::dilate(&hole0, w, h, (ly.grow * k).round() as i64);
 
@@ -839,6 +876,12 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     let min_h = if o.min_r.is_none() && pal.is_empty() { fit::MIN_H } else { 2.0 * min_r };
     let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, min_r, min_h, elong: o.elong, ..Params::default() }, palette: pal };
     let mut cur: Vec<f64> = (0..w * h * 3).map(|i| avg[i % 3]).collect();
+    // 透明のある絵: 動画のコマでは透明を表せないので、透明な所は白にする（図形は不透明な所だけに置く。GDR-IO-008）
+    if let Some(op) = &work.opaque {
+        for i in (0..w * h).filter(|&i| !op[i]) {
+            cur[i * 3..i * 3 + 3].copy_from_slice(&[255.0; 3]);
+        }
+    }
     let plan = Plan { shapes: ly.n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
     let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, by_kind: [0; 3], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette, canvas: None, placed: Vec::new() };
     let every = o.every.unwrap_or(ly.n).max(1);
@@ -904,7 +947,14 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     }
     if let (Some(texts), Some(mp4)) = (&quiz_texts, &o.quiz) {
         let qtmp = movie::temp_path("quiz");
-        let inp = quiz::Input { t: &t, shapes: &placed, base: &base, photo: &work.px, w, h, seed: o.seed, scr: screen };
+        // 透明のある絵: 透明な所は写真の代わりに描き終えた絵の色にする（切り替えで色が飛ばない。GDR-IO-008）
+        let mut photo = work.px.clone();
+        if let Some(op) = &work.opaque {
+            for i in (0..w * h).filter(|&i| !op[i]) {
+                photo[i * 3..i * 3 + 3].copy_from_slice(&cur[i * 3..i * 3 + 3]);
+            }
+        }
+        let inp = quiz::Input { t: &t, shapes: &placed, base: &base, photo: &photo, w, h, seed: o.seed, scr: screen };
         let res = std::fs::File::create(&qtmp.0)
             .map_err(|e| format!("{}: {e}", qtmp.0.display()))
             .and_then(|f| quiz::write(&inp, texts, std::io::BufWriter::new(f)).map(|_| ()).map_err(|e| format!("クイズ: {e}")))
@@ -1011,6 +1061,11 @@ fn svg(cm: &Common, work: &Work, layers: &[(&Layer, &Drawn)]) -> String {
             d.shapes
         )
         .unwrap();
+    }
+    // 透明のある絵: 全体を不透明の切り抜きで囲む（GDR-IO-008）
+    if let Some(op) = &work.opaque {
+        write!(defs, r#"<clipPath id="alpha"><path d="{}"/></clipPath>"#, mask::runs_path(op, work.w, work.h)).unwrap();
+        body = format!(r#"<g clip-path="url(#alpha)">{body}</g>"#);
     }
     let defs = if defs.is_empty() { defs } else { format!("<defs>{defs}</defs>") };
     format!(
@@ -1136,9 +1191,31 @@ mod tests {
         assert!(args("a b --layers l.txt --draft --preview p.html -s 300").is_ok());
     }
 
+    #[test]
+    fn transparent_input() {
+        // 透明のある絵: 縮めるとき不透明だけを平均し、描く範囲は不透明、SVG は不透明の切り抜きで囲む（GDR-IO-008）
+        let (w, h) = (8, 4);
+        let px: Vec<[f64; 3]> = (0..w * h).map(|i| if i % w < 4 { [0.0; 3] } else { [200.0, 100.0, 50.0] }).collect();
+        let op: Vec<bool> = (0..w * h).map(|i| i % w >= 3).collect();
+        let src = bmp::Image { w, h, px, opaque: Some(op) };
+        let work = shrink(&src, 4.0);
+        // 評価の画素 (1, 0) は元の x 2〜3（2 は透明・黒、3 は不透明・黒）→ 黒。(2, 0) は元の 4〜5 → 色
+        assert_eq!((work.w, work.h), (4, 2));
+        assert_eq!(work.opaque, Some(vec![false, true, true, true, false, true, true, true]));
+        let o = args("in.png out.svg -n 5").unwrap();
+        let cm = Common { o: &o, size: 4.0, batch: 4, searches: 1 };
+        let ly = Layer { name: String::new(), n: 5, region: None, holes: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
+        let d = draw(&cm, &work, &ly, std::time::Instant::now()).unwrap();
+        let s = svg(&cm, &work, &[(&ly, &d)]);
+        assert!(s.contains(r#"<clipPath id="alpha">"#) && s.contains(r#"<g clip-path="url(#alpha)">"#));
+        // 透明だけの縮め方: 不透明が 1 つもない評価の画素は全部の平均
+        let src2 = bmp::Image { w: 2, h: 1, px: vec![[10.0; 3], [30.0; 3]], opaque: Some(vec![false, false]) };
+        assert_eq!(shrink(&src2, 1.0).px, vec![20.0; 3]);
+    }
+
     /// 小さな絵を描いて SVG を組む
     fn tiny_svg(layers: Option<&str>) -> String {
-        let src = bmp::Image { w: 40, h: 30, px: (0..1200).map(|i| [(i % 40 * 6) as f64, (i / 40 * 8) as f64, 90.0]).collect() };
+        let src = bmp::Image { w: 40, h: 30, px: (0..1200).map(|i| [(i % 40 * 6) as f64, (i / 40 * 8) as f64, 90.0]).collect(), opaque: None };
         let o = args("in/x&y.png out.svg -n 30 --seed 3").unwrap();
         let o = Opt { layers: layers.map(String::from), ..o };
         let work = shrink(&src, 40.0);

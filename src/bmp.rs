@@ -1,10 +1,11 @@
 //! 24 / 32 bit の非圧縮 BMP を読む。BMP でない絵は macOS の sips に BMP への変換を任せる（GDR-IO-001）。
 
-/// 読んだ画像。px は RGB（0〜255）
+/// 読んだ画像。px は RGB（0〜255）。opaque は透明のある絵のときだけ、画素ごとの不透明（α ≥ 128。GDR-IO-008）
 pub struct Image {
     pub w: usize,
     pub h: usize,
     pub px: Vec<[f64; 3]>,
+    pub opaque: Option<Vec<bool>>,
 }
 
 /// 絵を読む。BMP でなければ sips で BMP にしてから読む（向きは sips が直す）
@@ -74,14 +75,20 @@ pub fn parse(b: &[u8]) -> Result<Image, String> {
         return Err("画素のデータが足りません".into());
     }
     let mut px = vec![[0.0; 3]; w * h];
+    let mut al = Vec::new();
     for y in 0..h {
         let row = if top_down { y } else { h - 1 - y };
         for x in 0..w {
             let o = off + row * stride + x * bpp;
             px[y * w + x] = [b[o + 2] as f64, b[o + 1] as f64, b[o] as f64];
+            if bpp == 4 {
+                al.push(b[o + 3]);
+            }
         }
     }
-    Ok(Image { w, h, px })
+    // α は、255 未満と 0 でない値の両方があるときだけ見る（全部 0 は α を使っていない 32 bit の BMP）
+    let opaque = (al.iter().any(|&a| a < 255) && al.iter().any(|&a| a > 0)).then(|| al.iter().map(|&a| a >= 128).collect());
+    Ok(Image { w, h, px, opaque })
 }
 
 /// 32 bit の BMP を RGBA で読む（文字の絵。GDR-IO-005）。α は「圧縮 3 で α のマスクが 0xff000000」のときだけ読み、
@@ -104,6 +111,30 @@ pub fn parse_rgba(b: &[u8]) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
         }
     }
     Ok((im.w, im.h, out))
+}
+
+/// 32 bit（B・G・R・A。圧縮なし）の BMP を書く（テスト用）
+#[cfg(test)]
+pub fn encode32(w: usize, h: usize, px: &[[u8; 4]]) -> Vec<u8> {
+    let mut data = Vec::with_capacity(w * h * 4);
+    for y in (0..h).rev() {
+        for x in 0..w {
+            let [r, g, b, a] = px[y * w + x];
+            data.extend([b, g, r, a]);
+        }
+    }
+    let mut out = b"BM".to_vec();
+    out.extend((54 + data.len() as u32).to_le_bytes());
+    out.extend([0u8; 4]);
+    out.extend(54u32.to_le_bytes());
+    out.extend(40u32.to_le_bytes());
+    out.extend((w as i32).to_le_bytes());
+    out.extend((h as i32).to_le_bytes());
+    out.extend(1u16.to_le_bytes());
+    out.extend(32u16.to_le_bytes());
+    out.extend([0u8; 24]);
+    out.extend(data);
+    out
 }
 
 #[cfg(test)]
@@ -134,6 +165,17 @@ pub fn encode(w: usize, h: i32, px: &[[u8; 3]]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reads_alpha() {
+        // 透明と不透明があれば α ≥ 128 を不透明に。α が全部 0・全部 255 なら見ない
+        let px: Vec<[u8; 4]> = (0..6).map(|i| [i as u8, 0, 0, [0, 127, 128, 255, 255, 10][i]]).collect();
+        let im = parse(&encode32(3, 2, &px)).unwrap();
+        assert_eq!(im.opaque, Some(vec![false, false, true, true, true, false]));
+        assert_eq!(im.px[2], [2.0, 0.0, 0.0]);
+        assert!(parse(&encode32(2, 1, &[[1, 2, 3, 0], [4, 5, 6, 0]])).unwrap().opaque.is_none());
+        assert!(parse(&encode32(2, 1, &[[1, 2, 3, 255], [4, 5, 6, 255]])).unwrap().opaque.is_none());
+    }
+
     use super::*;
 
     #[cfg(target_os = "macos")]
