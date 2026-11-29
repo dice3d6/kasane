@@ -4,6 +4,7 @@
 //! 精度を段階で選べ（GDR-CLI-001）、制作の過程を MP4 の動画に書ける（GDR-IO-003）。クイズの演出の動画も書ける（GDR-IO-005）。
 
 mod bmp;
+mod camera;
 mod fit;
 mod geom;
 mod layers;
@@ -502,6 +503,8 @@ struct Drawn {
     quiz: Option<Result<(), String>>,
     /// 使ったパレット（--palette に渡せる形。なければ空）
     palette: String,
+    /// 描き終えた絵と範囲（--camera のとき。GDR-IO-007）
+    canvas: Option<(Vec<f64>, Vec<bool>)>,
 }
 
 /// 共通の設定
@@ -590,6 +593,29 @@ fn run(o: &Opt) -> Result<(), String> {
         parts.push((d.depth, one));
     }
     say!("→ {}（層ごとの SVG は {}）", o.output, layer_name(&o.output, "名前"));
+    if let Some(mp4) = &o.camera {
+        // カメラの動画: 層を奥から手前へ重ね、奥行きで横に流れ、全体がゆっくり寄る（GDR-IO-007）
+        let scr = movie::Screen::new(work.w, work.h, o.aspect);
+        if ((camera::FRAMES + camera::HOLD) * scr.fw * scr.fh * 3) as u64 + 8 > u32::MAX as u64 {
+            return Err("--camera: 動画が大きすぎます（-s を小さくしてください）".into());
+        }
+        if drawn.iter().all(|(l, _)| l.depth == 0.0) {
+            say!("どの層も depth が 0 なので、カメラは寄るだけになります");
+        }
+        let imgs: Vec<camera::LayerImg> = drawn
+            .iter()
+            .map(|(l, d)| {
+                let (c, m) = d.canvas.as_ref().unwrap();
+                camera::prepare(c, m, work.w, work.h, l.depth)
+            })
+            .collect();
+        let tmp = movie::temp_path("camera");
+        std::fs::File::create(&tmp.0)
+            .map_err(|e| format!("{}: {e}", tmp.0.display()))
+            .and_then(|f| camera::write(&imgs, work.w, work.h, &scr, std::io::BufWriter::new(f)).map(|_| ()).map_err(|e| format!("カメラ: {e}")))
+            .and_then(|_| movie::convert(&tmp.0, mp4))?;
+        say!("→ {mp4}（カメラの動画）");
+    }
     if let Some(p) = &o.preview {
         write_file(p, &layers::preview(&parts, work.ow, work.oh))?;
         say!("→ {p}（ブラウザで開き、マウスを動かす）");
@@ -672,7 +698,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, min_r, min_h, ..Params::default() }, palette: pal };
     let mut cur: Vec<f64> = (0..w * h * 3).map(|i| avg[i % 3]).collect();
     let plan = Plan { shapes: ly.n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
-    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, by_kind: [0; 3], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette };
+    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, by_kind: [0; 3], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette, canvas: None };
     let every = o.every.unwrap_or(ly.n).max(1);
     // 動画の画面（GDR-IO-006）
     let screen = movie::Screen::new(w, h, o.aspect);
@@ -722,6 +748,9 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     })?;
     d.discarded = st.discarded;
     d.rmse = t.rmse(&cur);
+    if o.camera.is_some() {
+        d.canvas = Some((cur.clone(), t.mask.clone()));
+    }
     if let (Some(m), Some(mp4)) = (mv, &o.movie) {
         let res = m.finish().map_err(|e| format!("動画: {e}")).and_then(|_| movie::convert(&tmp.0, mp4));
         d.movie = Some(res);
