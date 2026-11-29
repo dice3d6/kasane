@@ -117,12 +117,13 @@ pub const MIN_H: f64 = 0.5;
 pub struct Stats {
     pub placed: usize,
     pub discarded: usize,
-    /// 差がどこでも STOP_DIFF 以下になって止めたときの、最後の番号（GDR-FIT-009）
+    /// 止めどころ（GDR-FIT-010）で止めたときの、最後の番号
     pub stopped: Option<usize>,
 }
 
-/// 描いてよい画素の差（3 色のどれか）がどこでもこれ以下なら止める（GDR-FIT-009）
-pub const STOP_DIFF: f64 = 2.0;
+/// 止めどころ（GDR-FIT-010）: 評価の RMSE が STOP_RMSE 以下で、描いてよい画素の差（3 色のどれか）がどこでも STOP_DIFF 以下なら止める
+pub const STOP_DIFF: f64 = 8.0;
+pub const STOP_RMSE: f64 = 0.4;
 
 /// 図形の外接の箱 [x0, y0, x1, y1]
 pub fn bbox(g: &Geom) -> [f64; 4] {
@@ -652,8 +653,8 @@ impl Target {
                 step(n0 + i, p.as_ref(), cur)?;
             }
             n0 += len;
-            // 止めどころ: 二乗誤差の合計で先にふるい、どこでも差が STOP_DIFF 以下なら残りを探さない
-            if n0 <= plan.shapes && em.rows.last().is_some_and(|&e| e <= STOP_DIFF * STOP_DIFF * npx * 3.0) && self.max_diff(cur) <= STOP_DIFF {
+            // 止めどころ: 評価の RMSE（二乗誤差の合計）で先にふるい、どこでも差が STOP_DIFF 以下なら残りを探さない
+            if n0 <= plan.shapes && em.rows.last().is_some_and(|&e| e <= STOP_RMSE * STOP_RMSE * npx * 3.0) && self.max_diff(cur) <= STOP_DIFF {
                 st.stopped = Some(n0 - 1);
                 break;
             }
@@ -1007,14 +1008,26 @@ mod tests {
 
     #[test]
     fn stops_when_close_everywhere() {
-        // 2 色の平たい絵は、上限より前に、差がどこでも STOP_DIFF 以下になって止まる（GDR-FIT-009）
+        // 2 色の平たい絵は、上限より前に、評価の RMSE が STOP_RMSE 以下・差がどこでも STOP_DIFF 以下になって止まる（GDR-FIT-010）
         let t = target(30, 20, |x, _, c| if x < 12 { [200.0, 40.0, 40.0][c] } else { [30.0, 90.0, 160.0][c] }, 0.5);
         let mut cur = vec![128.0; 30 * 20 * 3];
         let mut last = 0;
-        let st = t.run(&mut cur, &plan(3000, 4, 2), |n, _, _| { last = n; Ok(()) }).unwrap();
+        // ラウンドの終わりの絵ごとに、条件を満たしたか（最後の番号で見る）
+        let mut met = Vec::new();
+        let st = t
+            .run(&mut cur, &plan(3000, 4, 2), |n, _, now| {
+                last = n;
+                if n % 4 == 0 {
+                    met.push((n, t.max_diff(now) <= STOP_DIFF && t.rmse(now) <= STOP_RMSE));
+                }
+                Ok(())
+            })
+            .unwrap();
         let n = st.stopped.expect("止まらなかった");
         assert!(n < 3000 && last == n, "{n} {last}");
-        assert!(t.max_diff(&cur) <= STOP_DIFF);
+        assert!(t.max_diff(&cur) <= STOP_DIFF && t.rmse(&cur) <= STOP_RMSE);
+        // 止めたラウンドより前のラウンドの終わりでは、条件を満たしていない（止めどころが条件どおり）
+        assert!(met.iter().all(|&(k, ok)| k == n || !ok), "{met:?}");
         // 縞の絵（写真の代わり）は止まらない
         assert!(run_all(&stripes(), &plan(43, 7, 1)).2.stopped.is_none());
     }
