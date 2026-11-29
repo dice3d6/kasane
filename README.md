@@ -34,6 +34,9 @@ kasane in.jpg out.svg --palette 1e1817,b8957b,f2e8d5  # 色を指定する（# �
 # クイズの演出の動画（21 秒ほど）
 kasane in.jpg out.svg --quiz quiz.mp4 --title "この人は誰でしょう？" --answer "正解は〇〇さん"
 
+# SNS 向けに縦長（9:16）・正方形（1:1）・4:5 の動画にする（余白はぼかした絵で埋める）
+kasane in.jpg out.svg --quiz quiz.mp4 --aspect 9:16
+
 # 5000 枚ごとに途中の SVG も書く
 kasane in.jpg out.svg -e 5000
 
@@ -59,6 +62,9 @@ kasane in.jpg out.svg --shape triangle
 | `--movie FILE.mp4` | 制作の過程の動画も書く（下の「動画」） | なし |
 | `--quiz FILE.mp4` | クイズの演出の動画も書く（下の「クイズ」） | なし |
 | `--title 文字` / `--answer 文字` | クイズの題と答え | 「これは何でしょう？」/ なし |
+| `--aspect 幅:高さ` | 動画（`--movie`・`--quiz`・`--camera`）の画面の比（1:3〜3:1）。絵は拡大せず真ん中に置き、余白はぼかした絵で埋める | 絵の形 |
+| `--camera FILE.mp4` | 層の奥行きで横に流れ、ゆっくり寄るカメラの動画（8 秒ほど。`--layers` と一緒に） | なし |
+| `--preview-mode mouse\|scroll` | プレビューの動かし方（下の「層に分けて動かす」） | `mouse` |
 | `--style 名前` | 作風（下の「作風」）。明示したオプションが勝つ | なし |
 | `--colors N` | 絵から N 色（2〜64）を選び、図形の色をその中から選ぶ | なし |
 | `--palette 色,…` | 図形の色を指定の色から選ぶ（`rrggbb` をカンマで並べる） | なし |
@@ -158,7 +164,10 @@ kasane in.jpg out.svg --layers layers.txt --preview out.html --draft   # 下書�
 kasane in.jpg out.svg --layers layers.txt --preview out.html           # 仕上げ
 ```
 
-`out.svg`（全部の層。層ごとに `<g id="名前">`）、`out_名前.svg`（層ごと）、`out.html`（ブラウザで開き、マウスを動かすと層がずれる）を書きます。`--layers` のときは、`-n`・`--region`・`--holes`・`--fill`・`--grow`・`--shape` は層の設定に書きます。
+`out.svg`（全部の層。層ごとに `<g id="名前">`）、`out_名前.svg`（層ごと）、`out.html`（ブラウザで開き、マウスを動かすと層がずれる）を書きます。
+
+- **カメラの動画:** `--camera cam.mp4` で、層の奥行き（`depth`）に応じて層が横に流れ、全体がゆっくり寄る動画（8 秒ほど）を書きます。`--aspect 9:16` も使えます。手前の層をずらすので、穴を埋めた所の筋や、輪郭ぎりぎりの多角形の細い線が見えることがあります（多角形は少し外へ広げてください）
+- **スクロールで動く Web 画像:** `--preview-mode scroll` で、スクロールに合わせて層が上下に動く見本のページを書きます。層の SVG を `<img>` で読むので、貼るものは小さく（2KB ほど）、同じページに何枚でも貼れます。ほかのページに貼るときは、見本のページの「ここから写す」から「ここまで」を写し、層の SVG を HTML から見た同じ場所に置いてください。Web に置くときは図形を減らす（`-q low` など）と軽くなります。層の SVG の `<metadata>` には入力のファイル名が入ります。動きが苦手な人の設定（`prefers-reduced-motion`）では動きません`--layers` のときは、`-n`・`--region`・`--holes`・`--fill`・`--grow`・`--shape` は層の設定に書きます。
 
 ## 図形の種類
 
