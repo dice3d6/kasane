@@ -1,3 +1,7 @@
 /target
 *.bmp
 /out
+
+# Local-only
+CLAUDE.local.md
+PATHS.local.md
