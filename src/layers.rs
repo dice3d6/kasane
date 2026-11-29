@@ -119,9 +119,43 @@ if(q.length==2&&q.every(Number.isFinite))mv(q[0],q[1]);
     )
 }
 
+/// スクロールで層が動き、ページに貼れるプレビュー（GDR-LAYER-003）。層は SVG を `<img>` で読む（src は HTML から見た場所）。
+/// 貼るのは「ここから写す」〜「ここまで」の間。`.kasane` をすべて動かす（id・グローバルの名前を使わない）。
+/// 進み = (箱の中心 − 画面の中心) ÷ 画面の高さ（−1〜1）。層を縦に 進み × depth × 4% ずらす。`#scroll=値` で進みを固定できる
+pub fn preview_scroll(layers: &[(f64, String)], w: usize, h: usize) -> String {
+    let mut imgs = String::new();
+    for (d, src) in layers {
+        imgs.push_str(&format!("<img src=\"{}\" data-d=\"{d}\" alt=\"\">", src.replace('&', "&amp;").replace('"', "&quot;")));
+    }
+    format!(
+        r#"<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>kasane のスクロールの見本</title>
+<style>body{{margin:0;font-family:sans-serif;line-height:1.8;background:#fafafa;color:#222}}.pad{{max-width:40em;margin:0 auto;padding:45vh 16px}}</style>
+<div class="pad"><p>下へスクロールすると、絵の層が奥行きに合わせて動きます。</p></div>
+<!-- kasane: ここから写す -->
+<style>.kasane{{position:relative;width:100%;aspect-ratio:{w}/{h};overflow:hidden}}.kasane img{{position:absolute;inset:0;width:100%;height:100%;will-change:transform;transform:scale(1.1)}}</style>
+<div class="kasane">{imgs}</div>
+<script>(()=>{{const q=matchMedia('(prefers-reduced-motion: reduce)'),m=location.hash.match(/scroll=(-?[0-9.]+)/),fix=m?+m[1]:null;function up(){{for(const b of document.querySelectorAll('.kasane')){{const r=b.getBoundingClientRect();let p=fix!==null?fix:(r.top+r.height/2-innerHeight/2)/innerHeight;p=q.matches?0:Math.max(-1,Math.min(1,p));for(const i of b.querySelectorAll('img'))i.style.transform=`translateY(${{-p*(+i.dataset.d)*4}}%) scale(1.1)`}}}}addEventListener('scroll',()=>requestAnimationFrame(up),{{passive:true}});addEventListener('resize',up);up()}})();</script>
+<!-- kasane: ここまで -->
+<div class="pad"><p>貼るときは「ここから写す」から「ここまで」を写し、層の SVG を同じ場所に置きます。</p></div>
+</html>
+"#
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scroll_preview_is_embeddable() {
+        let h = preview_scroll(&[(0.1, "out_bg.svg".into()), (1.0, "a\"b.svg".into())], 800, 450);
+        assert!(h.contains(r#"<img src="out_bg.svg" data-d="0.1""#) && h.contains("a&quot;b.svg"));
+        assert!(!h.contains(" id=") && h.contains("ここから写す") && h.contains("aspect-ratio:800/450"));
+    }
 
     #[test]
     fn parses_layers() {

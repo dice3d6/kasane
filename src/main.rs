@@ -56,6 +56,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --grow N       穴を広げる幅（元の絵の画素。既定 3）
       --layers FILE  層の設定ファイル。層を順に描き、1 つの SVG と層ごとの SVG を書く
       --preview FILE 層を重ねて動かして見る HTML を書く（--layers と一緒に使う）
+      --preview-mode mouse|scroll  プレビューの動かし方（scroll はスクロールで動き、ページに貼れる形。層の SVG を img で読む）
 
 入力は BMP。ほかの形式（JPEG・PNG・HEIC など）は macOS の sips で変換して読む。
 多角形のファイルは 1 行に 1 つ、元の絵の座標で x y x y …
@@ -83,6 +84,8 @@ struct Opt {
     aspect: Option<(usize, usize)>,
     /// 層のカメラの動画（GDR-IO-007）
     camera: Option<String>,
+    /// プレビューをスクロールで動かす（GDR-LAYER-003）
+    scroll: bool,
     quiz: Option<String>,
     title: Option<String>,
     answer: Option<String>,
@@ -205,6 +208,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         movie: None,
         aspect: None,
         camera: None,
+        scroll: false,
         quiz: None,
         title: None,
         answer: None,
@@ -270,6 +274,13 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             }
             "--movie" => o.movie = Some(it.next().ok_or("--movie に値がありません")?),
             "--quiz" => o.quiz = Some(it.next().ok_or("--quiz に値がありません")?),
+            "--preview-mode" => {
+                o.scroll = match it.next().as_deref() {
+                    Some("mouse") => false,
+                    Some("scroll") => true,
+                    v => return Err(format!("--preview-mode は mouse か scroll です: {v:?}")),
+                }
+            }
             "--camera" => o.camera = Some(it.next().ok_or("--camera に値がありません")?),
             "--aspect" => {
                 let v = it.next().ok_or("--aspect に値がありません（例 9:16）")?;
@@ -377,6 +388,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     }
     if o.preview.is_some() && o.layers.is_none() {
         return Err("--preview は --layers と一緒に使います".into());
+    }
+    if o.scroll && o.preview.is_none() {
+        return Err("--preview-mode は --preview と一緒に使います".into());
     }
     if let Some(c) = &o.camera {
         if !c.to_ascii_lowercase().ends_with(".mp4") {
@@ -616,7 +630,11 @@ fn run(o: &Opt) -> Result<(), String> {
             .and_then(|_| movie::convert(&tmp.0, mp4))?;
         say!("→ {mp4}（カメラの動画）");
     }
-    if let Some(p) = &o.preview {
+    if let Some(p) = &o.preview && o.scroll {
+        let srcs: Vec<(f64, String)> = drawn.iter().map(|(_, d)| (d.depth, rel_path(p, &layer_name(&o.output, &d.name)))).collect();
+        write_file(p, &layers::preview_scroll(&srcs, work.ow, work.oh))?;
+        say!("→ {p}（スクロールで動く見本のページ。「ここから写す」〜「ここまで」を貼り、層の SVG を同じ場所に置く）");
+    } else if let Some(p) = &o.preview {
         write_file(p, &layers::preview(&parts, work.ow, work.oh))?;
         say!("→ {p}（ブラウザで開き、マウスを動かす）");
     }
@@ -885,6 +903,30 @@ fn step_name(output: &str, n: usize) -> String {
     layer_name(output, &n.to_string())
 }
 
+/// HTML（from）から見たファイル（to）の場所。同じ場所ならファイル名だけ。違えば相対の道筋（`../` を使う）
+fn rel_path(from: &str, to: &str) -> String {
+    let dir = |p: &str| {
+        let d = std::path::Path::new(p).parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+        std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf())
+    };
+    let (a, b) = (dir(from), dir(to));
+    let name = base(to);
+    if a == b {
+        return name;
+    }
+    let (ac, bc): (Vec<_>, Vec<_>) = (a.components().collect(), b.components().collect());
+    let common = ac.iter().zip(&bc).take_while(|(x, y)| x == y).count();
+    let mut s = String::new();
+    for _ in common..ac.len() {
+        s.push_str("../");
+    }
+    for c in &bc[common..] {
+        s.push_str(&c.as_os_str().to_string_lossy());
+        s.push('/');
+    }
+    s + &name
+}
+
 /// 層ごとの SVG の名前（出力_名前.svg）
 fn layer_name(output: &str, tag: &str) -> String {
     let p = std::path::Path::new(output);
@@ -939,6 +981,9 @@ mod tests {
         assert!(args("a b.svg --movie m.mp4 --aspect 9:x").is_err());
         assert_eq!(args("a b.svg --movie m.mp4 --aspect 4:5").unwrap().aspect, Some((4, 5)));
         assert!(args("a b.svg --camera c.mp4").unwrap_err().contains("--layers"));
+        assert!(args("a b.svg --layers l.txt --preview-mode scroll").unwrap_err().contains("--preview"));
+        assert!(args("a b.svg --layers l.txt --preview p.html --preview-mode wave").is_err());
+        assert!(args("a b.svg --layers l.txt --preview p.html --preview-mode scroll").unwrap().scroll);
         assert!(args("a b.svg --layers l.txt --camera b.svg").is_err());
         assert!(args("a b.svg --layers l.txt --camera c.mp4 --aspect 9:16").is_ok());
         assert!(args("a b.svg --title x").unwrap_err().contains("--quiz"));
