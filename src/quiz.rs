@@ -3,7 +3,7 @@
 //! 文字は SVG を macOS の sips で背景が透明な BMP にして重ねる。
 
 use crate::fit::{Shape, Target, mix, seed_for};
-use crate::movie::{MovWriter, TempFile, frame};
+use crate::movie::{MovWriter, Screen, TempFile};
 use std::io::Write;
 
 /// 流れの値（コマの数は 30 コマ毎秒）。出来た動画を見て決める（起票の文書 §4.1・§7）
@@ -64,27 +64,36 @@ pub fn font_size(text: &str, fw: usize, fh: usize) -> f64 {
     (fh as f64 * 0.1).min(fw as f64 * 0.9 / units)
 }
 
-/// 文字と半透明の黒の帯の SVG（下に置く）
-pub fn text_svg(text: &str, fw: usize, fh: usize) -> String {
-    let fs = font_size(text, fw, fh);
+/// 文字の帯の上の端: 絵のすぐ下の余白に置く。余白が足りなければ絵の下の端に重ねる（GDR-IO-006）
+pub fn band_top(scr: &Screen, band: f64) -> f64 {
+    let bottom = scr.image_bottom() as f64;
+    if scr.fh as f64 - bottom >= band { bottom } else { bottom - band }
+}
+
+/// 文字と半透明の黒の帯の SVG。文字の大きさは絵の大きさで決める
+pub fn text_svg(text: &str, scr: &Screen) -> String {
+    let (fw, fh) = (scr.fw, scr.fh);
+    let fs = font_size(text, scr.w, scr.h);
     let band = fs * 1.8;
+    let top = band_top(scr, band);
     format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{fw}" height="{fh}" viewBox="0 0 {fw} {fh}"><rect x="0" y="{:.1}" width="{fw}" height="{band:.1}" fill="rgb(0,0,0)" fill-opacity="0.55"/><text x="{:.1}" y="{:.1}" font-family="Hiragino Sans" font-weight="600" font-size="{fs:.1}" fill="rgb(255,255,255)" text-anchor="middle">{}</text></svg>"#,
-        fh as f64 - band,
+        top,
         fw as f64 / 2.0,
-        fh as f64 - band / 2.0 + fs * 0.35,
+        top + band / 2.0 + fs * 0.35,
         esc_text(text)
     )
 }
 
 /// 文字の絵を sips で作る
-pub fn render_text(text: &str, fw: usize, fh: usize) -> Result<Overlay, String> {
+pub fn render_text(text: &str, scr: &Screen) -> Result<Overlay, String> {
+    let (fw, fh) = (scr.fw, scr.fh);
     static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir();
     let svg = TempFile(dir.join(format!("kasane-text-{}-{n}.svg", std::process::id())));
     let bmp = TempFile(dir.join(format!("kasane-text-{}-{n}.bmp", std::process::id())));
-    std::fs::write(&svg.0, text_svg(text, fw, fh)).map_err(|e| format!("{}: {e}", svg.0.display()))?;
+    std::fs::write(&svg.0, text_svg(text, scr)).map_err(|e| format!("{}: {e}", svg.0.display()))?;
     let out = std::process::Command::new("/usr/bin/sips")
         .args(["-s", "format", "bmp"])
         .arg(&svg.0)
@@ -111,12 +120,12 @@ pub struct Texts {
 }
 
 impl Texts {
-    pub fn render(title: &str, answer: Option<&str>, fw: usize, fh: usize) -> Result<Texts, String> {
+    pub fn render(title: &str, answer: Option<&str>, scr: &Screen) -> Result<Texts, String> {
         Ok(Texts {
-            title: render_text(title, fw, fh)?,
-            hints: (1..=HINTS.len()).map(|i| render_text(&format!("ヒント {i}"), fw, fh)).collect::<Result<_, _>>()?,
-            seikai: render_text("正解は…", fw, fh)?,
-            answer: answer.map(|a| render_text(a, fw, fh)).transpose()?,
+            title: render_text(title, scr)?,
+            hints: (1..=HINTS.len()).map(|i| render_text(&format!("ヒント {i}"), scr)).collect::<Result<_, _>>()?,
+            seikai: render_text("正解は…", scr)?,
+            answer: answer.map(|a| render_text(a, scr)).transpose()?,
         })
     }
 }
@@ -166,17 +175,18 @@ pub struct Input<'a> {
     pub w: usize,
     pub h: usize,
     pub seed: u64,
+    pub scr: Screen,
 }
 
 /// クイズの動画のコマを .mov に書く
 pub fn write<W: Write>(inp: &Input, texts: &Texts, out: W) -> std::io::Result<W> {
     let (w, h, t) = (inp.w, inp.h, inp.t);
     let k = FLY_K.min(inp.shapes.len());
-    let (_, fw, fh) = frame(inp.base, w, h);
-    let mut mov = MovWriter::new(out, fw, fh, total_frames(k))?;
+    let scr = inp.scr;
+    let mut mov = MovWriter::new(out, scr.fw, scr.fh, total_frames(k))?;
     let mut emit = |cur: &[f64], s: f64, text: Option<&Overlay>, times: usize| -> std::io::Result<()> {
         let g = gray(cur, s);
-        let (mut f, _, _) = frame(&g, w, h);
+        let mut f = scr.render(&g);
         if let Some(o) = text {
             overlay(&mut f, o);
         }
@@ -289,8 +299,17 @@ mod tests {
             assert!(fs * units <= w as f64 * 0.9 + 1e-9, "{t}");
             assert!(fs <= h as f64 * 0.1 + 1e-9);
         }
-        let s = text_svg("A&B", 80, 40);
+        let s = text_svg("A&B", &Screen::new(80, 40, None));
         assert!(s.contains("A&amp;B") && s.contains(r#"font-weight="600""#) && s.contains(r#"fill="rgb(0,0,0)""#));
+    }
+
+    #[test]
+    fn band_goes_below_the_picture() {
+        // 縦長の画面では絵のすぐ下の余白、余白がなければ絵の下の端に重ねる
+        let s = Screen::new(800, 450, Some((9, 16)));
+        assert_eq!(band_top(&s, 80.0), s.image_bottom() as f64);
+        let s = Screen::new(800, 450, None);
+        assert_eq!(band_top(&s, 80.0), 450.0 - 80.0);
     }
 
     #[test]
@@ -313,7 +332,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn renders_text_with_alpha() {
-        let o = render_text("テスト", 80, 40).unwrap();
+        let o = render_text("テスト", &Screen::new(80, 40, None)).unwrap();
         // 上は透明、下の帯は半透明の黒
         assert_eq!(o.px[0][3], 0);
         let band = o.px[39 * 80 + 2];

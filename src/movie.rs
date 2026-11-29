@@ -151,29 +151,165 @@ pub fn frame(cur: &[f64], w: usize, h: usize) -> (Vec<u8>, usize, usize) {
     (out, fw, fh)
 }
 
+/// 動画の画面（GDR-IO-006）。絵（w×h）を真ん中に置き、余白はぼかした絵で埋める。比の指定がなければ今の frame と同じ
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
+    pub w: usize,
+    pub h: usize,
+    pub fw: usize,
+    pub fh: usize,
+    pub ox: usize,
+    pub oy: usize,
+    aspect: bool,
+}
+
+impl Screen {
+    /// 比 aw:ah の画面は「絵を含むいちばん小さい、その比の四角」。幅は 8 の倍数・高さは偶数（1:1 なら一辺を 8 の倍数）
+    pub fn new(w: usize, h: usize, aspect: Option<(usize, usize)>) -> Screen {
+        let Some((aw, ah)) = aspect else {
+            return Screen { w, h, fw: w.div_ceil(8) * 8, fh: h + h % 2, ox: 0, oy: 0, aspect: false };
+        };
+        let r = aw as f64 / ah as f64;
+        let sw = (w as f64).max(h as f64 * r).ceil() as usize;
+        let sh = (h as f64).max(w as f64 / r).ceil() as usize;
+        let (fw, fh) = if aw == ah {
+            let side = sw.max(sh).div_ceil(8) * 8;
+            (side, side)
+        } else {
+            (sw.div_ceil(8) * 8, sh + sh % 2)
+        };
+        Screen { w, h, fw, fh, ox: (fw - w) / 2, oy: (fh - h) / 2, aspect: true }
+    }
+
+    /// 絵の下の端（画面の座標）
+    pub fn image_bottom(&self) -> usize {
+        self.oy + self.h
+    }
+
+    /// 評価の絵をコマにする
+    pub fn render(&self, cur: &[f64]) -> Vec<u8> {
+        if !self.aspect {
+            return frame(cur, self.w, self.h).0;
+        }
+        let (w, h, fw, fh) = (self.w, self.h, self.fw, self.fh);
+        // 余白: 1/8 に縮め、箱のぼかしを 3 回、画面を覆うように双一次で広げ、0.6 倍に暗くする
+        let (sw, sh) = (w.div_ceil(8).max(1), h.div_ceil(8).max(1));
+        let mut small = vec![0.0f64; sw * sh * 3];
+        let mut cnt = vec![0.0f64; sw * sh];
+        for y in 0..h {
+            for x in 0..w {
+                let j = (y / 8) * sw + x / 8;
+                for k in 0..3 {
+                    small[j * 3 + k] += cur[(y * w + x) * 3 + k];
+                }
+                cnt[j] += 1.0;
+            }
+        }
+        for j in 0..sw * sh {
+            for k in 0..3 {
+                small[j * 3 + k] /= cnt[j].max(1.0);
+            }
+        }
+        let rad = ((0.04 * fw.min(fh) as f64) / 8.0).round().max(1.0) as i64;
+        for _ in 0..3 {
+            small = box_blur(&small, sw, sh, rad);
+        }
+        let scale = (sw as f64 / fw as f64).min(sh as f64 / fh as f64);
+        let (cx, cy) = (sw as f64 / 2.0, sh as f64 / 2.0);
+        let mut out = vec![0u8; fw * fh * 3];
+        for y in 0..fh {
+            for x in 0..fw {
+                let (u, v) = (cx + (x as f64 + 0.5 - fw as f64 / 2.0) * scale - 0.5, cy + (y as f64 + 0.5 - fh as f64 / 2.0) * scale - 0.5);
+                let c = bilinear(&small, sw, sh, u, v);
+                for k in 0..3 {
+                    out[(y * fw + x) * 3 + k] = (c[k] * 0.6).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+        // 余白が 8 画素より小さい辺は、端の列・行を写す
+        let (ex, ey) = (self.ox < 8, self.oy < 8);
+        for y in 0..fh {
+            for x in 0..fw {
+                let in_x = x >= self.ox && x < self.ox + w;
+                let in_y = y >= self.oy && y < self.oy + h;
+                if !((in_x || ex) && (in_y || ey)) {
+                    continue;
+                }
+                let sx = (x as i64 - self.ox as i64).clamp(0, w as i64 - 1) as usize;
+                let sy = (y as i64 - self.oy as i64).clamp(0, h as i64 - 1) as usize;
+                for k in 0..3 {
+                    out[(y * fw + x) * 3 + k] = cur[(sy * w + sx) * 3 + k].round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+        out
+    }
+}
+
+fn box_blur(px: &[f64], w: usize, h: usize, r: i64) -> Vec<f64> {
+    let pass = |src: &[f64], horiz: bool| {
+        let mut out = vec![0.0; src.len()];
+        for y in 0..h {
+            for x in 0..w {
+                let mut s = [0.0; 3];
+                let mut n = 0.0;
+                for d in -r..=r {
+                    let (xx, yy) = if horiz { (x as i64 + d, y as i64) } else { (x as i64, y as i64 + d) };
+                    if xx >= 0 && yy >= 0 && (xx as usize) < w && (yy as usize) < h {
+                        let i = (yy as usize * w + xx as usize) * 3;
+                        for k in 0..3 {
+                            s[k] += src[i + k];
+                        }
+                        n += 1.0;
+                    }
+                }
+                for k in 0..3 {
+                    out[(y * w + x) * 3 + k] = s[k] / n;
+                }
+            }
+        }
+        out
+    };
+    pass(&pass(px, true), false)
+}
+
+/// 双一次で読む（端は切り詰め）
+pub fn bilinear(px: &[f64], w: usize, h: usize, u: f64, v: f64) -> [f64; 3] {
+    let u = u.clamp(0.0, (w - 1) as f64);
+    let v = v.clamp(0.0, (h - 1) as f64);
+    let (x0, y0) = (u.floor() as usize, v.floor() as usize);
+    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+    let (fx, fy) = (u - x0 as f64, v - y0 as f64);
+    let at = |x: usize, y: usize, k: usize| px[(y * w + x) * 3 + k];
+    [0, 1, 2].map(|k| {
+        let a = at(x0, y0, k) * (1.0 - fx) + at(x1, y0, k) * fx;
+        let b = at(x0, y1, k) * (1.0 - fx) + at(x1, y1, k) * fx;
+        a * (1.0 - fy) + b * fy
+    })
+}
+
 /// 動画を作る途中の状態。コマは一時ファイルの .mov に書き、最後に avconvert で MP4 にする
 pub struct Movie<W: Write> {
     mov: MovWriter<W>,
     thr: Vec<usize>,
     next: usize,
     last: Vec<u8>,
-    w: usize,
-    h: usize,
+    scr: Screen,
 }
 
 impl<W: Write> Movie<W> {
     /// cur0 は図形を置く前の絵（コマ 0）
-    pub fn start(out: W, cur0: &[f64], w: usize, h: usize, n: usize) -> std::io::Result<Self> {
-        let (f0, fw, fh) = frame(cur0, w, h);
-        let mut mov = MovWriter::new(out, fw, fh, FRAMES + 1 + HOLD)?;
+    pub fn start(out: W, cur0: &[f64], scr: Screen, n: usize) -> std::io::Result<Self> {
+        let f0 = scr.render(cur0);
+        let mut mov = MovWriter::new(out, scr.fw, scr.fh, FRAMES + 1 + HOLD)?;
         mov.push(&f0)?;
-        Ok(Movie { mov, thr: thresholds(n, FRAMES, POW), next: 1, last: f0, w, h })
+        Ok(Movie { mov, thr: thresholds(n, FRAMES, POW), next: 1, last: f0, scr })
     }
 
     /// 探索の番号 n まで済んだ（cur はラウンドの終わりの絵）。届いたコマをすべて書く（同じ絵をくり返す）
     pub fn step(&mut self, n: usize, cur: &[f64]) -> std::io::Result<()> {
         if self.next <= FRAMES && n >= self.thr[self.next] {
-            self.last = frame(cur, self.w, self.h).0;
+            self.last = self.scr.render(cur);
             while self.next <= FRAMES && n >= self.thr[self.next] {
                 self.mov.push(&self.last)?;
                 self.next += 1;
@@ -268,7 +404,7 @@ mod tests {
         // 8×2 の絵、図形 10 個・ラウンド 4 個ずつ。コマは 331 で、どれも 8×2×3 バイト
         let (w, h, n) = (8, 2, 10);
         let c0 = vec![0.0; w * h * 3];
-        let mut m = Movie::start(Vec::new(), &c0, w, h, n).unwrap();
+        let mut m = Movie::start(Vec::new(), &c0, Screen::new(w, h, None), n).unwrap();
         for r in [4, 8, 10] {
             let cur = vec![r as f64; w * h * 3];
             for i in r - 3.min(r)..=r {
@@ -287,6 +423,31 @@ mod tests {
         assert_eq!(&out[28..28 + frame_bytes], &vec![0u8; frame_bytes][..]);
         let last = 28 + (total - 1) * frame_bytes;
         assert_eq!(&out[last..last + frame_bytes], &vec![10u8; frame_bytes][..]);
+    }
+
+    #[test]
+    fn screen_sizes() {
+        let s = Screen::new(800, 450, Some((9, 16)));
+        assert_eq!((s.fw, s.fh, s.ox, s.oy), (800, 1424, 0, 487));
+        let s = Screen::new(600, 800, Some((9, 16)));
+        assert_eq!((s.fw, s.fh), (600, 1068));
+        let s = Screen::new(450, 800, Some((9, 16)));
+        assert_eq!((s.fw, s.fh, s.ox), (456, 800, 3));
+        let s = Screen::new(220, 123, Some((1, 1)));
+        assert_eq!((s.fw, s.fh), (224, 224));
+        assert_eq!(Screen::new(220, 123, None).fw, 224);
+        // 真ん中に元の絵がそのまま入り、余白は元の絵より暗い
+        let cur: Vec<f64> = (0..40 * 20 * 3).map(|i| (i % 200) as f64).collect();
+        let s = Screen::new(40, 20, Some((1, 1)));
+        let f = s.render(&cur);
+        for y in 0..20 {
+            for x in 0..40 {
+                for k in 0..3 {
+                    assert_eq!(f[((y + s.oy) * s.fw + x + s.ox) * 3 + k], cur[(y * 40 + x) * 3 + k].round() as u8);
+                }
+            }
+        }
+        assert!(f[0] < 120);
     }
 
     #[test]
