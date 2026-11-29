@@ -102,9 +102,20 @@ pub struct Plan {
 impl Plan {
     /// 探索 n（1 から）の最大の半径。初めは大きく、だんだん細かく
     pub fn max_r(&self, n: usize) -> f64 {
-        (self.max_r0 * (1.0 - n as f64 / self.shapes as f64).powf(self.pow)).max(3.0)
+        (self.max_r0 * (1.0 - n as f64 / self.shapes as f64).powf(self.pow)).max(MAX_R_FLOOR)
+    }
+
+    /// 番号 n の s 回目の探索の乱択の数（GDR-FIT-012）: 最大の半径が下の限りに着いた後（後半）は、s ≥ 1 を乱択 LATE_TRIES にする
+    pub fn tries(&self, n: usize, s: usize, tries: usize) -> usize {
+        if s >= 1 && self.max_r(n) <= MAX_R_FLOOR { LATE_TRIES } else { tries }
     }
 }
+
+/// 最大の半径の下の限り（GDR-FIT-003）
+pub const MAX_R_FLOOR: f64 = 3.0;
+
+/// 後半の s ≥ 1 の探索の乱択の数（GDR-FIT-012。差の分布から置いた候補 1 つから山登り）
+pub const LATE_TRIES: usize = 1;
 
 /// 山登りで動かした半径の下限（GDR-FIT-003）
 pub const MIN_R: f64 = 0.5;
@@ -543,10 +554,10 @@ impl Target {
     }
 
     /// 1 回の探索（乱択から山登り）。state は乱数の状態
-    pub fn search(&self, cur: &[f64], em: &ErrMap, state: u64, max_r: f64) -> Shape {
+    pub fn search(&self, cur: &[f64], em: &ErrMap, state: u64, max_r: f64, tries: usize) -> Shape {
         let mut r = Rng::new(state);
         let mut best = Shape { e: Geom::Ellipse(Ellipse { x: 0., y: 0., rx: 1., ry: 1., a: 0. }), color: [0.; 3], delta: f64::INFINITY };
-        for _ in 0..self.params.tries {
+        for _ in 0..tries {
             let t = self.eval(cur, self.random(&mut r, max_r, em));
             if t.delta < best.delta {
                 best = t;
@@ -572,6 +583,8 @@ impl Target {
     /// 探索の番号 n0..n0+m の候補を、それぞれ K 回の探索から (Δ, s) で選ぶ（GDR-PERF-002）。
     /// M×K 個の探索をスレッドに分ける。結果はスレッドの数によらない
     fn search_round(&self, cur: &[f64], em: &ErrMap, plan: &Plan, n0: usize, m: usize) -> Vec<Option<Shape>> {
+        // 三角形を含むときは後半も今のまま（GDR-FIT-012 の追記: 画質が上がらず、時間が延びる）
+        let late_ok = !self.params.kinds.as_slice().contains(&Kind::Triangle);
         let k = plan.searches.max(1);
         let jobs = m * k;
         let next = AtomicUsize::new(0);
@@ -584,7 +597,7 @@ impl Target {
                 }
                 let (i, s) = (j / k, j % k);
                 let n = n0 + i;
-                out.push((i, s, self.search(cur, em, seed_for(plan.seed, n as u64, s as u64), plan.max_r(n))));
+                out.push((i, s, self.search(cur, em, seed_for(plan.seed, n as u64, s as u64), plan.max_r(n), if late_ok { plan.tries(n, s, self.params.tries) } else { self.params.tries })));
             }
             out
         };
@@ -1005,6 +1018,17 @@ mod tests {
                 assert_eq!(one, run_all(&t, &plan(43, batch, j)), "batch {batch} threads {j}");
             }
         }
+    }
+
+    #[test]
+    fn late_searches_use_one_try() {
+        // GDR-FIT-012: 最大の半径が下の限りに着いた後だけ、s ≥ 1 の探索は乱択 LATE_TRIES。前半と s = 0 は今のまま
+        let p = Plan { shapes: 1000, searches: 4, threads: 1, seed: 0, max_r0: 100.0, pow: 2.0, batch: 1 };
+        let late = (1..=1000).find(|&n| p.max_r(n) <= MAX_R_FLOOR).unwrap();
+        assert!(late > 1 && late < 1000);
+        assert_eq!(p.tries(late - 1, 1, 60), 60);
+        assert_eq!(p.tries(late, 0, 60), 60);
+        assert_eq!((p.tries(late, 1, 60), p.tries(1000, 3, 60)), (LATE_TRIES, LATE_TRIES));
     }
 
     #[test]
