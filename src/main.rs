@@ -9,6 +9,7 @@ mod geom;
 mod layers;
 mod mask;
 mod movie;
+mod palette;
 mod quiz;
 
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
@@ -43,6 +44,9 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --title 文字   クイズの題（既定「これは何でしょう？」）
       --answer 文字  クイズの答え（最後に写真に重ねる）
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
+      --colors N     絵から N 色（2〜64）を選び、図形の色をその中から選ぶ
+      --palette 色   図形の色を指定の色から選ぶ（rrggbb をカンマで並べる。# は付けなくてよい）
+      --style 名前   作風（poster・woodcut・lowpoly・mosaic・abstract・icon・placeholder）。明示したオプションが勝つ
       --region FILE  描く範囲（多角形か白黒の絵。外は描かず、SVG でも切り抜く）
       --holes FILE   穴（多角形か白黒の絵。まわりの色で埋めてから描く。手前の層に隠れる所）
       --fill h|v     穴の埋め方（h：左右から混ぜる・既定 ／ v：下から写す）
@@ -53,7 +57,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
 入力は BMP。ほかの形式（JPEG・PNG・HEIC など）は macOS の sips で変換して読む。
 多角形のファイルは 1 行に 1 つ、元の絵の座標で x y x y …
 絵の範囲・穴は元の絵と同じ大きさで、明るい所（明るさが半分以上）が内側。
-層の設定は 1 行に 1 層「名前 キー=値 …」（キー: n region holes fill grow depth shape）。上の行が奥。";
+層の設定は 1 行に 1 層「名前 キー=値 …」（キー: n region holes fill grow depth shape colors palette）。上の行が奥。";
 
 #[derive(Debug)]
 struct Opt {
@@ -80,11 +84,56 @@ struct Opt {
     fill: Fill,
     grow: f64,
     kinds: Kinds,
+    colors: Option<usize>,
+    palette: Option<Vec<[f64; 3]>>,
+    style: Option<&'static Style>,
+    /// 細さの下限（スタイルが決める。なければ既定）
+    min_r: Option<f64>,
+    /// 明示したか（スタイルの値より優先する）
+    set: Set,
     layers: Option<String>,
     preview: Option<String>,
     /// 層ごとのオプション（-n・--region・--holes・--fill・--grow・--shape）を指定したか
     per_layer: bool,
 }
+
+/// 明示したオプション（スタイルの値より優先する）
+#[derive(Debug, Default)]
+struct Set {
+    shapes: bool,
+    alpha: bool,
+    kinds: bool,
+    pow: bool,
+}
+
+/// 作風（GDR-CLI-002）。各オプションの既定を決める組。n は normal での数（-q の倍率がかかる）。
+/// 値は基準の写真と平たい色の絵で描いて目で見て決めた（スプリント 7 §7）
+#[derive(Debug)]
+struct Style {
+    name: &'static str,
+    kinds: &'static str,
+    n: usize,
+    alpha: f64,
+    colors: Option<usize>,
+    batch: Option<usize>,
+    size: Option<f64>,
+    pow: Option<f64>,
+    /// 細さの下限（楕円・長方形の半径。三角形の高さはその 2 倍）
+    min_r: Option<f64>,
+}
+
+const STYLES: [Style; 7] = [
+    Style { name: "poster", kinds: "ellipse", n: 4500, alpha: 1.0, colors: Some(6), batch: None, size: None, pow: None, min_r: Some(3.0) },
+    Style { name: "woodcut", kinds: "triangle", n: 4500, alpha: 1.0, colors: Some(3), batch: None, size: None, pow: None, min_r: Some(1.0) },
+    Style { name: "lowpoly", kinds: "triangle", n: 600, alpha: 1.0, colors: None, batch: None, size: None, pow: Some(3.0), min_r: None },
+    Style { name: "mosaic", kinds: "rect", n: 800, alpha: 1.0, colors: None, batch: None, size: None, pow: Some(3.0), min_r: None },
+    Style { name: "abstract", kinds: "ellipse", n: 225, alpha: 0.5, colors: None, batch: Some(1), size: None, pow: Some(2.0), min_r: None },
+    Style { name: "icon", kinds: "ellipse,triangle", n: 900, alpha: 1.0, colors: Some(4), batch: None, size: None, pow: None, min_r: Some(3.0) },
+    Style { name: "placeholder", kinds: "ellipse", n: 60, alpha: 0.5, colors: None, batch: Some(1), size: Some(64.0), pow: None, min_r: None },
+];
+
+/// パレットのときの細さの下限の既定（スタイルがなければ。GDR-FIT-007）
+const PALETTE_MIN_R: f64 = 3.0;
 
 /// 精度の段階（GDR-CLI-001）。図形の数は normal を 1 とする倍率（num / den）。size が None なら入力の長い辺と 800 の小さいほう。
 /// 基準の写真・Apple M4 で draft 0.7 秒・26.5dB / low 3.2 秒・34.3dB / normal 24 秒・40.5dB / high 40 秒・42.5dB / max 117 秒・44.5dB
@@ -155,6 +204,11 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         fill: Fill::Horizontal,
         grow: 3.0,
         kinds: Kinds::default(),
+        colors: None,
+        palette: None,
+        style: None,
+        min_r: None,
+        set: Set::default(),
         layers: None,
         preview: None,
         per_layer: false,
@@ -165,15 +219,40 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "-h" | "--help" => return Err(String::new()),
             "-n" | "--shapes" => {
                 o.shapes = num(&a, it.next())?;
+                o.set.shapes = true;
                 o.per_layer = true;
             }
             "-e" | "--every" => o.every = Some(num(&a, it.next())?),
             "-s" | "--size" => o.size = Some(num(&a, it.next())?),
-            "-a" | "--alpha" => o.alpha = num(&a, it.next())?,
+            "-a" | "--alpha" => {
+                o.alpha = num(&a, it.next())?;
+                o.set.alpha = true;
+            }
             "--seed" => o.seed = num(&a, it.next())?,
             "-k" | "--searches" => o.searches = Some(num(&a, it.next())?),
             "--batch" => o.batch = Some(num(&a, it.next())?),
-            "--pow" => o.pow = num(&a, it.next())?,
+            "--pow" => {
+                o.pow = num(&a, it.next())?;
+                o.set.pow = true;
+            }
+            "--colors" => {
+                let n: usize = num(&a, it.next())?;
+                if !(2..=64).contains(&n) {
+                    return Err("--colors は 2〜64 です".into());
+                }
+                o.colors = Some(n);
+                o.per_layer = true;
+            }
+            "--palette" => {
+                o.palette = Some(palette::parse(&it.next().ok_or("--palette に値がありません")?)?);
+                o.per_layer = true;
+            }
+            "--style" => {
+                let v = it.next().ok_or("--style に値がありません")?;
+                o.style = Some(STYLES.iter().find(|st| st.name == v).ok_or_else(|| {
+                    format!("--style は {} です: {v}", STYLES.iter().map(|st| st.name).collect::<Vec<_>>().join("・"))
+                })?);
+            }
             "-j" | "--threads" => o.threads = num::<usize>(&a, it.next())?.max(1),
             "--draft" => set_quality(&mut o, "draft")?,
             "-q" | "--quality" => {
@@ -205,6 +284,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
                 o.per_layer = true;
             }
             "--shape" => {
+                o.set.kinds = true;
                 o.kinds = Kinds::parse(&it.next().ok_or("--shape に値がありません（図形の数は -n / --shapes）")?)
                     .map_err(|e| format!("--shape: {e}（図形の数は -n / --shapes）"))?;
                 o.per_layer = true;
@@ -220,6 +300,33 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     }
     if pos.len() != 2 {
         return Err("入力と出力を指定してください".into());
+    }
+    if o.colors.is_some() && o.palette.is_some() {
+        return Err("--colors と --palette は一緒に使えません".into());
+    }
+    if let Some(st) = o.style {
+        if o.layers.is_some() {
+            return Err("--style は 1 枚で描くときだけ使えます（--layers と一緒には使えません）".into());
+        }
+        // スタイルは、明示していないオプションの既定を決める（明示 > スタイル > 段階。GDR-CLI-002）
+        if !o.set.shapes {
+            o.shapes = st.n;
+        }
+        if !o.set.alpha {
+            o.alpha = st.alpha;
+        }
+        if !o.set.kinds {
+            o.kinds = Kinds::parse(st.kinds)?;
+        }
+        if !o.set.pow && let Some(p) = st.pow {
+            o.pow = p;
+        }
+        if o.colors.is_none() && o.palette.is_none() {
+            o.colors = st.colors;
+        }
+        o.batch = o.batch.or(st.batch);
+        o.size = o.size.or(st.size);
+        o.min_r = st.min_r;
     }
     if !(o.alpha > 0.0 && o.alpha <= 1.0) {
         return Err("--alpha は 0 より大きく 1 以下です".into());
@@ -360,6 +467,8 @@ struct Drawn {
     movie: Option<Result<(), String>>,
     /// クイズの動画の結果（--quiz のとき）
     quiz: Option<Result<(), String>>,
+    /// 使ったパレット（--palette に渡せる形。なければ空）
+    palette: String,
 }
 
 /// 共通の設定
@@ -393,6 +502,8 @@ fn run(o: &Opt) -> Result<(), String> {
             grow: o.grow,
             depth: 0.0,
             kinds: o.kinds,
+            colors: o.colors,
+            palette: o.palette.clone(),
             line: String::new(),
         }],
         Some(f) => {
@@ -505,10 +616,30 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     };
 
     let o = cm.o;
-    let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, ..Params::default() } };
+    let mut d_palette = String::new();
+    // パレット（GDR-FIT-007）: 指定の色か、穴を埋めた後の絵の描いてよい画素から選んだ色。下地もパレットの色
+    let pal: Vec<[f64; 3]> = match (&ly.palette, ly.colors) {
+        (Some(p), _) => p.clone(),
+        (None, Some(n)) => {
+            let p = palette::kmeans(&px, &m, w, h, n, o.seed);
+            if p.len() < n {
+                say!("絵の色が少ないので、パレットは {} 色です", p.len());
+            }
+            p
+        }
+        _ => Vec::new(),
+    };
+    if !pal.is_empty() {
+        avg = palette::nearest(&pal, &avg);
+        say!("{}パレット: {}", if ly.name.is_empty() { String::new() } else { format!("層 {}: ", ly.name) }, palette::label(&pal));
+        d_palette = palette::label(&pal);
+    }
+    let min_r = o.min_r.unwrap_or(if pal.is_empty() { fit::MIN_R } else { PALETTE_MIN_R });
+    let min_h = if o.min_r.is_none() && pal.is_empty() { fit::MIN_H } else { 2.0 * min_r };
+    let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, min_r, min_h, ..Params::default() }, palette: pal };
     let mut cur: Vec<f64> = (0..w * h * 3).map(|i| avg[i % 3]).collect();
     let plan = Plan { shapes: ly.n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
-    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, by_kind: [0; 3], discarded: 0, rmse: 0.0, movie: None, quiz: None };
+    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, by_kind: [0; 3], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette };
     let every = o.every.unwrap_or(ly.n).max(1);
     // 動画: コマは一時ファイルの .mov に書く（GDR-IO-003）
     let tmp = movie::temp_path("movie");
@@ -625,6 +756,12 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
         None => {
             let ly = layers[0].0;
             write!(m, " n={} fill={} grow={} shape={}", ly.n, if ly.fill == Fill::Vertical { "v" } else { "h" }, ly.grow, ly.kinds.label()).unwrap();
+            if let Some(st) = o.style {
+                write!(m, " style={}", st.name).unwrap();
+            }
+            if !layers[0].1.palette.is_empty() {
+                write!(m, " palette={}", layers[0].1.palette).unwrap();
+            }
             if let Some(r) = &ly.region {
                 write!(m, " region={}", base(r)).unwrap();
             }
@@ -723,6 +860,16 @@ mod tests {
         assert!(args("a b --preview p.html").unwrap_err().contains("--layers"));
         assert!(args("a b --batch 0").is_err());
         assert!(args("a b --shape 3").unwrap_err().contains("--shapes"));
+        assert!(args("a b --colors 4 --palette ff0000,00ff00").unwrap_err().contains("一緒"));
+        assert!(args("a b --colors 1").is_err());
+        assert!(args("a b --style nope").unwrap_err().contains("poster"));
+        assert!(args("a b --style poster --layers l.txt").unwrap_err().contains("--layers"));
+        // スタイルは既定を決め、明示が勝つ
+        let st = args("a b --style poster").unwrap();
+        assert_eq!((st.shapes, st.alpha, st.colors, st.min_r), (4500, 1.0, Some(6), Some(3.0)));
+        let st = args("a b --style poster -n 100 -a 0.5 --palette ff0000,0000ff").unwrap();
+        assert_eq!((st.shapes, st.alpha, st.colors), (100, 0.5, None));
+        assert_eq!(args("a b --style placeholder").unwrap().size, Some(64.0));
         assert!(args("a b.svg --quiz q.mov").unwrap_err().contains(".mp4"));
         assert!(args("a b.svg --title x").unwrap_err().contains("--quiz"));
         assert!(args("a b.svg --quiz q.mp4 --movie q.mp4").unwrap_err().contains("同じ名前"));
@@ -743,7 +890,7 @@ mod tests {
         let work = shrink(&src, 40.0);
         let cm = Common { o: &o, size: 40.0, batch: 4, searches: 4 };
         let ls = match layers {
-            None => vec![Layer { name: String::new(), n: 30, region: None, holes: None, fill: Fill::Horizontal, grow: 3.0, depth: 0.0, kinds: Kinds::default(), line: String::new() }],
+            None => vec![Layer { name: String::new(), n: 30, region: None, holes: None, fill: Fill::Horizontal, grow: 3.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, line: String::new() }],
             Some(_) => layers::parse("bg n=20 shape=triangle,rect\nfg--x n=10 depth=1", std::path::Path::new("."), 30, 3.0).unwrap(),
         };
         let t0 = std::time::Instant::now();

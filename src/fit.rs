@@ -68,11 +68,14 @@ pub struct Params {
     pub patience: usize,
     /// 図形の種類（GDR-FIT-006）
     pub kinds: Kinds,
+    /// 細さの下限: 楕円・長方形の半径、三角形の最小の高さ（GDR-FIT-003・GDR-FIT-006。パレットのときは上げる。GDR-FIT-007）
+    pub min_r: f64,
+    pub min_h: f64,
 }
 
 impl Default for Params {
     fn default() -> Self {
-        Params { alpha: 0.5, tries: 60, patience: 120, kinds: Kinds::default() }
+        Params { alpha: 0.5, tries: 60, patience: 120, kinds: Kinds::default(), min_r: MIN_R, min_h: MIN_H }
     }
 }
 
@@ -102,10 +105,10 @@ impl Plan {
 }
 
 /// 山登りで動かした半径の下限（GDR-FIT-003）
-const MIN_R: f64 = 0.5;
+pub const MIN_R: f64 = 0.5;
 
 /// 三角形の最小の高さの下限（評価の画素。GDR-FIT-006 で 1.0 → 0.5）
-const MIN_H: f64 = 0.5;
+pub const MIN_H: f64 = 0.5;
 
 /// 置いた数と、重なりで捨てた数
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -203,7 +206,7 @@ impl Prep {
 
 /// 乱択の三角形。半径 max_r の円板に 3 点を置き、重心を (x, y) に合わせる。
 /// 最小の高さが下限に満たなければ引き直し、20 回で満たなければ正三角形にする（GDR-FIT-006 §4.2）
-fn random_tri(r: &mut Rng, x: f64, y: f64, max_r: f64) -> [(f64, f64); 3] {
+fn random_tri(r: &mut Rng, x: f64, y: f64, max_r: f64, min_h: f64) -> [(f64, f64); 3] {
     let rad = max_r + 1.0;
     for _ in 0..20 {
         let mut p = [(0.0, 0.0); 3];
@@ -213,7 +216,7 @@ fn random_tri(r: &mut Rng, x: f64, y: f64, max_r: f64) -> [(f64, f64); 3] {
         }
         let c = centroid(&p);
         let p = p.map(|q| (q.0 - c.0 + x, q.1 - c.1 + y));
-        if min_height(&p) >= MIN_H {
+        if min_height(&p) >= min_h {
             return p;
         }
     }
@@ -290,6 +293,8 @@ pub struct Target {
     /// 描いてよい画素（長さ w*h）
     pub mask: Vec<bool>,
     pub params: Params,
+    /// 色のパレット（空ならパレットなし。GDR-FIT-007）
+    pub palette: Vec<[f64; 3]>,
 }
 
 /// (Δ, s) で比べて a が良いか。Δ が有限でないものは選ばない
@@ -433,14 +438,18 @@ impl Target {
         if sw2 == 0.0 {
             return Shape { e, color: [0.0; 3], delta: 0.0 };
         }
+        // 色: 与えた色 / パレットの中で切り詰めない最適な色にいちばん近い色（Δ が最小。GDR-FIT-007）/ 最適な色
+        let free: [f64; 3] = [0, 1, 2].map(|k| (swt[k] - swc[k] + al * sw2c[k]) / (al * sw2) + O);
+        let chosen = match fixed {
+            Some(f) => f,
+            None if !self.palette.is_empty() => crate::palette::nearest(&self.palette, &free),
+            None => free.map(|v| v.clamp(0.0, 255.0)),
+        };
         let mut color = [0.0; 3];
         let mut d = 0.0;
         for k in 0..3 {
             let swa = swt[k] - swc[k];
-            let col = match fixed {
-                Some(f) => f[k],
-                None => ((swa + al * sw2c[k]) / (al * sw2) + O).clamp(0.0, 255.0),
-            };
+            let col = chosen[k];
             color[k] = col;
             let cc = col - O;
             let swac = swtc[k] - swcc[k];
@@ -464,9 +473,9 @@ impl Target {
             None => (r.f() * self.w as f64, r.f() * self.h as f64),
         };
         match kind {
-            Kind::Ellipse => Geom::Ellipse(Ellipse { x, y, rx: 1.0 + r.f() * max_r, ry: 1.0 + r.f() * max_r, a: r.f() * PI }),
-            Kind::Rect => Geom::Rect(Ellipse { x, y, rx: 1.0 + r.f() * max_r, ry: 1.0 + r.f() * max_r, a: r.f() * PI }),
-            Kind::Triangle => Geom::Tri(random_tri(r, x, y, max_r)),
+            Kind::Ellipse => Geom::Ellipse(Ellipse { x, y, rx: (1.0 + r.f() * max_r).max(self.params.min_r), ry: (1.0 + r.f() * max_r).max(self.params.min_r), a: r.f() * PI }),
+            Kind::Rect => Geom::Rect(Ellipse { x, y, rx: (1.0 + r.f() * max_r).max(self.params.min_r), ry: (1.0 + r.f() * max_r).max(self.params.min_r), a: r.f() * PI }),
+            Kind::Triangle => Geom::Tri(random_tri(r, x, y, max_r, self.params.min_h)),
         }
     }
 
@@ -481,8 +490,8 @@ impl Target {
                     e.y += r.norm() * st;
                 }
                 1 => {
-                    e.rx = (e.rx * (1.0 + 0.2 * r.norm()) + 0.3 * r.norm()).max(MIN_R);
-                    e.ry = (e.ry * (1.0 + 0.2 * r.norm()) + 0.3 * r.norm()).max(MIN_R);
+                    e.rx = (e.rx * (1.0 + 0.2 * r.norm()) + 0.3 * r.norm()).max(self.params.min_r);
+                    e.ry = (e.ry * (1.0 + 0.2 * r.norm()) + 0.3 * r.norm()).max(self.params.min_r);
                 }
                 _ => e.a += r.norm() * 0.3,
             }
@@ -506,7 +515,7 @@ impl Target {
                     p[i].0 += r.norm() * st;
                     p[i].1 += r.norm() * st;
                 }
-                (min_height(&p) >= MIN_H).then_some(Geom::Tri(p))
+                (min_height(&p) >= self.params.min_h).then_some(Geom::Tri(p))
             }
         }
     }
@@ -631,7 +640,7 @@ impl Target {
         let r1 = |v: f64| (v * 10.0).round() / 10.0;
         let e = match s.e {
             Geom::Ellipse(e) | Geom::Rect(e) => {
-                let q = Ellipse { x: r1(e.x), y: r1(e.y), rx: r1(e.rx).max(MIN_R), ry: r1(e.ry).max(MIN_R), a: r1(e.a.to_degrees()).to_radians() };
+                let q = Ellipse { x: r1(e.x), y: r1(e.y), rx: r1(e.rx).max(self.params.min_r), ry: r1(e.ry).max(self.params.min_r), a: r1(e.a.to_degrees()).to_radians() };
                 if matches!(s.e, Geom::Ellipse(_)) { Geom::Ellipse(q) } else { Geom::Rect(q) }
             }
             Geom::Tri(p) => Geom::Tri(p.map(|(x, y)| (r1(x), r1(y)))),
@@ -744,7 +753,7 @@ mod tests {
 
     fn target(w: usize, h: usize, f: impl Fn(usize, usize, usize) -> f64, alpha: f64) -> Target {
         let px = (0..w * h * 3).map(|i| f((i / 3) % w, (i / 3) / w, i % 3)).collect();
-        Target { w, h, px, mask: vec![true; w * h], params: Params { alpha, ..Params::default() } }
+        Target { w, h, px, mask: vec![true; w * h], params: Params { alpha, ..Params::default() }, palette: Vec::new() }
     }
 
     fn rand_ellipse(r: &mut Rng, w: usize, h: usize) -> Geom {
@@ -851,6 +860,30 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn palette_color_minimizes_delta() {
+        // パレットのとき、選んだ色は全色の中で Δ が最小で、Δ は apply の前後の差と一致する
+        let mut r = Rng::new(21);
+        let mut t = target(80, 60, |x, y, c| ((x * 7 + y * 3 + c * 50) % 256) as f64, 0.7);
+        t.palette = vec![[10.0, 20.0, 30.0], [200.0, 40.0, 90.0], [128.0, 128.0, 128.0], [250.0, 250.0, 10.0]];
+        let mut cur = vec![100.0; 80 * 60 * 3];
+        for _ in 0..100 {
+            let g = rand_ellipse(&mut r, t.w, t.h);
+            let s = t.eval(&cur, g);
+            if s.delta == 0.0 {
+                continue;
+            }
+            assert!(t.palette.contains(&s.color));
+            for p in &t.palette {
+                assert!(t.eval_with(&cur, g, Some(*p)).delta >= s.delta - 1e-6 * s.delta.abs().max(1.0));
+            }
+            let sse = |c: &[f64]| c.iter().zip(&t.px).map(|(a, b)| (a - b) * (a - b)).sum::<f64>();
+            let before = sse(&cur);
+            t.apply(&mut cur, &s);
+            assert!((sse(&cur) - before - s.delta).abs() <= 1e-9 * before);
         }
     }
 

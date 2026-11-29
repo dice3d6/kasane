@@ -20,6 +20,9 @@ pub struct Layer {
     pub depth: f64,
     /// 図形の種類（GDR-FIT-006）
     pub kinds: Kinds,
+    /// パレット（GDR-FIT-007）: 絵から選ぶ色の数か、指定の色
+    pub colors: Option<usize>,
+    pub palette: Option<Vec<[f64; 3]>>,
     /// 設定の行（`<metadata>` に書く）
     pub line: String,
 }
@@ -47,7 +50,7 @@ pub fn parse(text: &str, base: &std::path::Path, default_n: usize, default_grow:
         if out.iter().any(|o| o.name == name) {
             return Err(at(format!("層の名前が重なっています: {name}")));
         }
-        let mut ly = Layer { name, n: default_n, region: None, holes: None, fill: Fill::Horizontal, grow: default_grow, depth: 0.0, kinds: Kinds::default(), line: l.to_string() };
+        let mut ly = Layer { name, n: default_n, region: None, holes: None, fill: Fill::Horizontal, grow: default_grow, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, line: l.to_string() };
         let path = |v: &str| base.join(v).to_string_lossy().into_owned();
         for kv in it {
             let (k, v) = kv.split_once('=').ok_or_else(|| at(format!("キー=値 の形ではありません: {kv}")))?;
@@ -65,11 +68,16 @@ pub fn parse(text: &str, base: &std::path::Path, default_n: usize, default_grow:
                 }
                 "grow" => ly.grow = v.parse().ok().filter(|g: &f64| g.is_finite() && *g >= 0.0).ok_or_else(bad)?,
                 "shape" => ly.kinds = Kinds::parse(v).map_err(&at)?,
+                "colors" => ly.colors = Some(v.parse().ok().filter(|n| (2..=64).contains(n)).ok_or_else(bad)?),
+                "palette" => ly.palette = Some(crate::palette::parse(v).map_err(&at)?),
                 "depth" => ly.depth = v.parse().ok().filter(|d: &f64| (0.0..=1.0).contains(d)).ok_or_else(bad)?,
-                _ => return Err(at(format!("知らないキーです: {k}（n・region・holes・fill・grow・depth・shape）"))),
+                _ => return Err(at(format!("知らないキーです: {k}（n・region・holes・fill・grow・depth・shape・colors・palette）"))),
             }
         }
         out.push(ly);
+    }
+    if let Some(ly) = out.iter().find(|l| l.colors.is_some() && l.palette.is_some()) {
+        return Err(format!("層 {}: colors と palette は一緒に使えません", ly.name));
     }
     if out.is_empty() {
         return Err("層が 1 つもありません".into());
