@@ -14,6 +14,14 @@ use mask::{Area, Fill};
 use std::f64::consts::PI;
 use std::fmt::Write as _;
 
+/// 表示する（標準出力が閉じていても止まらない。`kasane … | head` で SVG を書く前に落ちないため）
+macro_rules! say {
+    ($($t:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout(), $($t)*);
+    }};
+}
+
 const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
 
   -n, --shapes N     探索する図形の数（既定 45000。重なりで捨てた分だけ、置く数は少し減る）
@@ -307,7 +315,7 @@ fn run(o: &Opt) -> Result<(), String> {
         } else {
             format!("。楕円 {}・三角形 {}・長方形 {}", d.by_kind[0], d.by_kind[1], d.by_kind[2])
         };
-        println!(
+        say!(
             "{label}図形 {}（重なりで捨てた {}{mix}）。評価の中の RMSE {:.3} / PSNR {:.2}（{:.1} 秒）",
             d.count,
             d.discarded,
@@ -321,7 +329,7 @@ fn run(o: &Opt) -> Result<(), String> {
     if o.layers.is_none() {
         let (ly, d) = &drawn[0];
         write_file(&o.output, &svg(&cm, &work, &[(ly, d)]))?;
-        println!("→ {}（描いた結果の画質は scripts/quality.sh で測る）", o.output);
+        say!("→ {}（描いた結果の画質は scripts/quality.sh で測る）", o.output);
         return Ok(());
     }
     let all: Vec<(&Layer, &Drawn)> = drawn.iter().map(|(l, d)| (l, d)).collect();
@@ -332,10 +340,10 @@ fn run(o: &Opt) -> Result<(), String> {
         write_file(&layer_name(&o.output, &d.name), &one)?;
         parts.push((d.depth, one));
     }
-    println!("→ {}（層ごとの SVG は {}）", o.output, layer_name(&o.output, "名前"));
+    say!("→ {}（層ごとの SVG は {}）", o.output, layer_name(&o.output, "名前"));
     if let Some(p) = &o.preview {
         write_file(p, &layers::preview(&parts, work.ow, work.oh))?;
-        println!("→ {p}（ブラウザで開き、マウスを動かす）");
+        say!("→ {p}（ブラウザで開き、マウスを動かす）");
     }
     Ok(())
 }
@@ -410,7 +418,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         if o.every.is_some() && n % every == 0 && n != ly.n {
             let name = step_name(&o.output, n);
             write_file(&name, &svg(cm, work, &[(ly, &d)]))?;
-            println!("{n}/{} 枚目 図形 {} → {name}（{:.1} 秒）", ly.n, d.count, started.elapsed().as_secs_f64());
+            say!("{n}/{} 枚目 図形 {} → {name}（{:.1} 秒）", ly.n, d.count, started.elapsed().as_secs_f64());
         }
         Ok(())
     })?;
