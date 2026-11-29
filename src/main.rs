@@ -358,6 +358,12 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     avg = avg.map(|v| v / cnt);
     let mut px = work.px.clone();
     mask::fill_holes(&mut px, &hole, w, h, ly.fill, avg);
+    // 広げた帯（穴の外）は元の色に戻す。広げるのは、埋める色を輪郭の線から取らないためで、帯そのものは手前の層に隠れない
+    for i in 0..w * h {
+        if hole[i] && !hole0[i] {
+            px[i * 3..i * 3 + 3].copy_from_slice(&work.px[i * 3..i * 3 + 3]);
+        }
+    }
 
     let clip = match &region {
         None => String::new(),
