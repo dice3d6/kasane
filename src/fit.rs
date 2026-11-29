@@ -117,7 +117,12 @@ pub const MIN_H: f64 = 0.5;
 pub struct Stats {
     pub placed: usize,
     pub discarded: usize,
+    /// 差がどこでも STOP_DIFF 以下になって止めたときの、最後の番号（GDR-FIT-009）
+    pub stopped: Option<usize>,
 }
+
+/// 描いてよい画素の差（3 色のどれか）がどこでもこれ以下なら止める（GDR-FIT-009）
+pub const STOP_DIFF: f64 = 2.0;
 
 /// 図形の外接の箱 [x0, y0, x1, y1]
 pub fn bbox(g: &Geom) -> [f64; 4] {
@@ -614,6 +619,7 @@ impl Target {
     {
         let mut em = ErrMap::new(self, cur);
         let mut st = Stats::default();
+        let npx = self.mask.iter().filter(|m| **m).count() as f64;
         let m = plan.batch.max(1);
         let mut n0 = 1;
         while n0 <= plan.shapes {
@@ -646,6 +652,11 @@ impl Target {
                 step(n0 + i, p.as_ref(), cur)?;
             }
             n0 += len;
+            // 止めどころ: 二乗誤差の合計で先にふるい、どこでも差が STOP_DIFF 以下なら残りを探さない
+            if n0 <= plan.shapes && em.rows.last().is_some_and(|&e| e <= STOP_DIFF * STOP_DIFF * npx * 3.0) && self.max_diff(cur) <= STOP_DIFF {
+                st.stopped = Some(n0 - 1);
+                break;
+            }
         }
         Ok(st)
     }
@@ -681,6 +692,11 @@ impl Target {
                 cur[i + q] += al * w * (s.color[q] - cur[i + q]);
             }
         }
+    }
+
+    /// 描いてよい画素の差（3 色）の最大
+    pub fn max_diff(&self, cur: &[f64]) -> f64 {
+        (0..self.w * self.h).filter(|&i| self.mask[i]).flat_map(|i| (0..3).map(move |k| i * 3 + k)).map(|j| (cur[j] - self.px[j]).abs()).fold(0.0, f64::max)
     }
 
     /// 描いてよい画素での RMSE
@@ -987,6 +1003,20 @@ mod tests {
                 assert_eq!(one, run_all(&t, &plan(43, batch, j)), "batch {batch} threads {j}");
             }
         }
+    }
+
+    #[test]
+    fn stops_when_close_everywhere() {
+        // 2 色の平たい絵は、上限より前に、差がどこでも STOP_DIFF 以下になって止まる（GDR-FIT-009）
+        let t = target(30, 20, |x, _, c| if x < 12 { [200.0, 40.0, 40.0][c] } else { [30.0, 90.0, 160.0][c] }, 0.5);
+        let mut cur = vec![128.0; 30 * 20 * 3];
+        let mut last = 0;
+        let st = t.run(&mut cur, &plan(3000, 4, 2), |n, _, _| { last = n; Ok(()) }).unwrap();
+        let n = st.stopped.expect("止まらなかった");
+        assert!(n < 3000 && last == n, "{n} {last}");
+        assert!(t.max_diff(&cur) <= STOP_DIFF);
+        // 縞の絵（写真の代わり）は止まらない
+        assert!(run_all(&stripes(), &plan(43, 7, 1)).2.stopped.is_none());
     }
 
     #[test]

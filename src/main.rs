@@ -32,7 +32,8 @@ macro_rules! say {
 const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
 
   -q, --quality 段階 精度（draft・low・normal・high・max。既定 normal）。-n と層の n には段階の倍率がかかる
-  -n, --shapes N     探索する図形の数（normal での数。既定 45000。重なりで捨てた分だけ、置く数は少し減る）
+  -n, --shapes N     探索する図形の数の上限（normal での数。既定 45000。重なりで捨てた分だけ、置く数は少し減る。
+                     差がどこでも 2 階調以下になったら、そこで止める）
   -e, --every N      N 枚ごとに途中の SVG も書く（出力_N.svg）
   -s, --size N       評価と書き出しの大きさ（長い辺の画素。既定は入力の長い辺と 800 の小さいほう）
   -a, --alpha A      図形の不透明度（既定 0.5）
@@ -935,6 +936,13 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     })?;
     d.discarded = st.discarded;
     d.rmse = t.rmse(&cur);
+    if let Some(n) = st.stopped {
+        // 止めた（GDR-FIT-009）: 動画は完成の絵で残りのコマを埋める
+        say!("{}差がどこでも {} 階調以下になったので、{n}/{} 枚目で止めました", if ly.name.is_empty() { String::new() } else { format!("層 {}: ", ly.name) }, fit::STOP_DIFF, ly.n);
+        if let Some(m) = mv.as_mut() {
+            m.step(ly.n, &cur).map_err(|e| format!("動画: {e}"))?;
+        }
+    }
     if o.morph.is_some() {
         d.placed = placed.clone();
     }
