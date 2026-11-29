@@ -5,7 +5,7 @@ mod bmp;
 mod fit;
 mod mask;
 
-use fit::{Params, Target};
+use fit::{Params, Plan, Target};
 use mask::Fill;
 use std::f64::consts::PI;
 use std::fmt::Write as _;
@@ -17,7 +17,8 @@ const USAGE: &str = "使い方: kasane 入力.bmp 出力.svg [オプション]
   -s, --size N       評価に使う大きさ（長い辺の画素。既定 220）
   -a, --alpha A      図形の不透明度（既定 0.5）
       --seed N       乱数の種（既定 0。同じ種なら同じ結果）
-  -j, --threads N    スレッドの数（既定 CPU の数）
+  -k, --searches K   1 枚あたりの探索の数（既定 8。多いほど良く、遅い）
+  -j, --threads N    スレッドの数（既定 CPU の数。結果は変わらず、速さだけが変わる）
       --region FILE  描く範囲の多角形（外は描かず、SVG でも切り抜く）
       --holes FILE   穴の多角形（まわりの色で埋めてから描く。手前の層に隠れる所）
       --fill h|v     穴の埋め方（h：左右から混ぜる・既定 ／ v：下から写す）
@@ -34,6 +35,7 @@ struct Opt {
     size: f64,
     alpha: f64,
     seed: u64,
+    searches: usize,
     threads: usize,
     region: Option<String>,
     holes: Option<String>,
@@ -56,6 +58,7 @@ fn parse() -> Result<Opt, String> {
         size: 220.0,
         alpha: 0.5,
         seed: 0,
+        searches: 8,
         threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
         region: None,
         holes: None,
@@ -71,6 +74,7 @@ fn parse() -> Result<Opt, String> {
             "-s" | "--size" => o.size = num(&a, it.next())?,
             "-a" | "--alpha" => o.alpha = num(&a, it.next())?,
             "--seed" => o.seed = num(&a, it.next())?,
+            "-k" | "--searches" => o.searches = num(&a, it.next())?,
             "-j" | "--threads" => o.threads = num::<usize>(&a, it.next())?.max(1),
             "--region" => o.region = Some(it.next().ok_or("--region に値がありません")?),
             "--holes" => o.holes = Some(it.next().ok_or("--holes に値がありません")?),
@@ -94,6 +98,12 @@ fn parse() -> Result<Opt, String> {
     }
     if o.shapes == 0 {
         return Err("--shapes は 1 以上です".into());
+    }
+    if o.searches == 0 {
+        return Err("--searches は 1 以上です".into());
+    }
+    if !(o.size.is_finite() && o.size >= 1.0) {
+        return Err("--size は 1 以上の数です".into());
     }
     o.output = pos.pop().unwrap();
     o.input = pos.pop().unwrap();
@@ -180,38 +190,68 @@ fn run(o: &Opt) -> Result<(), String> {
     let mut count = 0;
     let every = o.every.unwrap_or(o.shapes).max(1);
     let started = std::time::Instant::now();
+    let plan = Plan { shapes: o.shapes, searches: o.searches, threads: o.threads, seed: o.seed, max_r0: o.size / 3.0 };
 
-    for n in 1..=o.shapes {
-        // 初めは大きく、だんだん細かく
-        let max_r = (o.size / 3.0 * (1.0 - n as f64 / o.shapes as f64).powf(1.5)).max(3.0);
-        let seed = o.seed.wrapping_mul(1_000_003).wrapping_add((n * 131) as u64);
-        let best = t.search_parallel(&cur, seed, max_r, o.threads);
-        if best.delta < 0.0 {
-            t.apply(&mut cur, &best);
-            let (e, c) = (best.e, best.color);
+    t.run(&mut cur, &plan, |n, best, _| {
+        if let Some(b) = best {
+            let e = b.e;
             write!(
                 shapes,
-                r#"<ellipse cx="{:.1}" cy="{:.1}" rx="{:.1}" ry="{:.1}" transform="rotate({:.1} {:.1} {:.1})" fill="rgb({},{},{})"/>"#,
-                e.x, e.y, e.rx, e.ry, e.a * 180.0 / PI, e.x, e.y, c[0] as u8, c[1] as u8, c[2] as u8
+                r#"<ellipse cx="{:.1}" cy="{:.1}" rx="{:.1}" ry="{:.1}" transform="rotate({:.1} {:.1} {:.1})" fill="{}"/>"#,
+                e.x, e.y, e.rx, e.ry, e.a * 180.0 / PI, e.x, e.y, rgb(b.color)
             )
             .unwrap();
             count += 1;
         }
         if n % every == 0 || n == o.shapes {
-            let name = if n == o.shapes { o.output.clone() } else { o.output.replace(".svg", &format!("_{n}.svg")) };
+            let name = if n == o.shapes { o.output.clone() } else { step_name(&o.output, n) };
             let (cdef, cuse) = if clip.is_empty() {
                 (String::new(), String::new())
             } else {
                 (format!(r#"<defs><clipPath id="c">{clip}</clipPath></defs>"#), r#" clip-path="url(#c)""#.to_string())
             };
             let svg = format!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}">{cdef}<g{cuse}><rect width="{w}" height="{h}" fill="rgb({},{},{})"/><g fill-opacity="{:.2}">{shapes}</g></g></svg>"#,
-                avg[0] as u8, avg[1] as u8, avg[2] as u8, o.alpha
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}">{cdef}<g{cuse}><rect width="{w}" height="{h}" fill="{}"/><g fill-opacity="{}">{shapes}</g></g></svg>"#,
+                rgb(avg),
+                o.alpha
             );
             std::fs::write(&name, svg).map_err(|e| format!("{name}: {e}"))?;
             println!("{n}/{} 枚目 図形 {count} → {name}（{:.1} 秒）", o.shapes, started.elapsed().as_secs_f64());
         }
-    }
+        Ok(())
+    })?;
     println!("RMSE {:.3}", t.rmse(&cur));
     Ok(())
+}
+
+/// 色を四捨五入して rgb(…) にする
+fn rgb(c: [f64; 3]) -> String {
+    let q = |v: f64| v.round().clamp(0.0, 255.0) as u8;
+    format!("rgb({},{},{})", q(c[0]), q(c[1]), q(c[2]))
+}
+
+/// 途中の SVG の名前。ファイル名の拡張子の前に _N を入れる（拡張子がなければ末尾に付ける）
+fn step_name(output: &str, n: usize) -> String {
+    let p = std::path::Path::new(output);
+    match (p.file_stem(), p.extension()) {
+        (Some(stem), Some(ext)) => p.with_file_name(format!("{}_{n}.{}", stem.to_string_lossy(), ext.to_string_lossy())).to_string_lossy().into_owned(),
+        _ => format!("{output}_{n}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn step_names() {
+        assert_eq!(step_name("out.svg", 5), "out_5.svg");
+        assert_eq!(step_name("a.svg.d/x.svg", 5), "a.svg.d/x_5.svg");
+        assert_eq!(step_name("out", 5), "out_5");
+    }
+
+    #[test]
+    fn rgb_rounds() {
+        assert_eq!(rgb([0.4, 0.5, 254.6]), "rgb(0,1,255)");
+    }
 }
