@@ -1,6 +1,6 @@
 # kasane（重ね）
 
-画像を、半透明の回転した楕円だけを重ねて近づけ、SVG に書き出すコマンドです。Rust の標準ライブラリだけで書いています（外部の crate はありません）。
+画像を、半透明の回転した楕円を重ねて模写し、SVG に書き出すコマンドです。層（背景・人物・手前の物など）に分けて描き、マウスで視差が付くプレビューも作れます。Rust の標準ライブラリだけで書いています（外部の crate はありません）。
 
 図形を置くたびに、元の絵との差がいちばん小さくなる楕円（位置・大きさ・向き）を探します。色は形が決まれば計算で決まるので、探すのは形だけです。候補は今の差の大きい所に置き、最初は大きな図形で、すぐに細かい図形になります。重ならない図形は同時に探すので、コアの数だけ速くなります。
 
@@ -9,23 +9,24 @@
 ## 作り方
 
 ```sh
-cargo build --release
+cargo build --release          # target/release/kasane
+cargo install --path .         # どこからでも kasane で呼べるようにする
 ```
 
 ## 使い方
 
 ```sh
-# 入力は 24 / 32 bit の非圧縮 BMP（macOS なら sips で変換できます）
-sips -s format bmp in.jpg --out in.bmp
+# 入力は BMP・JPEG・PNG・HEIC など（BMP でなければ macOS の sips で変換して読みます）
+kasane in.jpg out.svg
 
-# 既定（模写の画質）。5000 枚ごとに途中の SVG も書く
-target/release/kasane in.bmp out.svg -e 5000
+# 速く粗く試す（0.3 秒ほど）
+kasane in.jpg out.svg --draft
 
-# 速く粗く試す（0.2 秒ほど・150KB ほど）
-target/release/kasane in.bmp draft.svg -s 220 -n 1500 -k 2 --batch 4
+# 5000 枚ごとに途中の SVG も書く
+kasane in.jpg out.svg -e 5000
 ```
 
-入力の長い辺が 800 を超えるときは、800 に縮めて評価し、その大きさで書き出します（`-s` で変えられます）。
+入力の長い辺が 800 を超えるときは、800 に縮めて評価します（`-s` で変えられます）。SVG は元の絵の大きさで表示されます。作り直しに要る設定（版・入力のファイル名・オプション）を SVG の `<metadata>` に書きます。
 
 | オプション | 意味 | 既定 |
 |---|---|---|
@@ -38,43 +39,62 @@ target/release/kasane in.bmp draft.svg -s 220 -n 1500 -k 2 --batch 4
 | `--pow P` | 図形の大きさの移り方。大きいほど早く細かくなる | 12 |
 | `--seed N` | 乱数の種（同じ版・同じ環境・同じ設定なら、`-j` によらず同じ結果） | 0 |
 | `-j, --threads N` | スレッドの数。結果は変わらず、速さだけが変わる | CPU の数 |
-| `--region FILE` | 描く範囲の多角形。外は描かず、SVG でも切り抜く | 全体 |
-| `--holes FILE` | 穴の多角形。まわりの色で埋めてから描く | なし |
+| `--draft` | 速く粗く試す（大きさ 220・図形の数 1/20・`--batch 4`） | — |
+| `--region FILE` | 描く範囲（多角形か白黒の絵）。外は描かず、SVG でも切り抜く | 全体 |
+| `--holes FILE` | 穴（多角形か白黒の絵）。まわりの色で埋めてから描く | なし |
 | `--fill h\|v` | 穴の埋め方（`h`：左右から混ぜる ／ `v`：下から写す） | `h` |
-| `--grow N` | 穴を広げる幅（評価の画素。`-s` を変えると絵に対する幅も変わる） | 3 |
-
-書き出す SVG の座標は、評価に使う大きさ（`--size`）のものです。
+| `--grow N` | 穴を広げる幅（元の絵の画素）。埋める色を輪郭の線から取らないため | 3 |
+| `--layers FILE` | 層の設定ファイル。層を順に描き、1 つの SVG と層ごとの SVG を書く | なし |
+| `--preview FILE` | 層を重ねて動かして見る HTML を書く（`--layers` と一緒に使う） | なし |
 
 ## 層に分けて動かす
 
 肖像画などを「背景・体・頭」のように層に分け、層ごとに描くと、それぞれを別に動かせます（2.5D の視差、うなずきなど）。
 
-- **範囲**（`--region`）：その層に入る部分。たとえば頭の層なら頭の輪郭
-- **穴**（`--holes`）：手前の層に隠れていて、動かしたときに見える部分。まわりの色で埋めてから描くので、手前の層がずれても穴があきません
+- **範囲**：その層に入る部分。たとえば頭の層なら頭の輪郭
+- **穴**：手前の層に隠れていて、動かしたときに見える部分。まわりの色で埋めてから描くので、手前の層がずれても穴があきません
 
-多角形のファイルは 1 行に 1 つ、**元の画像の座標**で `x y x y …` と書きます（空白・タブ・カンマ区切り。`#` で始まる行は読み飛ばす）。
+範囲と穴は、多角形のファイルか白黒の絵で指定します。
+
+- **多角形**：1 行に 1 つ、**元の絵の座標**で `x y x y …`（空白・タブ・カンマ区切り。`#` で始まる行は読み飛ばす）。細い部分（髪・枝・ケーブル）を含むよう、輪郭より少し外に広げます。輪郭ぎりぎりだと、輪郭の色が奥の層に残り、ずらすと細い線が見えます
+- **白黒の絵**：元の絵と同じ大きさで、明るい所（明るさが半分以上）が内側。髪のような複雑な輪郭に向きます。SVG では評価の画素の段で切り抜きます
+
+層の設定ファイル（1 行に 1 層、`名前 キー=値 …`。上の行が奥。ファイルの場所はこの設定ファイルからの相対）:
+
+```text
+bg    n=15000 holes=fig.txt   fill=h grow=8 depth=0.1
+body  n=15000 region=body.txt holes=head.txt fill=v depth=0.6
+head  n=15000 region=head.txt depth=1
+```
+
+キーは `n`（図形の数）・`region`・`holes`・`fill`・`grow`（元の絵の画素）・`depth`（視差の強さ 0〜1）。名前は英字で始まる英数字・`_`・`-` です。
 
 ```sh
-# 背景：人物を穴として、左右から埋める
-kasane in.bmp bg.svg -n 10000 --holes fig.txt --fill h --grow 20
-# 体：首の上（頭に隠れる所）を下から埋める
-kasane in.bmp body.svg -n 20000 --region body.txt --holes head.txt --fill v
-# 頭
-kasane in.bmp head.svg -n 20000 --region head.txt
+kasane in.jpg out.svg --layers layers.txt --preview out.html --draft   # 下書き
+kasane in.jpg out.svg --layers layers.txt --preview out.html           # 仕上げ
 ```
+
+`out.svg`（全部の層。層ごとに `<g id="名前">`）、`out_名前.svg`（層ごと）、`out.html`（ブラウザで開き、マウスを動かすと層がずれる）を書きます。`--layers` のときは、`-n`・`--region`・`--holes`・`--fill`・`--grow` は層の設定に書きます。
+
+## Claude Code から使う
+
+このリポジトリには Claude Code のスキル `kasane`（`.claude/skills/kasane/`）があります。Claude が絵を見て層の多角形を書き、下書き → 確かめ → 仕上げまで進めます。「この写真を楕円で模写して」「層に分けて動かしたい」と頼むと使われます（`/kasane` でも呼べます）。
+
+- ほかのプロジェクトからも使うには、`cargo install --path .` で `kasane` を入れ、スキルを個人のスキルの場所へリンクします: `ln -s "$PWD/.claude/skills/kasane" ~/.claude/skills/kasane`
+- スキルの道具（`tools/`）: 作業用の絵を作る・SVG を PNG に描く・多角形を絵に重ねる・プレビューを撮る（Chrome）・画質を測る。macOS 専用です
+- このリポジトリでは、Claude Code がコミットする前に `cargo test` を走らせる hook があります（`.claude/settings.json`）
 
 ## 向くもの・向かないもの
 
-- 向く：正面を向いた胸像、地が無地に近い絵。大まかな形と色の面
+- 向く：写真・絵画の模写、正面を向いた胸像、層に分けて動かす絵
 - 向かない：細い線や文字、模様の細かい所（既定でもややぼやけます）
-- 層に分けるときの多角形は、絵ごとに手で決める必要があります
 
 ## 画質を測る（開発）
 
 ```sh
 scripts/mk_photo.sh photo.bmp            # 基準の写真（macOS の壁紙を 800px に）
 python3 scripts/mk_bench.py syn.bmp      # 合成の絵
-target/release/kasane photo.bmp out.svg
+kasane photo.bmp out.svg
 scripts/quality.sh photo.bmp out.svg out.png   # 描いた結果の RMSE / PSNR（out.png に描いた絵）
 ```
 
