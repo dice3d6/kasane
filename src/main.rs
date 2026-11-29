@@ -512,7 +512,7 @@ fn svg(cm: &Common, work: &Work, layers: &[(&Layer, &Drawn)]) -> String {
         let gid = if d.name.is_empty() { String::new() } else { format!(r#" id="{}""#, d.name) };
         write!(
             body,
-            r#"<g{gid}{cuse}><rect width="100%" height="100%" fill="{}"/><g fill-opacity="{}">{}</g></g>"#,
+            r#"<g{gid}{cuse}><rect width="{vw}" height="{vh}" fill="{}"/><g fill-opacity="{}">{}</g></g>"#,
             rgb(d.avg),
             cm.o.alpha,
             d.shapes
@@ -609,7 +609,8 @@ mod tests {
         assert!(!s.contains("<!--"));
         assert!(s.contains("input=x&amp;y.png"));
         assert!(!s.contains("in/"));
-        assert!(s.contains(r#"<rect width="100%" height="100%""#));
+        // 背景は数値で書く（sips は % を単位なしの数として読み、100×100 しか塗らない）
+        assert!(s.contains(r#"<rect width="40" height="30""#));
         let l = tiny_svg(Some("my.txt"));
         assert!(l.contains(r#"<g id="bg">"#) && l.contains(r#"<g id="fg--x">"#));
         assert!(l.contains("layer: fg--x n=10 depth=1"));
