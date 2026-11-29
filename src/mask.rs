@@ -127,11 +127,136 @@ pub enum Fill {
     Horizontal,
     /// 下の穴でない画素を写す（首など、下から伸びるもの向き）
     Vertical,
+    /// 左右から混ぜるが、端の色を端のまわりの小さな窓の平均から取る（筋を弱める。GDR-LAYER-004 で比べる候補）
+    HorizontalWindow,
+    /// 範囲の中で穴でない画素から、粗い段から細かい段へなめらかに埋める（押し上げと引き下ろし。GDR-LAYER-004）
+    Smooth,
+}
+
+impl Fill {
+    pub fn parse(v: &str) -> Option<Fill> {
+        match v {
+            "h" => Some(Fill::Horizontal),
+            "v" => Some(Fill::Vertical),
+            "hw" => Some(Fill::HorizontalWindow),
+            "s" => Some(Fill::Smooth),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Fill::Horizontal => "h",
+            Fill::Vertical => "v",
+            Fill::HorizontalWindow => "hw",
+            Fill::Smooth => "s",
+        }
+    }
+}
+
+/// 押し上げと引き下ろし: 範囲の中で穴でない画素を色の元にし、粗い段（重みは和を 1 で頭打ち）から埋める
+fn push_pull(tgt: &mut [f64], hole: &[bool], region: &[bool], w: usize, h: usize, avg: [f64; 3]) {
+    let mut levels: Vec<(usize, usize, Vec<f64>, Vec<f64>)> = Vec::new();
+    let wt0: Vec<f64> = (0..w * h).map(|i| if region[i] && !hole[i] { 1.0 } else { 0.0 }).collect();
+    levels.push((w, h, tgt.to_vec(), wt0));
+    while levels.last().map(|l| l.0 > 1 || l.1 > 1).unwrap() {
+        let (pw, ph, pc, pwt) = levels.last().unwrap();
+        let (pw, ph) = (*pw, *ph);
+        let (nw, nh) = (pw.div_ceil(2), ph.div_ceil(2));
+        let mut col = vec![0.0; nw * nh * 3];
+        let mut wt = vec![0.0; nw * nh];
+        for y in 0..nh {
+            for x in 0..nw {
+                let (mut cs, mut ws) = ([0.0; 3], 0.0);
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        let (xx, yy) = ((2 * x + dx).min(pw - 1), (2 * y + dy).min(ph - 1));
+                        let j = yy * pw + xx;
+                        let a = pwt[j];
+                        for k in 0..3 {
+                            cs[k] += pc[j * 3 + k] * a;
+                        }
+                        ws += a;
+                    }
+                }
+                let i = y * nw + x;
+                if ws > 0.0 {
+                    for k in 0..3 {
+                        col[i * 3 + k] = cs[k] / ws;
+                    }
+                }
+                wt[i] = ws.min(1.0);
+            }
+        }
+        levels.push((nw, nh, col, wt));
+    }
+    // いちばん粗い段: 色の元がなければ下地の平均
+    if let Some(top) = levels.last_mut()
+        && top.3[0] <= 0.0
+    {
+        top.2[..3].copy_from_slice(&avg);
+        top.3[0] = 1.0;
+    }
+    for k in (0..levels.len() - 1).rev() {
+        let (cw, ch, cc) = (levels[k + 1].0, levels[k + 1].1, levels[k + 1].2.clone());
+        let (fw, fh, fc, fwt) = &mut levels[k];
+        for y in 0..*fh {
+            for x in 0..*fw {
+                let i = y * *fw + x;
+                let a = fwt[i];
+                if a >= 1.0 {
+                    continue;
+                }
+                let u = ((x as f64 + 0.5) / 2.0 - 0.5).clamp(0.0, (cw - 1) as f64);
+                let v = ((y as f64 + 0.5) / 2.0 - 0.5).clamp(0.0, (ch - 1) as f64);
+                let (x0, y0) = (u.floor() as usize, v.floor() as usize);
+                let (x1, y1) = ((x0 + 1).min(cw - 1), (y0 + 1).min(ch - 1));
+                let (tx, ty) = (u - x0 as f64, v - y0 as f64);
+                for q in 0..3 {
+                    let at = |xx: usize, yy: usize| cc[(yy * cw + xx) * 3 + q];
+                    let c = (at(x0, y0) * (1.0 - tx) + at(x1, y0) * tx) * (1.0 - ty) + (at(x0, y1) * (1.0 - tx) + at(x1, y1) * tx) * ty;
+                    fc[i * 3 + q] = fc[i * 3 + q] * a + c * (1.0 - a);
+                }
+                fwt[i] = 1.0;
+            }
+        }
+    }
+    let filled = &levels[0].2;
+    for i in 0..w * h {
+        if hole[i] {
+            tgt[i * 3..i * 3 + 3].copy_from_slice(&filled[i * 3..i * 3 + 3]);
+        }
+    }
 }
 
 /// 穴の画素を、まわりの色で埋める（tgt は RGB を並べたもの）
-pub fn fill_holes(tgt: &mut [f64], hole: &[bool], w: usize, h: usize, dir: Fill, avg: [f64; 3]) {
+/// region は描いてよい画素（`s` の色の元を範囲の中に限る）
+pub fn fill_holes(tgt: &mut [f64], hole: &[bool], region: &[bool], w: usize, h: usize, dir: Fill, avg: [f64; 3]) {
+    if dir == Fill::Smooth {
+        push_pull(tgt, hole, region, w, h, avg);
+        return;
+    }
     let orig = tgt.to_vec();
+    // 端の色: hw は端のまわりの窓（縦 ±4・外へ 3 画素）の穴でない画素の平均
+    let edge = |x: usize, y: usize, step: i64| -> [f64; 3] {
+        if dir != Fill::HorizontalWindow {
+            return [orig[(y * w + x) * 3], orig[(y * w + x) * 3 + 1], orig[(y * w + x) * 3 + 2]];
+        }
+        let (mut s, mut n) = ([0.0f64; 3], 0.0f64);
+        for dy in -4i64..=4 {
+            for k in 0..3i64 {
+                let (xx, yy) = (x as i64 + step * k, y as i64 + dy);
+                if xx >= 0 && yy >= 0 && (xx as usize) < w && (yy as usize) < h && !hole[yy as usize * w + xx as usize] {
+                    let j = (yy as usize * w + xx as usize) * 3;
+                    for q in 0..3 {
+                        s[q] += orig[j + q];
+                    }
+                    n += 1.0;
+                }
+            }
+        }
+        s.map(|v| v / n.max(1.0))
+    };
     let px = |i: usize| [orig[i * 3], orig[i * 3 + 1], orig[i * 3 + 2]];
     for y in 0..h {
         for x in 0..w {
@@ -147,7 +272,8 @@ pub fn fill_holes(tgt: &mut [f64], hole: &[bool], w: usize, h: usize, dir: Fill,
                     }
                     if yy < h { px(yy * w + x) } else { avg }
                 }
-                Fill::Horizontal => {
+                Fill::Smooth => unreachable!(),
+                Fill::Horizontal | Fill::HorizontalWindow => {
                     let mut l = x as i64;
                     while l >= 0 && hole[y * w + l as usize] {
                         l -= 1;
@@ -160,11 +286,11 @@ pub fn fill_holes(tgt: &mut [f64], hole: &[bool], w: usize, h: usize, dir: Fill,
                         (true, true) => {
                             let (a, b) = (l as usize, r);
                             let t = (x - a) as f64 / (b - a) as f64;
-                            let (pa, pb) = (px(y * w + a), px(y * w + b));
+                            let (pa, pb) = (edge(a, y, -1), edge(b, y, 1));
                             [0, 1, 2].map(|q| pa[q] * (1.0 - t) + pb[q] * t)
                         }
-                        (true, false) => px(y * w + l as usize),
-                        (false, true) => px(y * w + r),
+                        (true, false) => edge(l as usize, y, -1),
+                        (false, true) => edge(r, y, 1),
                         _ => avg,
                     }
                 }
@@ -221,10 +347,35 @@ mod tests {
     }
 
     #[test]
+    fn smooth_fill() {
+        // 穴でない画素は変わらない・平らな絵の穴は同じ色・範囲の外の色は入らない・全部が穴なら平均・奇数の大きさ
+        let (w, h) = (9, 7);
+        let mut t: Vec<f64> = (0..w * h).flat_map(|i| if i % w < 6 { [50.0, 60.0, 70.0] } else { [250.0, 0.0, 0.0] }).collect();
+        let orig = t.clone();
+        let hole: Vec<bool> = (0..w * h).map(|i| (1..4).contains(&(i % w)) && (2..5).contains(&(i / w))).collect();
+        let region: Vec<bool> = (0..w * h).map(|i| i % w < 6).collect();
+        fill_holes(&mut t, &hole, &region, w, h, Fill::Smooth, [0.0; 3]);
+        for i in 0..w * h {
+            if hole[i] {
+                for k in 0..3 {
+                    assert!((t[i * 3 + k] - orig[0 + k]).abs() < 1e-9, "{i}");
+                }
+            } else {
+                assert_eq!(&t[i * 3..i * 3 + 3], &orig[i * 3..i * 3 + 3]);
+            }
+        }
+        let mut t2 = vec![1.0; 5 * 3 * 3];
+        fill_holes(&mut t2, &[true; 15], &[true; 15], 5, 3, Fill::Smooth, [7.0, 8.0, 9.0]);
+        assert_eq!(&t2[..3], &[7.0, 8.0, 9.0]);
+        assert_eq!(Fill::parse("s"), Some(Fill::Smooth));
+        assert_eq!(Fill::parse(Fill::HorizontalWindow.name()), Some(Fill::HorizontalWindow));
+    }
+
+    #[test]
     fn horizontal_fill_blends() {
         // 1 行 3 画素。真ん中が穴、左が黒・右が白 → 灰色
         let mut t = vec![0.0, 0.0, 0.0, 9.0, 9.0, 9.0, 200.0, 200.0, 200.0];
-        fill_holes(&mut t, &[false, true, false], 3, 1, Fill::Horizontal, [0.0; 3]);
+        fill_holes(&mut t, &[false, true, false], &[true; 3], 3, 1, Fill::Horizontal, [0.0; 3]);
         assert_eq!(&t[3..6], &[100.0, 100.0, 100.0]);
     }
 }

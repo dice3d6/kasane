@@ -52,7 +52,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --style 名前   作風（poster・woodcut・lowpoly・mosaic・abstract・icon・placeholder）。明示したオプションが勝つ
       --region FILE  描く範囲（多角形か白黒の絵。外は描かず、SVG でも切り抜く）
       --holes FILE   穴（多角形か白黒の絵。まわりの色で埋めてから描く。手前の層に隠れる所）
-      --fill h|v     穴の埋め方（h：左右から混ぜる・既定 ／ v：下から写す）
+      --fill h|v|s   穴の埋め方（h：左右から混ぜる・既定 ／ v：下から写す ／ s：まわりからなめらかに）
       --grow N       穴を広げる幅（元の絵の画素。既定 3）
       --layers FILE  層の設定ファイル。層を順に描き、1 つの SVG と層ごとの SVG を書く
       --preview FILE 層を重ねて動かして見る HTML を書く（--layers と一緒に使う）
@@ -303,11 +303,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
                 o.per_layer = true;
             }
             "--fill" => {
-                o.fill = match it.next().as_deref() {
-                    Some("h") => Fill::Horizontal,
-                    Some("v") => Fill::Vertical,
-                    v => return Err(format!("--fill は h か v です: {v:?}")),
-                };
+                let v = it.next().unwrap_or_default();
+                o.fill = Fill::parse(&v).ok_or_else(|| format!("--fill は h・v・s です: {v}"))?;
                 o.per_layer = true;
             }
             "--grow" => {
@@ -675,7 +672,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     }
     avg = avg.map(|v| v / cnt);
     let mut px = work.px.clone();
-    mask::fill_holes(&mut px, &hole, w, h, ly.fill, avg);
+    mask::fill_holes(&mut px, &hole, &m, w, h, ly.fill, avg);
     // 広げた帯（穴の外）は元の色に戻す。広げるのは、埋める色を輪郭の線から取らないためで、帯そのものは手前の層に隠れない
     for i in 0..w * h {
         if hole[i] && !hole0[i] {
@@ -836,7 +833,7 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
     match &o.layers {
         None => {
             let ly = layers[0].0;
-            write!(m, " n={} fill={} grow={} shape={}", ly.n, if ly.fill == Fill::Vertical { "v" } else { "h" }, ly.grow, ly.kinds.label()).unwrap();
+            write!(m, " n={} fill={} grow={} shape={}", ly.n, ly.fill.name(), ly.grow, ly.kinds.label()).unwrap();
             if let Some(st) = o.style {
                 write!(m, " style={}", st.name).unwrap();
             }

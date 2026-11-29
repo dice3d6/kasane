@@ -59,13 +59,7 @@ pub fn parse(text: &str, base: &std::path::Path, default_n: usize, default_grow:
                 "n" => ly.n = v.parse().ok().filter(|&n| n >= 1).ok_or_else(bad)?,
                 "region" => ly.region = Some(path(v)),
                 "holes" => ly.holes = Some(path(v)),
-                "fill" => {
-                    ly.fill = match v {
-                        "h" => Fill::Horizontal,
-                        "v" => Fill::Vertical,
-                        _ => return Err(bad()),
-                    }
-                }
+                "fill" => ly.fill = Fill::parse(v).ok_or_else(bad)?,
                 "grow" => ly.grow = v.parse().ok().filter(|g: &f64| g.is_finite() && *g >= 0.0).ok_or_else(bad)?,
                 "shape" => ly.kinds = Kinds::parse(v).map_err(&at)?,
                 "colors" => ly.colors = Some(v.parse().ok().filter(|n| (2..=64).contains(n)).ok_or_else(bad)?),
