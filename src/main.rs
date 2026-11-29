@@ -1,12 +1,14 @@
 //! kasane：画像を、半透明の回転した楕円（既定）・三角形・長方形を重ねて模写し、SVG に書き出す。
 //! 層に分けて動かすために、描く範囲と、埋めてから描く穴（多角形か白黒の絵）を指定できる。
 //! 層の設定ファイルで複数の層を一度に描き、動かして見るプレビューの HTML も書ける。
+//! 精度を段階で選べ（GDR-CLI-001）、制作の過程を MP4 の動画に書ける（GDR-IO-003）。
 
 mod bmp;
 mod fit;
 mod geom;
 mod layers;
 mod mask;
+mod movie;
 
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
@@ -24,16 +26,18 @@ macro_rules! say {
 
 const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
 
-  -n, --shapes N     探索する図形の数（既定 45000。重なりで捨てた分だけ、置く数は少し減る）
+  -q, --quality 段階 精度（draft・low・normal・high・max。既定 normal）。-n と層の n には段階の倍率がかかる
+  -n, --shapes N     探索する図形の数（normal での数。既定 45000。重なりで捨てた分だけ、置く数は少し減る）
   -e, --every N      N 枚ごとに途中の SVG も書く（出力_N.svg）
   -s, --size N       評価と書き出しの大きさ（長い辺の画素。既定は入力の長い辺と 800 の小さいほう）
   -a, --alpha A      図形の不透明度（既定 0.5）
       --seed N       乱数の種（既定 0。同じ版・同じ環境・同じ設定なら -j によらず同じ結果）
-  -k, --searches K   1 枚あたりの探索の数（既定 4。多いほど良く、遅い）
-      --batch M      1 回に同時に探す数（既定 16。重ならないものだけ置く）
+  -k, --searches K   1 枚あたりの探索の数（既定は段階による。normal は 4。多いほど良く、遅い）
+      --batch M      1 回に同時に探す数（既定は段階による。normal は 16。重ならないものだけ置く）
       --pow P        図形の大きさの移り方（大きいほど早く細かくなる。既定 12）
   -j, --threads N    スレッドの数（既定 CPU の数。結果は変わらず、速さだけが変わる）
-      --draft        速く粗く試す（大きさ 220・図形の数 1/20・--batch 4）
+      --draft        -q draft の別名（速く粗く試す）
+      --movie FILE   制作の過程を MP4 の動画（10 秒ほど）に書く（macOS の avconvert を使う。1 枚で描くときだけ）
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
       --region FILE  描く範囲（多角形か白黒の絵。外は描かず、SVG でも切り抜く）
       --holes FILE   穴（多角形か白黒の絵。まわりの色で埋めてから描く。手前の層に隠れる所）
@@ -56,11 +60,14 @@ struct Opt {
     size: Option<f64>,
     alpha: f64,
     seed: u64,
-    searches: usize,
+    searches: Option<usize>,
     batch: Option<usize>,
     pow: f64,
     threads: usize,
-    draft: bool,
+    /// 精度の段階（LEVELS の添字）と、指定した名前（--draft との食い違いの確かめ）
+    quality: usize,
+    quality_set: Option<&'static str>,
+    movie: Option<String>,
     region: Option<String>,
     holes: Option<String>,
     fill: Fill,
@@ -70,6 +77,41 @@ struct Opt {
     preview: Option<String>,
     /// 層ごとのオプション（-n・--region・--holes・--fill・--grow・--shape）を指定したか
     per_layer: bool,
+}
+
+/// 精度の段階（GDR-CLI-001）。図形の数は normal を 1 とする倍率（num / den）。size が None なら入力の長い辺と 800 の小さいほう。
+/// 基準の写真・Apple M4 で draft 0.7 秒・26.5dB / low 3.2 秒・34.3dB / normal 24 秒・40.5dB / high 40 秒・42.5dB / max 117 秒・44.5dB
+struct Level {
+    name: &'static str,
+    size: Option<f64>,
+    num: usize,
+    den: usize,
+    k: usize,
+    batch: usize,
+}
+
+const LEVELS: [Level; 5] = [
+    Level { name: "draft", size: Some(220.0), num: 1, den: 20, k: 4, batch: 4 },
+    Level { name: "low", size: None, num: 1, den: 4, k: 1, batch: 16 },
+    Level { name: "normal", size: None, num: 1, den: 1, k: 4, batch: 16 },
+    Level { name: "high", size: None, num: 2, den: 1, k: 4, batch: 16 },
+    Level { name: "max", size: None, num: 3, den: 1, k: 8, batch: 16 },
+];
+const NORMAL: usize = 2;
+
+/// 段階を決める。--draft と違う段階を一緒に指定したら止める
+fn set_quality(o: &mut Opt, v: &str) -> Result<(), String> {
+    let i = LEVELS.iter().position(|l| l.name == v).ok_or_else(|| {
+        format!("-q の段階は {} です: {v}", LEVELS.iter().map(|l| l.name).collect::<Vec<_>>().join("・"))
+    })?;
+    if let Some(prev) = o.quality_set
+        && prev != LEVELS[i].name
+    {
+        return Err(format!("精度の段階が 2 つ指定されています: {prev} と {}", LEVELS[i].name));
+    }
+    o.quality = i;
+    o.quality_set = Some(LEVELS[i].name);
+    Ok(())
 }
 
 fn num<T: std::str::FromStr>(k: &str, v: Option<String>) -> Result<T, String> {
@@ -91,11 +133,13 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         size: None,
         alpha: 0.5,
         seed: 0,
-        searches: 4,
+        searches: None,
         batch: None,
         pow: 12.0,
         threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
-        draft: false,
+        quality: NORMAL,
+        quality_set: None,
+        movie: None,
         region: None,
         holes: None,
         fill: Fill::Horizontal,
@@ -117,11 +161,16 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "-s" | "--size" => o.size = Some(num(&a, it.next())?),
             "-a" | "--alpha" => o.alpha = num(&a, it.next())?,
             "--seed" => o.seed = num(&a, it.next())?,
-            "-k" | "--searches" => o.searches = num(&a, it.next())?,
+            "-k" | "--searches" => o.searches = Some(num(&a, it.next())?),
             "--batch" => o.batch = Some(num(&a, it.next())?),
             "--pow" => o.pow = num(&a, it.next())?,
             "-j" | "--threads" => o.threads = num::<usize>(&a, it.next())?.max(1),
-            "--draft" => o.draft = true,
+            "--draft" => set_quality(&mut o, "draft")?,
+            "-q" | "--quality" => {
+                let v = it.next().ok_or("-q に値がありません（draft・low・normal・high・max）")?;
+                set_quality(&mut o, &v)?;
+            }
+            "--movie" => o.movie = Some(it.next().ok_or("--movie に値がありません")?),
             "--region" => {
                 o.region = Some(it.next().ok_or("--region に値がありません")?);
                 o.per_layer = true;
@@ -165,7 +214,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     if o.shapes == 0 {
         return Err("--shapes は 1 以上です".into());
     }
-    if o.searches == 0 {
+    if o.searches == Some(0) {
         return Err("--searches は 1 以上です".into());
     }
     if o.size.is_some_and(|s| !(s.is_finite() && s >= 1.0)) {
@@ -188,6 +237,17 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     }
     if o.preview.is_some() && o.layers.is_none() {
         return Err("--preview は --layers と一緒に使います".into());
+    }
+    if let Some(m) = &o.movie {
+        if !m.to_ascii_lowercase().ends_with(".mp4") {
+            return Err(format!("--movie は .mp4 のファイルです: {m}"));
+        }
+        if o.layers.is_some() {
+            return Err("--movie は 1 枚で描くときだけ使えます（--layers と一緒には使えません）".into());
+        }
+        if pos.last().is_some_and(|out| out == m) {
+            return Err("--movie と出力の SVG が同じ名前です".into());
+        }
     }
     o.output = pos.pop().unwrap();
     o.input = pos.pop().unwrap();
@@ -269,6 +329,8 @@ struct Drawn {
     by_kind: [usize; 3],
     discarded: usize,
     rmse: f64,
+    /// 動画の結果（--movie のとき）
+    movie: Option<Result<(), String>>,
 }
 
 /// 共通の設定
@@ -276,15 +338,21 @@ struct Common<'a> {
     o: &'a Opt,
     size: f64,
     batch: usize,
+    searches: usize,
 }
 
 fn run(o: &Opt) -> Result<(), String> {
     let src = bmp::load(&o.input)?;
-    let size = o.size.unwrap_or(if o.draft { 220.0 } else { (src.w.max(src.h) as f64).min(800.0) });
-    let batch = o.batch.unwrap_or(if o.draft { 4 } else { 16 });
+    let lv = &LEVELS[o.quality];
+    if o.movie.is_some() {
+        movie::check_tool()?;
+    }
+    let size = o.size.unwrap_or(lv.size.unwrap_or((src.w.max(src.h) as f64).min(800.0)));
+    let batch = o.batch.unwrap_or(lv.batch);
+    let searches = o.searches.unwrap_or(lv.k);
     let work = shrink(&src, size);
-    let cm = Common { o, size, batch };
-    let scale = |n: usize| if o.draft { (n / 20).max(1) } else { n };
+    let cm = Common { o, size, batch, searches };
+    let scale = |n: usize| (n * lv.num / lv.den).max(1);
 
     let ls: Vec<Layer> = match &o.layers {
         None => vec![Layer {
@@ -330,6 +398,10 @@ fn run(o: &Opt) -> Result<(), String> {
         let (ly, d) = &drawn[0];
         write_file(&o.output, &svg(&cm, &work, &[(ly, d)]))?;
         say!("→ {}（描いた結果の画質は scripts/quality.sh で測る）", o.output);
+        if let (Some(res), Some(mp4)) = (&d.movie, &o.movie) {
+            res.clone()?;
+            say!("→ {mp4}（制作の過程の動画）");
+        }
         return Ok(());
     }
     let all: Vec<(&Layer, &Drawn)> = drawn.iter().map(|(l, d)| (l, d)).collect();
@@ -402,10 +474,22 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     let o = cm.o;
     let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, ..Params::default() } };
     let mut cur: Vec<f64> = (0..w * h * 3).map(|i| avg[i % 3]).collect();
-    let plan = Plan { shapes: ly.n, searches: o.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
-    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, by_kind: [0; 3], discarded: 0, rmse: 0.0 };
+    let plan = Plan { shapes: ly.n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
+    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, by_kind: [0; 3], discarded: 0, rmse: 0.0, movie: None };
     let every = o.every.unwrap_or(ly.n).max(1);
-    let st = t.run(&mut cur, &plan, |n, best, _| {
+    // 動画: コマは一時ファイルの .mov に書く（GDR-IO-003）
+    let tmp = movie::temp_path();
+    let mut mv = match &o.movie {
+        None => None,
+        Some(_) => {
+            let f = std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+            Some(movie::Movie::start(std::io::BufWriter::new(f), &cur, w, h, ly.n).map_err(|e| format!("動画: {e}"))?)
+        }
+    };
+    let st = t.run(&mut cur, &plan, |n, best, now| {
+        if let Some(m) = mv.as_mut() {
+            m.step(n, now).map_err(|e| format!("動画: {e}"))?;
+        }
         if let Some(b) = best {
             d.shapes.push_str(&shape_svg(b));
             d.count += 1;
@@ -424,6 +508,11 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     })?;
     d.discarded = st.discarded;
     d.rmse = t.rmse(&cur);
+    if let (Some(m), Some(mp4)) = (mv, &o.movie) {
+        let res = m.finish().map_err(|e| format!("動画: {e}")).and_then(|_| movie::convert(&tmp, mp4));
+        d.movie = Some(res);
+    }
+    let _ = std::fs::remove_file(&tmp);
     Ok(d)
 }
 
@@ -464,16 +553,16 @@ fn base(p: &str) -> String {
 fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
     let o = cm.o;
     let mut m = format!(
-        "kasane={} input={} size={} alpha={} searches={} batch={} pow={} seed={} draft={}",
+        "kasane={} input={} size={} alpha={} searches={} batch={} pow={} seed={} quality={}",
         env!("CARGO_PKG_VERSION"),
         base(&o.input),
         cm.size,
         o.alpha,
-        o.searches,
+        cm.searches,
         cm.batch,
         o.pow,
         o.seed,
-        o.draft
+        LEVELS[o.quality].name
     );
     match &o.layers {
         None => {
@@ -590,7 +679,7 @@ mod tests {
         let o = args("in/x&y.png out.svg -n 30 --seed 3").unwrap();
         let o = Opt { layers: layers.map(String::from), ..o };
         let work = shrink(&src, 40.0);
-        let cm = Common { o: &o, size: 40.0, batch: 4 };
+        let cm = Common { o: &o, size: 40.0, batch: 4, searches: 4 };
         let ls = match layers {
             None => vec![Layer { name: String::new(), n: 30, region: None, holes: None, fill: Fill::Horizontal, grow: 3.0, depth: 0.0, kinds: Kinds::default(), line: String::new() }],
             Some(_) => layers::parse("bg n=20 shape=triangle,rect\nfg--x n=10 depth=1", std::path::Path::new("."), 30, 3.0).unwrap(),
