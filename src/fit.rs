@@ -1,8 +1,8 @@
 //! 図形を 1 枚置くごとに、元の絵との差がいちばん減る楕円（位置・大きさ・向き）と色を探す。
 //! 色は形が決まれば最小二乗で一意に決まるので、探すのは形だけ（乱択 60 個から山登り）。
-//! 色と誤差の変化は、楕円の内側の 5 つの和から式で求める（GDR-FIT-001）。
+//! 色と誤差の変化は、図形に覆われた割合で重みを付けた和から式で求める（GDR-FIT-005）。
 //! 1 枚ごとの探索の数は固定し、スレッドは速さだけに効かせる（GDR-PERF-002）。
-//! 図形の種類（楕円・三角形・長方形）は geom.rs。区間・乱択・山登りだけが種類ごとに違う（GDR-FIT-004）。
+//! 図形の種類（楕円・三角形・長方形）は geom.rs。線の区間・乱択・山登りだけが種類ごとに違う（GDR-FIT-006）。
 
 pub use crate::geom::{Ellipse, Geom, Kind, Kinds};
 use crate::geom::{centroid, min_height};
@@ -66,7 +66,7 @@ pub struct Params {
     pub tries: usize,
     /// 山登りで、続けて良くならなかったら止める回数
     pub patience: usize,
-    /// 図形の種類（GDR-FIT-004）
+    /// 図形の種類（GDR-FIT-006）
     pub kinds: Kinds,
 }
 
@@ -104,8 +104,8 @@ impl Plan {
 /// 山登りで動かした半径の下限（GDR-FIT-003）
 const MIN_R: f64 = 0.5;
 
-/// 三角形の最小の高さの下限（評価の画素。GDR-FIT-004）
-const MIN_H: f64 = 1.0;
+/// 三角形の最小の高さの下限（評価の画素。GDR-FIT-006 で 1.0 → 0.5）
+const MIN_H: f64 = 0.5;
 
 /// 置いた数と、重なりで捨てた数
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -119,13 +119,90 @@ pub fn bbox(g: &Geom) -> [f64; 4] {
     g.bbox()
 }
 
-/// 箱が交わるか（接するものも交わるとみなす）
+/// 箱がかかる画素の範囲が交わるか（同じ画素を少しでも覆いうるなら交わるとみなす。GDR-FIT-005）
 fn overlap(a: &[f64; 4], b: &[f64; 4]) -> bool {
-    a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+    let px = |v: &[f64; 4]| [v[0].floor(), v[1].floor(), v[2].ceil(), v[3].ceil()];
+    let (a, b) = (px(a), px(b));
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+/// 図形の外接の箱がかかる行に印を付ける（差の分布を直す行）
+fn mark_rows(g: &Geom, rows: &mut [bool]) {
+    let b = g.bbox();
+    let y0 = (b[1].floor().max(0.0) as usize).min(rows.len());
+    let y1 = (b[3].ceil().max(0.0) as usize).min(rows.len());
+    for r in &mut rows[y0..y1] {
+        *r = true;
+    }
+}
+
+/// 画素を縦に分ける線の数と、線の高さ（画素の中の等間隔。GDR-FIT-005）
+pub const SUB: usize = 4;
+const SUB_Y: [f64; SUB] = [0.125, 0.375, 0.625, 0.875];
+
+/// 画素 x の覆われた割合（線ごとの区間と [x, x+1] の重なりの平均）
+#[inline]
+fn weight(iv: &[(f64, f64)], x: usize) -> f64 {
+    let (p0, p1) = (x as f64, x as f64 + 1.0);
+    let mut w = 0.0;
+    for v in iv {
+        w += (v.1.min(p1) - v.0.max(p0)).max(0.0);
+    }
+    w / SUB as f64
+}
+
+/// 図形ごとに 1 回だけ求める、行の高さ yc で覆う x の区間の係数
+enum Prep {
+    Ell { x: f64, y: f64, a: f64, bk: f64, dk: f64 },
+    Poly { v: [(f64, f64); 4], n: usize },
+}
+
+impl Prep {
+    fn new(g: &Geom) -> Prep {
+        match g {
+            Geom::Ellipse(e) => {
+                let (si, co) = e.a.sin_cos();
+                let (irx2, iry2) = (1.0 / (e.rx * e.rx), 1.0 / (e.ry * e.ry));
+                Prep::Ell { x: e.x, y: e.y, a: co * co * irx2 + si * si * iry2, bk: 2.0 * co * si * (irx2 - iry2), dk: si * si * irx2 + co * co * iry2 }
+            }
+            Geom::Rect(e) => Prep::Poly { v: e.corners(), n: 4 },
+            Geom::Tri(p) => Prep::Poly { v: [p[0], p[1], p[2], (0.0, 0.0)], n: 3 },
+        }
+    }
+
+    #[inline]
+    fn interval(&self, yc: f64) -> Option<(f64, f64)> {
+        match self {
+            Prep::Ell { x, y, a, bk, dk } => {
+                let dy = yc - y;
+                let b = bk * dy;
+                let d = dk * dy * dy - 1.0;
+                let disc = b * b - 4.0 * a * d;
+                if disc < 0.0 {
+                    return None;
+                }
+                let sq = disc.sqrt();
+                let inv2a = 0.5 / a;
+                Some((x + (-b - sq) * inv2a, x + (-b + sq) * inv2a))
+            }
+            Prep::Poly { v, n } => {
+                let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                for i in 0..*n {
+                    let (a, b) = (v[i], v[(i + 1) % n]);
+                    if (a.1 <= yc) != (b.1 <= yc) {
+                        let x = a.0 + (yc - a.1) * (b.0 - a.0) / (b.1 - a.1);
+                        lo = lo.min(x);
+                        hi = hi.max(x);
+                    }
+                }
+                (lo <= hi).then_some((lo, hi))
+            }
+        }
+    }
 }
 
 /// 乱択の三角形。半径 max_r の円板に 3 点を置き、重心を (x, y) に合わせる。
-/// 最小の高さが下限に満たなければ引き直し、20 回で満たなければ正三角形にする（GDR-FIT-004 §4.2）
+/// 最小の高さが下限に満たなければ引き直し、20 回で満たなければ正三角形にする（GDR-FIT-006 §4.2）
 fn random_tri(r: &mut Rng, x: f64, y: f64, max_r: f64) -> [(f64, f64); 3] {
     let rad = max_r + 1.0;
     for _ in 0..20 {
@@ -227,147 +304,153 @@ fn better(a: &Shape, sa: usize, b: &Option<(Shape, usize)>) -> bool {
 }
 
 impl Target {
-    /// 図形の内側（画素の中心で判定）を行ごとの区間で返す。f(y, x0, x1) の x1 は含まない
+    /// 図形が画素を覆う割合を、行ごとに返す（GDR-FIT-005）。画素を縦に SUB 本の線に分け、各線で覆う x の区間を正確に求める。
+    /// f(y, 縁の左の始まり, 内側の始まり, 内側の終わり, 縁の右の終わり, 線ごとの区間)。
+    /// 内側 [xi0, xi1) はすべての線が覆う（割合 1）。縁 [xa, xi0) と [xi1, xb) の割合は weight で求める
     #[inline]
-    pub fn spans<F: FnMut(usize, usize, usize)>(&self, g: &Geom, f: F) {
-        match g {
-            Geom::Ellipse(e) => self.spans_ellipse(e, f),
-            Geom::Rect(e) => self.spans_poly(&e.corners(), f),
-            Geom::Tri(p) => self.spans_poly(p, f),
-        }
-    }
-
-    /// 凸の多角形の区間。行の中心の高さで辺と交わる 2 点の間（GDR-FIT-004 §4.3）
-    #[inline]
-    fn spans_poly<F: FnMut(usize, usize, usize)>(&self, v: &[(f64, f64)], mut f: F) {
-        let (mut miny, mut maxy) = (f64::INFINITY, f64::NEG_INFINITY);
-        for p in v {
-            miny = miny.min(p.1);
-            maxy = maxy.max(p.1);
-        }
-        let y0 = ((miny - 0.5).ceil() as i64).max(0);
-        let y1 = ((maxy - 0.5).floor() as i64).min(self.h as i64 - 1);
-        for y in y0..=y1 {
-            let yc = y as f64 + 0.5;
-            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-            for i in 0..v.len() {
-                let (a, b) = (v[i], v[(i + 1) % v.len()]);
-                if (a.1 <= yc) != (b.1 <= yc) {
-                    let x = a.0 + (yc - a.1) * (b.0 - a.0) / (b.1 - a.1);
-                    lo = lo.min(x);
-                    hi = hi.max(x);
+    pub fn cover_rows<F: FnMut(usize, usize, usize, usize, usize, &[(f64, f64)])>(&self, g: &Geom, mut f: F) {
+        let prep = Prep::new(g);
+        let b = g.bbox();
+        let y0 = (b[1].floor() as i64).max(0);
+        let y1 = (b[3].ceil() as i64).min(self.h as i64);
+        let w = self.w as i64;
+        let mut iv = [(0.0f64, 0.0f64); SUB];
+        for y in y0..y1 {
+            let mut n = 0;
+            let (mut lo_min, mut lo_max, mut hi_min, mut hi_max) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+            for (s, yc) in SUB_Y.iter().enumerate() {
+                let _ = s;
+                if let Some(v) = prep.interval(y as f64 + yc) {
+                    iv[n] = v;
+                    n += 1;
+                    lo_min = lo_min.min(v.0);
+                    lo_max = lo_max.max(v.0);
+                    hi_min = hi_min.min(v.1);
+                    hi_max = hi_max.max(v.1);
                 }
             }
-            if lo > hi {
+            if n == 0 {
                 continue;
             }
-            let xa = ((lo - 0.5).ceil() as i64).max(0);
-            let xb = ((hi - 0.5).floor() as i64).min(self.w as i64 - 1);
-            if xa <= xb {
-                f(y as usize, xa as usize, xb as usize + 1);
+            let xa = (lo_min.floor() as i64).clamp(0, w);
+            let xb = (hi_max.ceil() as i64).clamp(0, w);
+            if xa >= xb {
+                continue;
             }
+            let (mut xi0, mut xi1) = if n == SUB { ((lo_max.ceil() as i64).clamp(xa, xb), (hi_min.floor() as i64).clamp(xa, xb)) } else { (xa, xa) };
+            if xi1 < xi0 {
+                xi1 = xi0;
+            }
+            if xi0 == xi1 {
+                xi0 = xb;
+                xi1 = xb;
+            }
+            f(y as usize, xa as usize, xi0 as usize, xi1 as usize, xb as usize, &iv[..n]);
         }
     }
 
-    /// 楕円の区間（GDR-FIT-001 §4.2）
-    #[inline]
-    fn spans_ellipse<F: FnMut(usize, usize, usize)>(&self, e: &Ellipse, mut f: F) {
-        let (si, co) = e.a.sin_cos();
-        let (irx2, iry2) = (1.0 / (e.rx * e.rx), 1.0 / (e.ry * e.ry));
-        let a = co * co * irx2 + si * si * iry2;
-        let bk = 2.0 * co * si * (irx2 - iry2);
-        let dk = si * si * irx2 + co * co * iry2;
-        let hy = (e.rx * e.rx * si * si + e.ry * e.ry * co * co).sqrt();
-        let y0 = ((e.y - hy - 0.5).ceil() as i64).max(0);
-        let y1 = ((e.y + hy - 0.5).floor() as i64).min(self.h as i64 - 1);
-        let inv2a = 0.5 / a;
-        for y in y0..=y1 {
-            let dy = y as f64 + 0.5 - e.y;
-            let b = bk * dy;
-            let d = dk * dy * dy - 1.0;
-            let disc = b * b - 4.0 * a * d;
-            if disc < 0.0 {
-                continue;
-            }
-            let sq = disc.sqrt();
-            let lo = (-b - sq) * inv2a;
-            let hi = (-b + sq) * inv2a;
-            let xa = ((e.x + lo - 0.5).ceil() as i64).max(0);
-            let xb = ((e.x + hi - 0.5).floor() as i64).min(self.w as i64 - 1);
-            if xa <= xb {
-                f(y as usize, xa as usize, xb as usize + 1);
-            }
-        }
-    }
-
-    /// 図形の内側で、描いてよい画素の添字（RGB の先頭）を返す
-    #[inline]
-    pub fn each<F: FnMut(usize)>(&self, e: &Geom, mut f: F) {
-        self.spans(e, |y, x0, x1| {
+    /// 図形が覆う画素と割合（w > 0・描いてよい画素だけ）。f(添字（RGB の先頭）, w)
+    pub fn cover<F: FnMut(usize, f64)>(&self, g: &Geom, mut f: F) {
+        self.cover_rows(g, |y, xa, xi0, xi1, xb, iv| {
             let row = y * self.w;
-            for x in x0..x1 {
-                if self.mask[row + x] {
-                    f((row + x) * 3);
+            for x in xa..xb {
+                let wt = if x >= xi0 && x < xi1 { 1.0 } else { weight(iv, x) };
+                if wt > 0.0 && self.mask[row + x] {
+                    f((row + x) * 3, wt);
                 }
             }
         });
     }
 
-    /// 楕円の色と Δ を、内側の 5 つの和から式で求める（GDR-FIT-001 §4.1）。
+    /// 図形の色と Δ を、覆われた割合で重みを付けた 7 つの和から式で求める（GDR-FIT-005 §4.1）。
     /// 桁落ちを減らすため、t と c から 128 を引いてから和を取る（Δ は平行移動で変わらない）
     pub fn eval(&self, cur: &[f64], e: Geom) -> Shape {
+        self.eval_with(cur, e, None)
+    }
+
+    /// 色を与えたときは、その色で Δ を求める（書き出す桁に丸めた色。GDR-FIT-005 の B-1）
+    fn eval_with(&self, cur: &[f64], e: Geom, fixed: Option<[f64; 3]>) -> Shape {
         const O: f64 = 128.0;
         let al = self.params.alpha;
-        let (mut st, mut sc, mut stc, mut scc) = ([0.0; 3], [0.0; 3], [0.0; 3], [0.0; 3]);
-        let mut n = 0usize;
-        // 行ごとの区間を受け取り、その中の画素をまとめて足す（画素ごとに関数を呼ばない）
-        self.spans(&e, |y, x0, x1| {
+        // Σw·t・Σw·c・Σw·t·c・Σw·c²・Σw²·c・Σw²·c²（色ごと）と Σw²
+        let (mut swt, mut swc, mut swtc, mut swcc, mut sw2c, mut sw2cc) = ([0.0; 3], [0.0; 3], [0.0; 3], [0.0; 3], [0.0; 3], [0.0; 3]);
+        let mut sw2 = 0.0;
+        self.cover_rows(&e, |y, xa, xi0, xi1, xb, iv| {
             let row = y * self.w;
-            let (m, tp, cp) = (&self.mask[row + x0..row + x1], &self.px[(row + x0) * 3..(row + x1) * 3], &cur[(row + x0) * 3..(row + x1) * 3]);
-            // 行の合計は局所の変数に取り、行の終わりに 1 回だけ足す（レジスタに載せる）
+            // 内側（割合 1）は局所の変数で速く足す
             let (mut a, mut b, mut ab, mut bb) = ([0.0f64; 3], [0.0f64; 3], [0.0f64; 3], [0.0f64; 3]);
             let mut cnt = 0usize;
-            for (j, &ok) in m.iter().enumerate() {
-                if !ok {
-                    continue;
+            {
+                let (m, tp, cp) = (&self.mask[row + xi0..row + xi1], &self.px[(row + xi0) * 3..(row + xi1) * 3], &cur[(row + xi0) * 3..(row + xi1) * 3]);
+                for (j, &ok) in m.iter().enumerate() {
+                    if !ok {
+                        continue;
+                    }
+                    for k in 0..3 {
+                        let t = tp[j * 3 + k] - O;
+                        let c = cp[j * 3 + k] - O;
+                        a[k] += t;
+                        b[k] += c;
+                        ab[k] += t * c;
+                        bb[k] += c * c;
+                    }
+                    cnt += 1;
                 }
-                for k in 0..3 {
-                    let t = tp[j * 3 + k] - O;
-                    let c = cp[j * 3 + k] - O;
-                    a[k] += t;
-                    b[k] += c;
-                    ab[k] += t * c;
-                    bb[k] += c * c;
-                }
-                cnt += 1;
             }
             for k in 0..3 {
-                st[k] += a[k];
-                sc[k] += b[k];
-                stc[k] += ab[k];
-                scc[k] += bb[k];
+                swt[k] += a[k];
+                swc[k] += b[k];
+                swtc[k] += ab[k];
+                swcc[k] += bb[k];
+                sw2c[k] += b[k];
+                sw2cc[k] += bb[k];
             }
-            n += cnt;
+            sw2 += cnt as f64;
+            // 縁は割合で重みを付ける
+            for x in (xa..xi0).chain(xi1..xb) {
+                let i = row + x;
+                if !self.mask[i] {
+                    continue;
+                }
+                let w = weight(iv, x);
+                if w <= 0.0 {
+                    continue;
+                }
+                let w2 = w * w;
+                for k in 0..3 {
+                    let t = self.px[i * 3 + k] - O;
+                    let c = cur[i * 3 + k] - O;
+                    swt[k] += w * t;
+                    swc[k] += w * c;
+                    swtc[k] += w * t * c;
+                    swcc[k] += w * c * c;
+                    sw2c[k] += w2 * c;
+                    sw2cc[k] += w2 * c * c;
+                }
+                sw2 += w2;
+            }
         });
-        if n == 0 {
+        if sw2 == 0.0 {
             return Shape { e, color: [0.0; 3], delta: 0.0 };
         }
-        let nf = n as f64;
         let mut color = [0.0; 3];
         let mut d = 0.0;
         for k in 0..3 {
-            let col = ((st[k] - (1.0 - al) * sc[k]) / (al * nf) + O).clamp(0.0, 255.0);
+            let swa = swt[k] - swc[k];
+            let col = match fixed {
+                Some(f) => f[k],
+                None => ((swa + al * sw2c[k]) / (al * sw2) + O).clamp(0.0, 255.0),
+            };
             color[k] = col;
             let cc = col - O;
-            let sa = st[k] - sc[k];
-            let sac = stc[k] - scc[k];
-            d += 2.0 * al * (sac - cc * sa) + al * al * (scc[k] - 2.0 * cc * sc[k] + nf * cc * cc);
+            let swac = swtc[k] - swcc[k];
+            d += 2.0 * al * (swac - cc * swa) + al * al * (sw2cc[k] - 2.0 * cc * sw2c[k] + cc * cc * sw2);
         }
         Shape { e, color, delta: d }
     }
 
     /// 乱択の候補。中心は差の分布から選ぶ（差の合計が 0 なら一様）（GDR-FIT-003）
-    /// 種類は、1 つだけなら乱数を引かずに決める（GDR-FIT-004）
+    /// 種類は、1 つだけなら乱数を引かずに決める（GDR-FIT-006）
     fn random(&self, r: &mut Rng, max_r: f64, em: &ErrMap) -> Geom {
         let kind = match self.params.kinds.only() {
             Some(k) => k,
@@ -387,7 +470,7 @@ impl Target {
         }
     }
 
-    /// 山登りの 1 手。下限を満たさない手は None（GDR-FIT-003・GDR-FIT-004）
+    /// 山登りの 1 手。下限を満たさない手は None（GDR-FIT-003・GDR-FIT-006）
     fn mutate(&self, g: Geom, r: &mut Rng) -> Option<Geom> {
         let step = |mut e: Ellipse, r: &mut Rng| {
             // 歩幅は図形の大きさに合わせる（GDR-FIT-003）
@@ -518,7 +601,11 @@ impl Target {
             let mut boxes: Vec<[f64; 4]> = Vec::new();
             let mut rows: Vec<bool> = vec![false; self.h];
             for i in order {
-                let c = cands[i].unwrap();
+                // 書き出す桁に丸めた形と色で数え直す（SVG と評価を一致させる）
+                let c = self.rounded(cur, &cands[i].unwrap());
+                if !(c.delta < 0.0) {
+                    continue;
+                }
                 let bx = bbox(&c.e);
                 if boxes.iter().any(|o| overlap(o, &bx)) {
                     st.discarded += 1;
@@ -526,7 +613,7 @@ impl Target {
                 }
                 boxes.push(bx);
                 self.apply(cur, &c);
-                self.spans(&c.e, |y, _, _| rows[y] = true);
+                mark_rows(&c.e, &mut rows);
                 placed[i] = Some(c);
                 st.placed += 1;
             }
@@ -539,13 +626,27 @@ impl Target {
         Ok(st)
     }
 
+    /// 図形を SVG に書き出す桁（座標・半径は小数 1 桁、向きは 0.1 度、色は整数）に丸め、Δ を数え直す
+    pub fn rounded(&self, cur: &[f64], s: &Shape) -> Shape {
+        let r1 = |v: f64| (v * 10.0).round() / 10.0;
+        let e = match s.e {
+            Geom::Ellipse(e) | Geom::Rect(e) => {
+                let q = Ellipse { x: r1(e.x), y: r1(e.y), rx: r1(e.rx).max(MIN_R), ry: r1(e.ry).max(MIN_R), a: r1(e.a.to_degrees()).to_radians() };
+                if matches!(s.e, Geom::Ellipse(_)) { Geom::Ellipse(q) } else { Geom::Rect(q) }
+            }
+            Geom::Tri(p) => Geom::Tri(p.map(|(x, y)| (r1(x), r1(y)))),
+        };
+        let free = self.eval(cur, e);
+        self.eval_with(cur, e, Some(free.color.map(|c| c.round().clamp(0.0, 255.0))))
+    }
+
     pub fn apply(&self, cur: &mut [f64], s: &Shape) {
         let al = self.params.alpha;
-        let mut idx = Vec::new();
-        self.each(&s.e, |i| idx.push(i));
-        for i in idx {
+        let mut v = Vec::new();
+        self.cover(&s.e, |i, w| v.push((i, w)));
+        for (i, w) in v {
             for q in 0..3 {
-                cur[i + q] = cur[i + q] * (1.0 - al) + s.color[q] * al;
+                cur[i + q] += al * w * (s.color[q] - cur[i + q]);
             }
         }
     }
@@ -570,72 +671,71 @@ impl Target {
 mod tests {
     use super::*;
 
-    /// 総当たり: 楕円は変更前の式、多角形は辺ごとの外積の符号で、外接の箱のすべての画素を調べる
-    fn each_brute(t: &Target, g: &Geom) -> Vec<usize> {
-        let mut out = Vec::new();
-        let b = g.bbox();
-        let x0 = (b[0].floor() as i64 - 1).max(0) as usize;
-        let y0 = (b[1].floor() as i64 - 1).max(0) as usize;
-        let x1 = ((b[2].ceil() as i64) + 2).clamp(0, t.w as i64) as usize;
-        let y1 = ((b[3].ceil() as i64) + 2).clamp(0, t.h as i64) as usize;
-        let poly: Vec<(f64, f64)> = match g {
-            Geom::Ellipse(_) => vec![],
-            Geom::Rect(e) => e.corners().to_vec(),
-            Geom::Tri(p) => p.to_vec(),
+    /// 点 (px, py) が図形の内側か（楕円は式、多角形は辺ごとの外積の符号）
+    fn inside(g: &Geom, px: f64, py: f64) -> bool {
+        let poly = |v: &[(f64, f64)]| {
+            let cr: Vec<f64> = (0..v.len())
+                .map(|i| {
+                    let (a, b) = (v[i], v[(i + 1) % v.len()]);
+                    (b.0 - a.0) * (py - a.1) - (b.1 - a.1) * (px - a.0)
+                })
+                .collect();
+            cr.iter().all(|&v| v >= 0.0) || cr.iter().all(|&v| v <= 0.0)
         };
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
-                let inside = match g {
-                    Geom::Ellipse(e) => {
-                        let (c, s) = (e.a.cos(), e.a.sin());
-                        let (dx, dy) = (px - e.x, py - e.y);
-                        let u = (dx * c + dy * s) / e.rx;
-                        let v = (-dx * s + dy * c) / e.ry;
-                        u * u + v * v <= 1.0
+        match g {
+            Geom::Ellipse(e) => {
+                let (c, s) = (e.a.cos(), e.a.sin());
+                let (dx, dy) = (px - e.x, py - e.y);
+                let u = (dx * c + dy * s) / e.rx;
+                let v = (-dx * s + dy * c) / e.ry;
+                u * u + v * v <= 1.0
+            }
+            Geom::Rect(e) => poly(&e.corners()),
+            Geom::Tri(p) => poly(p),
+        }
+    }
+
+    /// 基準 1: 画素を 64×64 の点に分けて、内側の点の割合を数える
+    fn cover_points(t: &Target, g: &Geom) -> std::collections::HashMap<usize, f64> {
+        let b = g.bbox();
+        let mut out = std::collections::HashMap::new();
+        for y in (b[1].floor().max(0.0) as usize)..(b[3].ceil().max(0.0) as usize).min(t.h) {
+            for x in (b[0].floor().max(0.0) as usize)..(b[2].ceil().max(0.0) as usize).min(t.w) {
+                let mut n = 0;
+                for j in 0..64 {
+                    for i in 0..64 {
+                        if inside(g, x as f64 + (i as f64 + 0.5) / 64.0, y as f64 + (j as f64 + 0.5) / 64.0) {
+                            n += 1;
+                        }
                     }
-                    _ => {
-                        let cr: Vec<f64> = (0..poly.len())
-                            .map(|i| {
-                                let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
-                                (b.0 - a.0) * (py - a.1) - (b.1 - a.1) * (px - a.0)
-                            })
-                            .collect();
-                        cr.iter().all(|&v| v >= 0.0) || cr.iter().all(|&v| v <= 0.0)
-                    }
-                };
-                if inside && t.mask[y * t.w + x] {
-                    out.push((y * t.w + x) * 3);
+                }
+                if n > 0 && t.mask[y * t.w + x] {
+                    out.insert((y * t.w + x) * 3, n as f64 / 4096.0);
                 }
             }
         }
         out
     }
 
-    /// 変更前の 2 回の走査
-    fn eval_brute(t: &Target, cur: &[f64], e: Geom) -> Shape {
-        let al = t.params.alpha;
-        let idx = each_brute(t, &e);
-        if idx.is_empty() {
-            return Shape { e, color: [0.0; 3], delta: 0.0 };
-        }
-        let mut sum = [0.0; 3];
-        for &i in &idx {
-            for k in 0..3 {
-                sum[k] += (t.px[i + k] - cur[i + k] * (1.0 - al)) / al;
+    /// 基準 2: 線を 64 本にして、線ごとの区間の重なりの長さで数える（区間の計算そのものの確かめ）
+    fn cover_lines(t: &Target, g: &Geom) -> std::collections::HashMap<usize, f64> {
+        let prep = Prep::new(g);
+        let b = g.bbox();
+        let mut out = std::collections::HashMap::new();
+        for y in (b[1].floor().max(0.0) as usize)..(b[3].ceil().max(0.0) as usize).min(t.h) {
+            for x in 0..t.w {
+                let mut w = 0.0;
+                for j in 0..64 {
+                    if let Some((lo, hi)) = prep.interval(y as f64 + (j as f64 + 0.5) / 64.0) {
+                        w += (hi.min(x as f64 + 1.0) - lo.max(x as f64)).max(0.0);
+                    }
+                }
+                if w > 0.0 && t.mask[y * t.w + x] {
+                    out.insert((y * t.w + x) * 3, w / 64.0);
+                }
             }
         }
-        let color = sum.map(|s| (s / idx.len() as f64).clamp(0.0, 255.0));
-        let mut d = 0.0;
-        for &i in &idx {
-            for k in 0..3 {
-                let nv = cur[i + k] * (1.0 - al) + color[k] * al;
-                let a = t.px[i + k] - cur[i + k];
-                let b = t.px[i + k] - nv;
-                d += b * b - a * a;
-            }
-        }
-        Shape { e, color, delta: d }
+        out
     }
 
     fn target(w: usize, h: usize, f: impl Fn(usize, usize, usize) -> f64, alpha: f64) -> Target {
@@ -669,22 +769,43 @@ mod tests {
     }
 
     #[test]
-    fn spans_match_brute() {
-        let mut t = target(220, 165, |_, _, _| 0.0, 0.5);
+    fn coverage_matches_reference() {
+        let mut t = target(120, 90, |_, _, _| 0.0, 0.5);
         let mut r = Rng::new(7);
         for i in 0..t.mask.len() {
             t.mask[i] = r.n(5) != 0;
         }
-        for _ in 0..3000 {
-            let e = rand_ellipse(&mut r, t.w, t.h);
-            let mut got = Vec::new();
-            t.each(&e, |i| got.push(i));
-            assert_eq!(got, each_brute(&t, &e), "{e:?}");
+        let (mut sum, mut cnt) = (0.0, 0usize);
+        for _ in 0..300 {
+            let g = rand_ellipse(&mut r, t.w, t.h);
+            let (pts, lines) = (cover_points(&t, &g), cover_lines(&t, &g));
+            // 線 64 本は副標本 64×64 と 0.04 以内（区間の計算が正しい）
+            for (i, &w) in &lines {
+                assert!((w - pts.get(i).copied().unwrap_or(0.0)).abs() <= 0.04, "{g:?} {i} {w}");
+            }
+            // S 本の線は 64 本と 1/S 以内
+            let mut got = std::collections::HashMap::new();
+            t.cover(&g, |i, w| {
+                got.insert(i, w);
+            });
+            for (i, &w) in &got {
+                let l = lines.get(i).copied().unwrap_or(0.0);
+                assert!((w - l).abs() <= 1.0 / SUB as f64 + 1e-9, "{g:?} {i} {w} {l}");
+                sum += w - l;
+                cnt += 1;
+            }
+            for (i, &l) in &lines {
+                if !got.contains_key(i) {
+                    assert!(l <= 1.0 / SUB as f64 + 1e-9);
+                }
+            }
         }
+        // 片寄りがない
+        assert!((sum / cnt as f64).abs() < 0.01, "{}", sum / cnt as f64);
     }
 
     #[test]
-    fn eval_matches_brute() {
+    fn eval_matches_direct() {
         let mut r = Rng::new(11);
         let noise: Vec<f64> = (0..120 * 90 * 3).map(|_| r.f() * 255.0).collect();
         for alpha in [0.5, 0.1, 0.333, 1.0] {
@@ -696,14 +817,34 @@ mod tests {
                 (target(120, 90, |x, _, _| if x % 2 == 0 { 255.0 } else { 0.0 }, alpha), vec![250.0; 120 * 90 * 3]),
             ];
             for (t, cur) in &cases {
-                for _ in 0..300 {
-                    let e = rand_ellipse(&mut r, t.w, t.h);
-                    let (a, b) = (t.eval(cur, e), eval_brute(t, cur, e));
-                    let n = each_brute(t, &e).len() as f64;
+                for _ in 0..200 {
+                    let g = rand_ellipse(&mut r, t.w, t.h);
+                    let s = t.eval(cur, g);
+                    let mut px = Vec::new();
+                    t.cover(&g, |i, w| px.push((i, w)));
+                    // 2 回目の走査: 色 col で置いたときの Δ を直接数える
+                    let direct = |col: [f64; 3]| {
+                        let mut d = 0.0;
+                        for &(i, w) in &px {
+                            for k in 0..3 {
+                                let a = t.px[i + k] - cur[i + k];
+                                let b = t.px[i + k] - (cur[i + k] + alpha * w * (col[k] - cur[i + k]));
+                                d += b * b - a * a;
+                            }
+                        }
+                        d
+                    };
+                    let d0 = direct(s.color);
+                    let n = px.len() as f64;
+                    assert!((s.delta - d0).abs() <= 1e-9 * d0.abs() + 1e-11 * n * 255.0 * 255.0 + 1e-9, "{s:?} {d0}");
+                    // 色は最適（0〜255 の中で少しずらすと悪くなる）
                     for k in 0..3 {
-                        assert!((a.color[k] - b.color[k]).abs() < 1e-6, "{a:?} {b:?}");
+                        for dv in [-0.5, 0.5] {
+                            let mut c = s.color;
+                            c[k] = (c[k] + dv).clamp(0.0, 255.0);
+                            assert!(direct(c) >= d0 - 1e-6 * d0.abs().max(1.0), "{s:?}");
+                        }
                     }
-                    assert!((a.delta - b.delta).abs() <= 1e-9 * b.delta.abs() + 1e-11 * n * 255.0 * 255.0, "{a:?} {b:?}");
                 }
             }
         }
@@ -800,7 +941,7 @@ mod tests {
         let mut cur = vec![128.0; t.w * t.h * 3];
         let mut seq = Vec::new();
         for n in 1..=p.shapes {
-            let b = t.search_best(&cur, &p, n).filter(|b| b.delta < 0.0);
+            let b = t.search_best(&cur, &p, n).map(|b| t.rounded(&cur, &b)).filter(|b| b.delta < 0.0);
             if let Some(b) = &b {
                 t.apply(&mut cur, b);
             }
@@ -832,11 +973,12 @@ mod tests {
             if overlap(&bbox(&a), &bbox(&b)) {
                 continue;
             }
+            // 覆われた割合では、箱を画素の境目まで広げて判定する（GDR-FIT-005）
             let mut pa = std::collections::HashSet::new();
-            t.each(&a, |i| {
+            t.cover(&a, |i, _| {
                 pa.insert(i);
             });
-            t.each(&b, |i| assert!(!pa.contains(&i), "{a:?} {b:?}"));
+            t.cover(&b, |i, _| assert!(!pa.contains(&i), "{a:?} {b:?}"));
         }
     }
 
@@ -850,7 +992,7 @@ mod tests {
             let s = t.eval(&cur, rand_ellipse(&mut r, t.w, t.h));
             let mut rows = vec![false; t.h];
             t.apply(&mut cur, &s);
-            t.spans(&s.e, |y, _, _| rows[y] = true);
+            mark_rows(&s.e, &mut rows);
             em.update(&t, &cur, &rows);
         }
         let fresh = ErrMap::new(&t, &cur);
