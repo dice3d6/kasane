@@ -1,6 +1,7 @@
 //! 層の設定ファイル（GDR-LAYER-001）と、層を重ねて動かして見るプレビューの HTML。
 //! 設定は 1 行に 1 層、`名前 キー=値 …`。上の行が奥、下の行が手前。
 
+use crate::geom::Kinds;
 use crate::mask::Fill;
 
 /// 層 1 つの設定
@@ -17,6 +18,8 @@ pub struct Layer {
     pub grow: f64,
     /// 視差の強さ（0〜1）
     pub depth: f64,
+    /// 図形の種類（GDR-FIT-004）
+    pub kinds: Kinds,
     /// 設定の行（`<metadata>` に書く）
     pub line: String,
 }
@@ -44,7 +47,7 @@ pub fn parse(text: &str, base: &std::path::Path, default_n: usize, default_grow:
         if out.iter().any(|o| o.name == name) {
             return Err(at(format!("層の名前が重なっています: {name}")));
         }
-        let mut ly = Layer { name, n: default_n, region: None, holes: None, fill: Fill::Horizontal, grow: default_grow, depth: 0.0, line: l.to_string() };
+        let mut ly = Layer { name, n: default_n, region: None, holes: None, fill: Fill::Horizontal, grow: default_grow, depth: 0.0, kinds: Kinds::default(), line: l.to_string() };
         let path = |v: &str| base.join(v).to_string_lossy().into_owned();
         for kv in it {
             let (k, v) = kv.split_once('=').ok_or_else(|| at(format!("キー=値 の形ではありません: {kv}")))?;
@@ -61,8 +64,9 @@ pub fn parse(text: &str, base: &std::path::Path, default_n: usize, default_grow:
                     }
                 }
                 "grow" => ly.grow = v.parse().ok().filter(|g: &f64| g.is_finite() && *g >= 0.0).ok_or_else(bad)?,
+                "shape" => ly.kinds = Kinds::parse(v).map_err(&at)?,
                 "depth" => ly.depth = v.parse().ok().filter(|d: &f64| (0.0..=1.0).contains(d)).ok_or_else(bad)?,
-                _ => return Err(at(format!("知らないキーです: {k}（n・region・holes・fill・grow・depth）"))),
+                _ => return Err(at(format!("知らないキーです: {k}（n・region・holes・fill・grow・depth・shape）"))),
             }
         }
         out.push(ly);
@@ -113,13 +117,15 @@ mod tests {
 
     #[test]
     fn parses_layers() {
-        let t = "# 奥から\nbg n=4000 holes=fig.txt fill=h grow=10 depth=0.2\n\nhead region=h.txt depth=1\n";
+        let t = "# 奥から\nbg n=4000 holes=fig.txt fill=h grow=10 depth=0.2 shape=mix\n\nhead region=h.txt depth=1\n";
         let ls = parse(t, std::path::Path::new("dir"), 45000, 3.0).unwrap();
         assert_eq!(ls.len(), 2);
         assert_eq!((ls[0].n, ls[0].grow, ls[0].depth), (4000, 10.0, 0.2));
         assert_eq!(ls[0].holes.as_deref(), Some("dir/fig.txt"));
         assert_eq!((ls[1].n, ls[1].fill, ls[1].grow), (45000, Fill::Horizontal, 3.0));
         assert_eq!(ls[1].line, "head region=h.txt depth=1");
+        assert_eq!(ls[0].kinds.label(), "ellipse,triangle,rect");
+        assert_eq!(ls[1].kinds, Kinds::default());
     }
 
     #[test]
@@ -134,6 +140,7 @@ mod tests {
             ("bg depth=2", "値が読めません"),
             ("bg n=0", "値が読めません"),
             ("bg fill=x", "値が読めません"),
+            ("bg shape=circle", "図形の種類"),
             ("# だけ", "1 つもありません"),
         ] {
             let e = parse(t, p, 10, 3.0).unwrap_err();

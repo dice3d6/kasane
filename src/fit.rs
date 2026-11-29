@@ -1,24 +1,17 @@
 //! 図形を 1 枚置くごとに、元の絵との差がいちばん減る楕円（位置・大きさ・向き）と色を探す。
 //! 色は形が決まれば最小二乗で一意に決まるので、探すのは形だけ（乱択 60 個から山登り）。
 //! 色と誤差の変化は、楕円の内側の 5 つの和から式で求める（GDR-FIT-001）。
-//! 1 枚ごとの探索の数は固定し、スレッドは速さだけに効かせる（GDR-PERF-001）。
+//! 1 枚ごとの探索の数は固定し、スレッドは速さだけに効かせる（GDR-PERF-002）。
+//! 図形の種類（楕円・三角形・長方形）は geom.rs。区間・乱択・山登りだけが種類ごとに違う（GDR-FIT-004）。
 
+pub use crate::geom::{Ellipse, Geom, Kind, Kinds};
+use crate::geom::{centroid, min_height};
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Ellipse {
-    pub x: f64,
-    pub y: f64,
-    pub rx: f64,
-    pub ry: f64,
-    /// 向き（ラジアン）
-    pub a: f64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
-    pub e: Ellipse,
+    pub e: Geom,
     pub color: [f64; 3],
     /// 置いたときの二乗誤差の変化（負なら良くなる）
     pub delta: f64,
@@ -73,11 +66,13 @@ pub struct Params {
     pub tries: usize,
     /// 山登りで、続けて良くならなかったら止める回数
     pub patience: usize,
+    /// 図形の種類（GDR-FIT-004）
+    pub kinds: Kinds,
 }
 
 impl Default for Params {
     fn default() -> Self {
-        Params { alpha: 0.5, tries: 60, patience: 120 }
+        Params { alpha: 0.5, tries: 60, patience: 120, kinds: Kinds::default() }
     }
 }
 
@@ -109,6 +104,9 @@ impl Plan {
 /// 山登りで動かした半径の下限（GDR-FIT-003）
 const MIN_R: f64 = 0.5;
 
+/// 三角形の最小の高さの下限（評価の画素。GDR-FIT-004）
+const MIN_H: f64 = 1.0;
+
 /// 置いた数と、重なりで捨てた数
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Stats {
@@ -116,17 +114,37 @@ pub struct Stats {
     pub discarded: usize,
 }
 
-/// 楕円の外接の箱 [x0, y0, x1, y1]
-pub fn bbox(e: &Ellipse) -> [f64; 4] {
-    let (si, co) = e.a.sin_cos();
-    let hx = (e.rx * e.rx * co * co + e.ry * e.ry * si * si).sqrt();
-    let hy = (e.rx * e.rx * si * si + e.ry * e.ry * co * co).sqrt();
-    [e.x - hx, e.y - hy, e.x + hx, e.y + hy]
+/// 図形の外接の箱 [x0, y0, x1, y1]
+pub fn bbox(g: &Geom) -> [f64; 4] {
+    g.bbox()
 }
 
 /// 箱が交わるか（接するものも交わるとみなす）
 fn overlap(a: &[f64; 4], b: &[f64; 4]) -> bool {
     a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}
+
+/// 乱択の三角形。半径 max_r の円板に 3 点を置き、重心を (x, y) に合わせる。
+/// 最小の高さが下限に満たなければ引き直し、20 回で満たなければ正三角形にする（GDR-FIT-004 §4.2）
+fn random_tri(r: &mut Rng, x: f64, y: f64, max_r: f64) -> [(f64, f64); 3] {
+    let rad = max_r + 1.0;
+    for _ in 0..20 {
+        let mut p = [(0.0, 0.0); 3];
+        for q in &mut p {
+            let (d, t) = (rad * r.f().sqrt(), 2.0 * PI * r.f());
+            *q = (d * t.cos(), d * t.sin());
+        }
+        let c = centroid(&p);
+        let p = p.map(|q| (q.0 - c.0 + x, q.1 - c.1 + y));
+        if min_height(&p) >= MIN_H {
+            return p;
+        }
+    }
+    let (rr, t0) = (rad.max(1.0), 2.0 * PI * r.f());
+    [0.0, 1.0, 2.0].map(|i: f64| {
+        let t = t0 + i * 2.0 * PI / 3.0;
+        (x + rr * t.cos(), y + rr * t.sin())
+    })
 }
 
 /// 今の差の二乗の分布（描いてよい画素だけ）。行の中の累積と、行の和の累積を持つ（GDR-FIT-003 §4.3）
@@ -209,9 +227,51 @@ fn better(a: &Shape, sa: usize, b: &Option<(Shape, usize)>) -> bool {
 }
 
 impl Target {
-    /// 楕円の内側（画素の中心で判定）を行ごとの区間で返す。f(y, x0, x1) の x1 は含まない（GDR-FIT-001 §4.2）
+    /// 図形の内側（画素の中心で判定）を行ごとの区間で返す。f(y, x0, x1) の x1 は含まない
     #[inline]
-    pub fn spans<F: FnMut(usize, usize, usize)>(&self, e: &Ellipse, mut f: F) {
+    pub fn spans<F: FnMut(usize, usize, usize)>(&self, g: &Geom, f: F) {
+        match g {
+            Geom::Ellipse(e) => self.spans_ellipse(e, f),
+            Geom::Rect(e) => self.spans_poly(&e.corners(), f),
+            Geom::Tri(p) => self.spans_poly(p, f),
+        }
+    }
+
+    /// 凸の多角形の区間。行の中心の高さで辺と交わる 2 点の間（GDR-FIT-004 §4.3）
+    #[inline]
+    fn spans_poly<F: FnMut(usize, usize, usize)>(&self, v: &[(f64, f64)], mut f: F) {
+        let (mut miny, mut maxy) = (f64::INFINITY, f64::NEG_INFINITY);
+        for p in v {
+            miny = miny.min(p.1);
+            maxy = maxy.max(p.1);
+        }
+        let y0 = ((miny - 0.5).ceil() as i64).max(0);
+        let y1 = ((maxy - 0.5).floor() as i64).min(self.h as i64 - 1);
+        for y in y0..=y1 {
+            let yc = y as f64 + 0.5;
+            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for i in 0..v.len() {
+                let (a, b) = (v[i], v[(i + 1) % v.len()]);
+                if (a.1 <= yc) != (b.1 <= yc) {
+                    let x = a.0 + (yc - a.1) * (b.0 - a.0) / (b.1 - a.1);
+                    lo = lo.min(x);
+                    hi = hi.max(x);
+                }
+            }
+            if lo > hi {
+                continue;
+            }
+            let xa = ((lo - 0.5).ceil() as i64).max(0);
+            let xb = ((hi - 0.5).floor() as i64).min(self.w as i64 - 1);
+            if xa <= xb {
+                f(y as usize, xa as usize, xb as usize + 1);
+            }
+        }
+    }
+
+    /// 楕円の区間（GDR-FIT-001 §4.2）
+    #[inline]
+    fn spans_ellipse<F: FnMut(usize, usize, usize)>(&self, e: &Ellipse, mut f: F) {
         let (si, co) = e.a.sin_cos();
         let (irx2, iry2) = (1.0 / (e.rx * e.rx), 1.0 / (e.ry * e.ry));
         let a = co * co * irx2 + si * si * iry2;
@@ -240,9 +300,9 @@ impl Target {
         }
     }
 
-    /// 楕円の内側で、描いてよい画素の添字（RGB の先頭）を返す
+    /// 図形の内側で、描いてよい画素の添字（RGB の先頭）を返す
     #[inline]
-    pub fn each<F: FnMut(usize)>(&self, e: &Ellipse, mut f: F) {
+    pub fn each<F: FnMut(usize)>(&self, e: &Geom, mut f: F) {
         self.spans(e, |y, x0, x1| {
             let row = y * self.w;
             for x in x0..x1 {
@@ -255,21 +315,39 @@ impl Target {
 
     /// 楕円の色と Δ を、内側の 5 つの和から式で求める（GDR-FIT-001 §4.1）。
     /// 桁落ちを減らすため、t と c から 128 を引いてから和を取る（Δ は平行移動で変わらない）
-    pub fn eval(&self, cur: &[f64], e: Ellipse) -> Shape {
+    pub fn eval(&self, cur: &[f64], e: Geom) -> Shape {
         const O: f64 = 128.0;
         let al = self.params.alpha;
         let (mut st, mut sc, mut stc, mut scc) = ([0.0; 3], [0.0; 3], [0.0; 3], [0.0; 3]);
         let mut n = 0usize;
-        self.each(&e, |i| {
-            for k in 0..3 {
-                let t = self.px[i + k] - O;
-                let c = cur[i + k] - O;
-                st[k] += t;
-                sc[k] += c;
-                stc[k] += t * c;
-                scc[k] += c * c;
+        // 行ごとの区間を受け取り、その中の画素をまとめて足す（画素ごとに関数を呼ばない）
+        self.spans(&e, |y, x0, x1| {
+            let row = y * self.w;
+            let (m, tp, cp) = (&self.mask[row + x0..row + x1], &self.px[(row + x0) * 3..(row + x1) * 3], &cur[(row + x0) * 3..(row + x1) * 3]);
+            // 行の合計は局所の変数に取り、行の終わりに 1 回だけ足す（レジスタに載せる）
+            let (mut a, mut b, mut ab, mut bb) = ([0.0f64; 3], [0.0f64; 3], [0.0f64; 3], [0.0f64; 3]);
+            let mut cnt = 0usize;
+            for (j, &ok) in m.iter().enumerate() {
+                if !ok {
+                    continue;
+                }
+                for k in 0..3 {
+                    let t = tp[j * 3 + k] - O;
+                    let c = cp[j * 3 + k] - O;
+                    a[k] += t;
+                    b[k] += c;
+                    ab[k] += t * c;
+                    bb[k] += c * c;
+                }
+                cnt += 1;
             }
-            n += 1;
+            for k in 0..3 {
+                st[k] += a[k];
+                sc[k] += b[k];
+                stc[k] += ab[k];
+                scc[k] += bb[k];
+            }
+            n += cnt;
         });
         if n == 0 {
             return Shape { e, color: [0.0; 3], delta: 0.0 };
@@ -289,27 +367,29 @@ impl Target {
     }
 
     /// 乱択の候補。中心は差の分布から選ぶ（差の合計が 0 なら一様）（GDR-FIT-003）
-    fn random(&self, r: &mut Rng, max_r: f64, em: &ErrMap) -> Ellipse {
+    /// 種類は、1 つだけなら乱数を引かずに決める（GDR-FIT-004）
+    fn random(&self, r: &mut Rng, max_r: f64, em: &ErrMap) -> Geom {
+        let kind = match self.params.kinds.only() {
+            Some(k) => k,
+            None => {
+                let ks = self.params.kinds.as_slice();
+                ks[r.n(ks.len() as u64) as usize]
+            }
+        };
         let (x, y) = match em.sample(r) {
             Some((px, py)) => (px as f64 + r.f(), py as f64 + r.f()),
             None => (r.f() * self.w as f64, r.f() * self.h as f64),
         };
-        Ellipse { x, y, rx: 1.0 + r.f() * max_r, ry: 1.0 + r.f() * max_r, a: r.f() * PI }
+        match kind {
+            Kind::Ellipse => Geom::Ellipse(Ellipse { x, y, rx: 1.0 + r.f() * max_r, ry: 1.0 + r.f() * max_r, a: r.f() * PI }),
+            Kind::Rect => Geom::Rect(Ellipse { x, y, rx: 1.0 + r.f() * max_r, ry: 1.0 + r.f() * max_r, a: r.f() * PI }),
+            Kind::Triangle => Geom::Tri(random_tri(r, x, y, max_r)),
+        }
     }
 
-    /// 1 回の探索（乱択から山登り）。state は乱数の状態
-    pub fn search(&self, cur: &[f64], em: &ErrMap, state: u64, max_r: f64) -> Shape {
-        let mut r = Rng::new(state);
-        let mut best = Shape { e: Ellipse { x: 0., y: 0., rx: 1., ry: 1., a: 0. }, color: [0.; 3], delta: f64::INFINITY };
-        for _ in 0..self.params.tries {
-            let t = self.eval(cur, self.random(&mut r, max_r, em));
-            if t.delta < best.delta {
-                best = t;
-            }
-        }
-        let mut miss = 0;
-        while miss < self.params.patience {
-            let mut e = best.e;
+    /// 山登りの 1 手。下限を満たさない手は None（GDR-FIT-003・GDR-FIT-004）
+    fn mutate(&self, g: Geom, r: &mut Rng) -> Option<Geom> {
+        let step = |mut e: Ellipse, r: &mut Rng| {
             // 歩幅は図形の大きさに合わせる（GDR-FIT-003）
             match r.n(3) {
                 0 => {
@@ -323,6 +403,47 @@ impl Target {
                 }
                 _ => e.a += r.norm() * 0.3,
             }
+            e
+        };
+        match g {
+            Geom::Ellipse(e) => Some(Geom::Ellipse(step(e, r))),
+            Geom::Rect(e) => Some(Geom::Rect(step(e, r))),
+            Geom::Tri(mut p) => {
+                let c = centroid(&p);
+                let size = p.iter().map(|q| ((q.0 - c.0).powi(2) + (q.1 - c.1).powi(2)).sqrt()).fold(0.0, f64::max);
+                let st = 0.5 + 0.25 * size;
+                if r.n(4) == 0 {
+                    let (dx, dy) = (r.norm() * st, r.norm() * st);
+                    for q in &mut p {
+                        q.0 += dx;
+                        q.1 += dy;
+                    }
+                } else {
+                    let i = r.n(3) as usize;
+                    p[i].0 += r.norm() * st;
+                    p[i].1 += r.norm() * st;
+                }
+                (min_height(&p) >= MIN_H).then_some(Geom::Tri(p))
+            }
+        }
+    }
+
+    /// 1 回の探索（乱択から山登り）。state は乱数の状態
+    pub fn search(&self, cur: &[f64], em: &ErrMap, state: u64, max_r: f64) -> Shape {
+        let mut r = Rng::new(state);
+        let mut best = Shape { e: Geom::Ellipse(Ellipse { x: 0., y: 0., rx: 1., ry: 1., a: 0. }), color: [0.; 3], delta: f64::INFINITY };
+        for _ in 0..self.params.tries {
+            let t = self.eval(cur, self.random(&mut r, max_r, em));
+            if t.delta < best.delta {
+                best = t;
+            }
+        }
+        let mut miss = 0;
+        while miss < self.params.patience {
+            let Some(e) = self.mutate(best.e, &mut r) else {
+                miss += 1;
+                continue;
+            };
             let t = self.eval(cur, e);
             if t.delta < best.delta {
                 best = t;
@@ -449,23 +570,41 @@ impl Target {
 mod tests {
     use super::*;
 
-    /// 変更前の総当たり（外接正方形のすべての画素を調べる）
-    fn each_brute(t: &Target, e: &Ellipse) -> Vec<usize> {
-        let (c, s) = (e.a.cos(), e.a.sin());
-        let r = e.rx.max(e.ry);
-        let x0 = ((e.x - r) as i64).max(0) as usize;
-        let y0 = ((e.y - r) as i64).max(0) as usize;
-        let x1 = (((e.x + r) as i64) + 1).clamp(0, t.w as i64) as usize;
-        let y1 = (((e.y + r) as i64) + 1).clamp(0, t.h as i64) as usize;
-        let (irx, iry) = (1.0 / e.rx, 1.0 / e.ry);
+    /// 総当たり: 楕円は変更前の式、多角形は辺ごとの外積の符号で、外接の箱のすべての画素を調べる
+    fn each_brute(t: &Target, g: &Geom) -> Vec<usize> {
         let mut out = Vec::new();
+        let b = g.bbox();
+        let x0 = (b[0].floor() as i64 - 1).max(0) as usize;
+        let y0 = (b[1].floor() as i64 - 1).max(0) as usize;
+        let x1 = ((b[2].ceil() as i64) + 2).clamp(0, t.w as i64) as usize;
+        let y1 = ((b[3].ceil() as i64) + 2).clamp(0, t.h as i64) as usize;
+        let poly: Vec<(f64, f64)> = match g {
+            Geom::Ellipse(_) => vec![],
+            Geom::Rect(e) => e.corners().to_vec(),
+            Geom::Tri(p) => p.to_vec(),
+        };
         for y in y0..y1 {
-            let dy = y as f64 + 0.5 - e.y;
             for x in x0..x1 {
-                let dx = x as f64 + 0.5 - e.x;
-                let u = (dx * c + dy * s) * irx;
-                let v = (-dx * s + dy * c) * iry;
-                if u * u + v * v <= 1.0 && t.mask[y * t.w + x] {
+                let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+                let inside = match g {
+                    Geom::Ellipse(e) => {
+                        let (c, s) = (e.a.cos(), e.a.sin());
+                        let (dx, dy) = (px - e.x, py - e.y);
+                        let u = (dx * c + dy * s) / e.rx;
+                        let v = (-dx * s + dy * c) / e.ry;
+                        u * u + v * v <= 1.0
+                    }
+                    _ => {
+                        let cr: Vec<f64> = (0..poly.len())
+                            .map(|i| {
+                                let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+                                (b.0 - a.0) * (py - a.1) - (b.1 - a.1) * (px - a.0)
+                            })
+                            .collect();
+                        cr.iter().all(|&v| v >= 0.0) || cr.iter().all(|&v| v <= 0.0)
+                    }
+                };
+                if inside && t.mask[y * t.w + x] {
                     out.push((y * t.w + x) * 3);
                 }
             }
@@ -474,7 +613,7 @@ mod tests {
     }
 
     /// 変更前の 2 回の走査
-    fn eval_brute(t: &Target, cur: &[f64], e: Ellipse) -> Shape {
+    fn eval_brute(t: &Target, cur: &[f64], e: Geom) -> Shape {
         let al = t.params.alpha;
         let idx = each_brute(t, &e);
         if idx.is_empty() {
@@ -504,13 +643,28 @@ mod tests {
         Target { w, h, px, mask: vec![true; w * h], params: Params { alpha, ..Params::default() } }
     }
 
-    fn rand_ellipse(r: &mut Rng, w: usize, h: usize) -> Ellipse {
-        Ellipse {
+    fn rand_ellipse(r: &mut Rng, w: usize, h: usize) -> Geom {
+        let e = Ellipse {
             x: r.f() * (w as f64 + 40.0) - 20.0,
             y: r.f() * (h as f64 + 40.0) - 20.0,
             rx: 0.5 + r.f() * 60.0 * r.f() * r.f(),
             ry: 0.5 + r.f() * 60.0 * r.f() * r.f(),
             a: r.f() * 2.0 * PI,
+        };
+        // 3 回に 1 回ずつ、楕円・長方形・三角形（はみ出し・細い形・水平な辺を含む）
+        match r.n(3) {
+            0 => Geom::Ellipse(e),
+            1 => Geom::Rect(e),
+            _ => {
+                let mut p = [(0.0, 0.0); 3];
+                for q in &mut p {
+                    *q = (e.x + (r.f() - 0.5) * 80.0 * r.f(), e.y + (r.f() - 0.5) * 80.0 * r.f());
+                }
+                if r.n(4) == 0 {
+                    p[1].1 = p[0].1;
+                }
+                Geom::Tri(p)
+            }
         }
     }
 
@@ -599,6 +753,29 @@ mod tests {
     /// 10 画素四方の区画ごとに色がばらばらの絵（図形が局所にとどまる）
     fn stripes() -> Target {
         target(160, 120, |x, y, c| (mix(((x / 10) * 100 + y / 10) as u64 * 3 + c as u64) % 256) as f64, 0.5)
+    }
+
+    #[test]
+    fn kinds_same_result_for_any_threads() {
+        // 種類ごとと混ぜるときも、-j によらず同じ。三角形は最小の高さの下限を守る
+        for ks in ["triangle", "rect", "mix"] {
+            let mut t = stripes();
+            t.params.kinds = Kinds::parse(ks).unwrap();
+            let one = run_all(&t, &plan(30, 6, 1));
+            assert!(one.0.iter().flatten().count() > 5, "{ks}");
+            for s in one.0.iter().flatten() {
+                if let Geom::Tri(p) = s.e {
+                    assert!(min_height(&p) >= MIN_H - 1e-9);
+                }
+            }
+            if ks == "mix" {
+                let kinds: std::collections::HashSet<_> = one.0.iter().flatten().map(|s| s.e.kind()).collect();
+                assert!(kinds.len() >= 2, "{kinds:?}");
+            }
+            for j in [3, 8] {
+                assert_eq!(one, run_all(&t, &plan(30, 6, j)), "{ks} threads {j}");
+            }
+        }
     }
 
     #[test]

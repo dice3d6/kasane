@@ -1,13 +1,14 @@
-//! kasane：画像を、半透明の回転した楕円を重ねて模写し、SVG に書き出す。
+//! kasane：画像を、半透明の回転した楕円（既定）・三角形・長方形を重ねて模写し、SVG に書き出す。
 //! 層に分けて動かすために、描く範囲と、埋めてから描く穴（多角形か白黒の絵）を指定できる。
 //! 層の設定ファイルで複数の層を一度に描き、動かして見るプレビューの HTML も書ける。
 
 mod bmp;
 mod fit;
+mod geom;
 mod layers;
 mod mask;
 
-use fit::{Params, Plan, Shape, Target};
+use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
 use std::f64::consts::PI;
@@ -25,6 +26,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --pow P        図形の大きさの移り方（大きいほど早く細かくなる。既定 12）
   -j, --threads N    スレッドの数（既定 CPU の数。結果は変わらず、速さだけが変わる）
       --draft        速く粗く試す（大きさ 220・図形の数 1/20・--batch 4）
+      --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
       --region FILE  描く範囲（多角形か白黒の絵。外は描かず、SVG でも切り抜く）
       --holes FILE   穴（多角形か白黒の絵。まわりの色で埋めてから描く。手前の層に隠れる所）
       --fill h|v     穴の埋め方（h：左右から混ぜる・既定 ／ v：下から写す）
@@ -35,7 +37,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
 入力は BMP。ほかの形式（JPEG・PNG・HEIC など）は macOS の sips で変換して読む。
 多角形のファイルは 1 行に 1 つ、元の絵の座標で x y x y …
 絵の範囲・穴は元の絵と同じ大きさで、明るい所（明るさが半分以上）が内側。
-層の設定は 1 行に 1 層「名前 キー=値 …」（キー: n region holes fill grow depth）。上の行が奥。";
+層の設定は 1 行に 1 層「名前 キー=値 …」（キー: n region holes fill grow depth shape）。上の行が奥。";
 
 #[derive(Debug)]
 struct Opt {
@@ -55,9 +57,10 @@ struct Opt {
     holes: Option<String>,
     fill: Fill,
     grow: f64,
+    kinds: Kinds,
     layers: Option<String>,
     preview: Option<String>,
-    /// 層ごとのオプション（-n・--region・--holes・--fill・--grow）を指定したか
+    /// 層ごとのオプション（-n・--region・--holes・--fill・--grow・--shape）を指定したか
     per_layer: bool,
 }
 
@@ -89,6 +92,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         holes: None,
         fill: Fill::Horizontal,
         grow: 3.0,
+        kinds: Kinds::default(),
         layers: None,
         preview: None,
         per_layer: false,
@@ -130,10 +134,15 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
                 o.grow = num(&a, it.next())?;
                 o.per_layer = true;
             }
+            "--shape" => {
+                o.kinds = Kinds::parse(&it.next().ok_or("--shape に値がありません（図形の数は -n / --shapes）")?)
+                    .map_err(|e| format!("--shape: {e}（図形の数は -n / --shapes）"))?;
+                o.per_layer = true;
+            }
             "--layers" => o.layers = Some(it.next().ok_or("--layers に値がありません")?),
             "--preview" => o.preview = Some(it.next().ok_or("--preview に値がありません")?),
             s if s.starts_with('-') && s.len() > 1 => {
-                let hint = if s == "--shape" { "（図形の数は --shapes）" } else { "" };
+                let hint = if s.starts_with("--shape") { "（図形の種類は --shape、数は -n / --shapes）" } else { "" };
                 return Err(format!("知らないオプション: {s}{hint}"));
             }
             _ => pos.push(a),
@@ -164,7 +173,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         return Err("--grow は 0 以上の数です".into());
     }
     if o.layers.is_some() && o.per_layer {
-        return Err("--layers のときは、-n・--region・--holes・--fill・--grow を層の設定に書いてください".into());
+        return Err("--layers のときは、-n・--region・--holes・--fill・--grow・--shape を層の設定に書いてください".into());
     }
     if o.layers.is_some() && o.every.is_some() {
         return Err("--layers と -e は一緒に使えません".into());
@@ -248,6 +257,8 @@ struct Drawn {
     /// 図形の要素を並べたもの
     shapes: String,
     count: usize,
+    /// 種類ごとに置いた数（楕円・三角形・長方形）
+    by_kind: [usize; 3],
     discarded: usize,
     rmse: f64,
 }
@@ -276,6 +287,7 @@ fn run(o: &Opt) -> Result<(), String> {
             fill: o.fill,
             grow: o.grow,
             depth: 0.0,
+            kinds: o.kinds,
             line: String::new(),
         }],
         Some(f) => {
@@ -290,8 +302,13 @@ fn run(o: &Opt) -> Result<(), String> {
         let ly = Layer { n: scale(ly.n), ..ly.clone() };
         let d = draw(&cm, &work, &ly, started)?;
         let label = if d.name.is_empty() { String::new() } else { format!("層 {}: ", d.name) };
+        let mix = if ly.kinds.only().is_some() {
+            String::new()
+        } else {
+            format!("。楕円 {}・三角形 {}・長方形 {}", d.by_kind[0], d.by_kind[1], d.by_kind[2])
+        };
         println!(
-            "{label}図形 {}（重なりで捨てた {}）。評価の中の RMSE {:.3} / PSNR {:.2}（{:.1} 秒）",
+            "{label}図形 {}（重なりで捨てた {}{mix}）。評価の中の RMSE {:.3} / PSNR {:.2}（{:.1} 秒）",
             d.count,
             d.discarded,
             d.rmse,
@@ -375,15 +392,20 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     };
 
     let o = cm.o;
-    let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, ..Params::default() } };
+    let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, ..Params::default() } };
     let mut cur: Vec<f64> = (0..w * h * 3).map(|i| avg[i % 3]).collect();
     let plan = Plan { shapes: ly.n, searches: o.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
-    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, discarded: 0, rmse: 0.0 };
+    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, by_kind: [0; 3], discarded: 0, rmse: 0.0 };
     let every = o.every.unwrap_or(ly.n).max(1);
     let st = t.run(&mut cur, &plan, |n, best, _| {
         if let Some(b) = best {
-            d.shapes.push_str(&ellipse(b));
+            d.shapes.push_str(&shape_svg(b));
             d.count += 1;
+            d.by_kind[match b.e.kind() {
+                Kind::Ellipse => 0,
+                Kind::Triangle => 1,
+                Kind::Rect => 2,
+            }] += 1;
         }
         if o.every.is_some() && n % every == 0 && n != ly.n {
             let name = step_name(&o.output, n);
@@ -397,19 +419,27 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     Ok(d)
 }
 
-fn ellipse(b: &Shape) -> String {
-    let e = b.e;
-    format!(
-        r#"<ellipse cx="{:.1}" cy="{:.1}" rx="{:.1}" ry="{:.1}" transform="rotate({:.1} {:.1} {:.1})" fill="{}"/>"#,
-        e.x,
-        e.y,
-        e.rx,
-        e.ry,
-        e.a * 180.0 / PI,
-        e.x,
-        e.y,
-        rgb(b.color)
-    )
+/// 図形を SVG の要素にする。楕円は <ellipse>、三角形と長方形は <polygon>（GDR-FIT-004）
+fn shape_svg(b: &Shape) -> String {
+    let poly = |p: &[(f64, f64)]| {
+        let pts: Vec<String> = p.iter().map(|(x, y)| format!("{x:.1},{y:.1}")).collect();
+        format!(r#"<polygon points="{}" fill="{}"/>"#, pts.join(" "), rgb(b.color))
+    };
+    match &b.e {
+        Geom::Ellipse(e) => format!(
+            r#"<ellipse cx="{:.1}" cy="{:.1}" rx="{:.1}" ry="{:.1}" transform="rotate({:.1} {:.1} {:.1})" fill="{}"/>"#,
+            e.x,
+            e.y,
+            e.rx,
+            e.ry,
+            e.a * 180.0 / PI,
+            e.x,
+            e.y,
+            rgb(b.color)
+        ),
+        Geom::Rect(e) => poly(&e.corners()),
+        Geom::Tri(p) => poly(p),
+    }
 }
 
 /// XML の文字を置き換える
@@ -440,7 +470,7 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
     match &o.layers {
         None => {
             let ly = layers[0].0;
-            write!(m, " n={} fill={} grow={}", ly.n, if ly.fill == Fill::Vertical { "v" } else { "h" }, ly.grow).unwrap();
+            write!(m, " n={} fill={} grow={} shape={}", ly.n, if ly.fill == Fill::Vertical { "v" } else { "h" }, ly.grow, ly.kinds.label()).unwrap();
             if let Some(r) = &ly.region {
                 write!(m, " region={}", base(r)).unwrap();
             }
@@ -539,6 +569,10 @@ mod tests {
         assert!(args("a b --preview p.html").unwrap_err().contains("--layers"));
         assert!(args("a b --batch 0").is_err());
         assert!(args("a b --shape 3").unwrap_err().contains("--shapes"));
+        assert!(args("a b --shapes triangle").unwrap_err().contains("読めません"));
+        assert!(args("a b --shapez 3").unwrap_err().contains("--shape"));
+        assert!(args("a b --layers l.txt --shape mix").unwrap_err().contains("--shape"));
+        assert_eq!(args("a b --shape triangle,rect").unwrap().kinds.label(), "triangle,rect");
         assert!(args("a b --layers l.txt --draft --preview p.html -s 300").is_ok());
     }
 
@@ -550,8 +584,8 @@ mod tests {
         let work = shrink(&src, 40.0);
         let cm = Common { o: &o, size: 40.0, batch: 4 };
         let ls = match layers {
-            None => vec![Layer { name: String::new(), n: 30, region: None, holes: None, fill: Fill::Horizontal, grow: 3.0, depth: 0.0, line: String::new() }],
-            Some(_) => layers::parse("bg n=20\nfg--x n=10 depth=1", std::path::Path::new("."), 30, 3.0).unwrap(),
+            None => vec![Layer { name: String::new(), n: 30, region: None, holes: None, fill: Fill::Horizontal, grow: 3.0, depth: 0.0, kinds: Kinds::default(), line: String::new() }],
+            Some(_) => layers::parse("bg n=20 shape=triangle,rect\nfg--x n=10 depth=1", std::path::Path::new("."), 30, 3.0).unwrap(),
         };
         let t0 = std::time::Instant::now();
         let ds: Vec<Drawn> = ls.iter().map(|l| draw(&cm, &work, l, t0).unwrap()).collect();
@@ -571,6 +605,7 @@ mod tests {
         let l = tiny_svg(Some("my.txt"));
         assert!(l.contains(r#"<g id="bg">"#) && l.contains(r#"<g id="fg--x">"#));
         assert!(l.contains("layer: fg--x n=10 depth=1"));
+        assert!(l.contains("<polygon points="));
         // metadata の中に -- があっても、コメントではないので壊れない
         assert_eq!(l.matches("<svg").count(), 1);
     }
