@@ -5,3 +5,6 @@
 # Local-only
 CLAUDE.local.md
 PATHS.local.md
+
+.env
+tmp/
