@@ -1,0 +1,144 @@
+//! 層の設定ファイル（GDR-LAYER-001）と、層を重ねて動かして見るプレビューの HTML。
+//! 設定は 1 行に 1 層、`名前 キー=値 …`。上の行が奥、下の行が手前。
+
+use crate::mask::Fill;
+
+/// 層 1 つの設定
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layer {
+    /// 名前（`--layers` がないときは空）
+    pub name: String,
+    /// 探索する図形の数
+    pub n: usize,
+    pub region: Option<String>,
+    pub holes: Option<String>,
+    pub fill: Fill,
+    /// 穴を広げる幅（元の絵の画素）
+    pub grow: f64,
+    /// 視差の強さ（0〜1）
+    pub depth: f64,
+    /// 設定の行（`<metadata>` に書く）
+    pub line: String,
+}
+
+/// 層の名前の規則: 英字で始まる英数字・`_`・`-`
+fn valid_name(s: &str) -> bool {
+    let mut c = s.chars();
+    c.next().is_some_and(|f| f.is_ascii_alphabetic()) && c.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+}
+
+/// 設定ファイルの中身を読む。ファイルの場所は base（設定ファイルのあるディレクトリ）からの相対
+pub fn parse(text: &str, base: &std::path::Path, default_n: usize, default_grow: f64) -> Result<Vec<Layer>, String> {
+    let mut out: Vec<Layer> = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let l = raw.trim();
+        if l.is_empty() || l.starts_with('#') {
+            continue;
+        }
+        let at = |m: String| format!("{}行目: {m}", i + 1);
+        let mut it = l.split_whitespace();
+        let name = it.next().unwrap().to_string();
+        if !valid_name(&name) {
+            return Err(at(format!("層の名前は英字で始まる英数字・_・- です: {name}")));
+        }
+        if out.iter().any(|o| o.name == name) {
+            return Err(at(format!("層の名前が重なっています: {name}")));
+        }
+        let mut ly = Layer { name, n: default_n, region: None, holes: None, fill: Fill::Horizontal, grow: default_grow, depth: 0.0, line: l.to_string() };
+        let path = |v: &str| base.join(v).to_string_lossy().into_owned();
+        for kv in it {
+            let (k, v) = kv.split_once('=').ok_or_else(|| at(format!("キー=値 の形ではありません: {kv}")))?;
+            let bad = || at(format!("値が読めません: {kv}"));
+            match k {
+                "n" => ly.n = v.parse().ok().filter(|&n| n >= 1).ok_or_else(bad)?,
+                "region" => ly.region = Some(path(v)),
+                "holes" => ly.holes = Some(path(v)),
+                "fill" => {
+                    ly.fill = match v {
+                        "h" => Fill::Horizontal,
+                        "v" => Fill::Vertical,
+                        _ => return Err(bad()),
+                    }
+                }
+                "grow" => ly.grow = v.parse().ok().filter(|g: &f64| g.is_finite() && *g >= 0.0).ok_or_else(bad)?,
+                "depth" => ly.depth = v.parse().ok().filter(|d: &f64| (0.0..=1.0).contains(d)).ok_or_else(bad)?,
+                _ => return Err(at(format!("知らないキーです: {k}（n・region・holes・fill・grow・depth）"))),
+            }
+        }
+        out.push(ly);
+    }
+    if out.is_empty() {
+        return Err("層が 1 つもありません".into());
+    }
+    Ok(out)
+}
+
+/// 層ごとの SVG を重ね、マウス（タッチ）の位置で層を depth に比例してずらす 1 枚の HTML。
+/// `#dx,dy`（-1〜1）で固定のずれを指定できる（画面を撮って確かめる用）
+pub fn preview(layers: &[(f64, String)], w: usize, h: usize) -> String {
+    let mut body = String::new();
+    for (d, svg) in layers {
+        body.push_str(&format!("<div data-d=\"{d}\">{svg}</div>\n"));
+    }
+    format!(
+        r#"<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>kasane のプレビュー</title>
+<style>
+html,body{{margin:0;height:100%;background:#111;display:grid;place-items:center;overflow:hidden}}
+#s{{position:relative;width:min(100vw,calc(100vh*{w}/{h}));aspect-ratio:{w}/{h};overflow:hidden;touch-action:none}}
+#s>div{{position:absolute;inset:-3%;will-change:transform}}
+#s svg{{width:100%;height:100%;display:block}}
+</style>
+<div id="s">
+{body}</div>
+<script>
+const s=document.getElementById('s'),L=[...s.children];
+function mv(dx,dy){{for(const l of L){{const d=+l.dataset.d*2;l.style.transform=`translate(${{-dx*d}}%,${{-dy*d}}%)`}}}}
+s.addEventListener('pointermove',e=>{{const r=s.getBoundingClientRect();mv((e.clientX-r.left)/r.width*2-1,(e.clientY-r.top)/r.height*2-1)}});
+s.addEventListener('pointerleave',()=>mv(0,0));
+const q=location.hash.slice(1).split(',').map(Number);
+if(q.length==2&&q.every(Number.isFinite))mv(q[0],q[1]);
+</script>
+</html>
+"#
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_layers() {
+        let t = "# 奥から\nbg n=4000 holes=fig.txt fill=h grow=10 depth=0.2\n\nhead region=h.txt depth=1\n";
+        let ls = parse(t, std::path::Path::new("dir"), 45000, 3.0).unwrap();
+        assert_eq!(ls.len(), 2);
+        assert_eq!((ls[0].n, ls[0].grow, ls[0].depth), (4000, 10.0, 0.2));
+        assert_eq!(ls[0].holes.as_deref(), Some("dir/fig.txt"));
+        assert_eq!((ls[1].n, ls[1].fill, ls[1].grow), (45000, Fill::Horizontal, 3.0));
+        assert_eq!(ls[1].line, "head region=h.txt depth=1");
+    }
+
+    #[test]
+    fn rejects_bad_layers() {
+        let p = std::path::Path::new(".");
+        for (t, msg) in [
+            ("1bg n=1", "層の名前"),
+            ("a\"b n=1", "層の名前"),
+            ("bg n=1\nbg n=2", "重なって"),
+            ("bg size=3", "知らないキー"),
+            ("bg n", "キー=値"),
+            ("bg depth=2", "値が読めません"),
+            ("bg n=0", "値が読めません"),
+            ("bg fill=x", "値が読めません"),
+            ("# だけ", "1 つもありません"),
+        ] {
+            let e = parse(t, p, 10, 3.0).unwrap_err();
+            assert!(e.contains(msg), "{t}: {e}");
+        }
+        assert!(parse("bg n=1\nbg n=2", p, 10, 3.0).unwrap_err().starts_with("2行目"));
+    }
+}

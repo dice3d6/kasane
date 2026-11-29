@@ -1,50 +1,64 @@
-//! kasane：画像を、半透明の回転した楕円だけを重ねて近づけ、SVG に書き出す。
-//! 層に分けて動かすために、描く範囲（多角形）と、埋めてから描く穴（多角形）を指定できる。
+//! kasane：画像を、半透明の回転した楕円を重ねて模写し、SVG に書き出す。
+//! 層に分けて動かすために、描く範囲と、埋めてから描く穴（多角形か白黒の絵）を指定できる。
+//! 層の設定ファイルで複数の層を一度に描き、動かして見るプレビューの HTML も書ける。
 
 mod bmp;
 mod fit;
+mod layers;
 mod mask;
 
-use fit::{Params, Plan, Target};
-use mask::Fill;
+use fit::{Params, Plan, Shape, Target};
+use layers::Layer;
+use mask::{Area, Fill};
 use std::f64::consts::PI;
 use std::fmt::Write as _;
 
-const USAGE: &str = "使い方: kasane 入力.bmp 出力.svg [オプション]
+const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
 
   -n, --shapes N     探索する図形の数（既定 45000。重なりで捨てた分だけ、置く数は少し減る）
   -e, --every N      N 枚ごとに途中の SVG も書く（出力_N.svg）
   -s, --size N       評価と書き出しの大きさ（長い辺の画素。既定は入力の長い辺と 800 の小さいほう）
   -a, --alpha A      図形の不透明度（既定 0.5）
-      --seed N       乱数の種（既定 0。同じ版・同じ環境なら -j によらず同じ結果）
+      --seed N       乱数の種（既定 0。同じ版・同じ環境・同じ設定なら -j によらず同じ結果）
   -k, --searches K   1 枚あたりの探索の数（既定 4。多いほど良く、遅い）
       --batch M      1 回に同時に探す数（既定 16。重ならないものだけ置く）
       --pow P        図形の大きさの移り方（大きいほど早く細かくなる。既定 12）
   -j, --threads N    スレッドの数（既定 CPU の数。結果は変わらず、速さだけが変わる）
-      --region FILE  描く範囲の多角形（外は描かず、SVG でも切り抜く）
-      --holes FILE   穴の多角形（まわりの色で埋めてから描く。手前の層に隠れる所）
+      --draft        速く粗く試す（大きさ 220・図形の数 1/20・--batch 4）
+      --region FILE  描く範囲（多角形か白黒の絵。外は描かず、SVG でも切り抜く）
+      --holes FILE   穴（多角形か白黒の絵。まわりの色で埋めてから描く。手前の層に隠れる所）
       --fill h|v     穴の埋め方（h：左右から混ぜる・既定 ／ v：下から写す）
-      --grow N       穴を広げる幅（評価の画素。既定 3。評価の大きさが変わると効きも変わる）
+      --grow N       穴を広げる幅（元の絵の画素。既定 3）
+      --layers FILE  層の設定ファイル。層を順に描き、1 つの SVG と層ごとの SVG を書く
+      --preview FILE 層を重ねて動かして見る HTML を書く（--layers と一緒に使う）
 
-多角形のファイルは 1 行に 1 つ、元の画像の座標で x y x y …
-入力は 24 / 32 bit の非圧縮 BMP（例: sips -s format bmp in.jpg --out in.bmp）";
+入力は BMP。ほかの形式（JPEG・PNG・HEIC など）は macOS の sips で変換して読む。
+多角形のファイルは 1 行に 1 つ、元の絵の座標で x y x y …
+絵の範囲・穴は元の絵と同じ大きさで、明るい所（明るさが半分以上）が内側。
+層の設定は 1 行に 1 層「名前 キー=値 …」（キー: n region holes fill grow depth）。上の行が奥。";
 
+#[derive(Debug)]
 struct Opt {
     input: String,
     output: String,
     shapes: usize,
     every: Option<usize>,
     size: Option<f64>,
-    batch: usize,
-    pow: f64,
     alpha: f64,
     seed: u64,
     searches: usize,
+    batch: Option<usize>,
+    pow: f64,
     threads: usize,
+    draft: bool,
     region: Option<String>,
     holes: Option<String>,
     fill: Fill,
-    grow: i64,
+    grow: f64,
+    layers: Option<String>,
+    preview: Option<String>,
+    /// 層ごとのオプション（-n・--region・--holes・--fill・--grow）を指定したか
+    per_layer: bool,
 }
 
 fn num<T: std::str::FromStr>(k: &str, v: Option<String>) -> Result<T, String> {
@@ -53,6 +67,10 @@ fn num<T: std::str::FromStr>(k: &str, v: Option<String>) -> Result<T, String> {
 }
 
 fn parse() -> Result<Opt, String> {
+    parse_args(std::env::args().skip(1))
+}
+
+fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     let mut pos = Vec::new();
     let mut o = Opt {
         input: String::new(),
@@ -60,41 +78,64 @@ fn parse() -> Result<Opt, String> {
         shapes: 45000,
         every: None,
         size: None,
-        batch: 16,
-        pow: 12.0,
         alpha: 0.5,
         seed: 0,
         searches: 4,
+        batch: None,
+        pow: 12.0,
         threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
+        draft: false,
         region: None,
         holes: None,
         fill: Fill::Horizontal,
-        grow: 3,
+        grow: 3.0,
+        layers: None,
+        preview: None,
+        per_layer: false,
     };
-    let mut it = std::env::args().skip(1);
+    let mut it = args;
     while let Some(a) = it.next() {
         match a.as_str() {
             "-h" | "--help" => return Err(String::new()),
-            "-n" | "--shapes" => o.shapes = num(&a, it.next())?,
+            "-n" | "--shapes" => {
+                o.shapes = num(&a, it.next())?;
+                o.per_layer = true;
+            }
             "-e" | "--every" => o.every = Some(num(&a, it.next())?),
             "-s" | "--size" => o.size = Some(num(&a, it.next())?),
-            "--batch" => o.batch = num(&a, it.next())?,
-            "--pow" => o.pow = num(&a, it.next())?,
             "-a" | "--alpha" => o.alpha = num(&a, it.next())?,
             "--seed" => o.seed = num(&a, it.next())?,
             "-k" | "--searches" => o.searches = num(&a, it.next())?,
+            "--batch" => o.batch = Some(num(&a, it.next())?),
+            "--pow" => o.pow = num(&a, it.next())?,
             "-j" | "--threads" => o.threads = num::<usize>(&a, it.next())?.max(1),
-            "--region" => o.region = Some(it.next().ok_or("--region に値がありません")?),
-            "--holes" => o.holes = Some(it.next().ok_or("--holes に値がありません")?),
+            "--draft" => o.draft = true,
+            "--region" => {
+                o.region = Some(it.next().ok_or("--region に値がありません")?);
+                o.per_layer = true;
+            }
+            "--holes" => {
+                o.holes = Some(it.next().ok_or("--holes に値がありません")?);
+                o.per_layer = true;
+            }
             "--fill" => {
                 o.fill = match it.next().as_deref() {
                     Some("h") => Fill::Horizontal,
                     Some("v") => Fill::Vertical,
                     v => return Err(format!("--fill は h か v です: {v:?}")),
-                }
+                };
+                o.per_layer = true;
             }
-            "--grow" => o.grow = num(&a, it.next())?,
-            s if s.starts_with('-') => return Err(format!("知らないオプション: {s}")),
+            "--grow" => {
+                o.grow = num(&a, it.next())?;
+                o.per_layer = true;
+            }
+            "--layers" => o.layers = Some(it.next().ok_or("--layers に値がありません")?),
+            "--preview" => o.preview = Some(it.next().ok_or("--preview に値がありません")?),
+            s if s.starts_with('-') && s.len() > 1 => {
+                let hint = if s == "--shape" { "（図形の数は --shapes）" } else { "" };
+                return Err(format!("知らないオプション: {s}{hint}"));
+            }
             _ => pos.push(a),
         }
     }
@@ -113,11 +154,23 @@ fn parse() -> Result<Opt, String> {
     if o.size.is_some_and(|s| !(s.is_finite() && s >= 1.0)) {
         return Err("--size は 1 以上の数です".into());
     }
-    if o.batch == 0 {
+    if o.batch == Some(0) {
         return Err("--batch は 1 以上です".into());
     }
     if !(o.pow.is_finite() && o.pow > 0.0) {
         return Err("--pow は 0 より大きい数です".into());
+    }
+    if !(o.grow.is_finite() && o.grow >= 0.0) {
+        return Err("--grow は 0 以上の数です".into());
+    }
+    if o.layers.is_some() && o.per_layer {
+        return Err("--layers のときは、-n・--region・--holes・--fill・--grow を層の設定に書いてください".into());
+    }
+    if o.layers.is_some() && o.every.is_some() {
+        return Err("--layers と -e は一緒に使えません".into());
+    }
+    if o.preview.is_some() && o.layers.is_none() {
+        return Err("--preview は --layers と一緒に使います".into());
     }
     o.output = pos.pop().unwrap();
     o.input = pos.pop().unwrap();
@@ -141,10 +194,21 @@ fn main() {
     }
 }
 
-fn run(o: &Opt) -> Result<(), String> {
-    let src = bmp::read(&o.input)?;
-    // 評価用に縮小（面積平均）
-    let size = o.size.unwrap_or((src.w.max(src.h) as f64).min(800.0));
+/// 評価の大きさに縮めた絵
+struct Work {
+    /// 元の絵の大きさ
+    ow: usize,
+    oh: usize,
+    /// 評価の大きさと倍率（評価 = 元 × k）
+    w: usize,
+    h: usize,
+    k: f64,
+    /// RGB を並べたもの（長さ w*h*3）
+    px: Vec<f64>,
+}
+
+/// 絵を評価の大きさに縮める（面積平均）
+fn shrink(src: &bmp::Image, size: f64) -> Work {
     let k = size / (src.w.max(src.h) as f64);
     let (w, h) = (((src.w as f64 * k) as usize).max(1), ((src.h as f64 * k) as usize).max(1));
     let span = |i: usize, lim: usize| {
@@ -170,80 +234,254 @@ fn run(o: &Opt) -> Result<(), String> {
             }
         }
     }
+    Work { ow: src.w, oh: src.h, w, h, k, px }
+}
 
-    // 範囲と穴（多角形は元の画像の座標。評価の画素の中心で判定する）
-    let region = o.region.as_deref().map(mask::read_polys).transpose()?.unwrap_or_default();
-    let holes = o.holes.as_deref().map(mask::read_polys).transpose()?.unwrap_or_default();
+/// 描いた層 1 つ
+struct Drawn {
+    name: String,
+    depth: f64,
+    /// 下地の色
+    avg: [f64; 3],
+    /// 切り抜き（`<clipPath>` の中身）。範囲がなければ空
+    clip: String,
+    /// 図形の要素を並べたもの
+    shapes: String,
+    count: usize,
+    discarded: usize,
+    rmse: f64,
+}
+
+/// 共通の設定
+struct Common<'a> {
+    o: &'a Opt,
+    size: f64,
+    batch: usize,
+}
+
+fn run(o: &Opt) -> Result<(), String> {
+    let src = bmp::load(&o.input)?;
+    let size = o.size.unwrap_or(if o.draft { 220.0 } else { (src.w.max(src.h) as f64).min(800.0) });
+    let batch = o.batch.unwrap_or(if o.draft { 4 } else { 16 });
+    let work = shrink(&src, size);
+    let cm = Common { o, size, batch };
+    let scale = |n: usize| if o.draft { (n / 20).max(1) } else { n };
+
+    let ls: Vec<Layer> = match &o.layers {
+        None => vec![Layer {
+            name: String::new(),
+            n: o.shapes,
+            region: o.region.clone(),
+            holes: o.holes.clone(),
+            fill: o.fill,
+            grow: o.grow,
+            depth: 0.0,
+            line: String::new(),
+        }],
+        Some(f) => {
+            let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+            let base = std::path::Path::new(f).parent().unwrap_or(std::path::Path::new("."));
+            layers::parse(&text, base, o.shapes, o.grow).map_err(|e| format!("{f}: {e}"))?
+        }
+    };
+    let started = std::time::Instant::now();
+    let mut drawn = Vec::new();
+    for ly in &ls {
+        let ly = Layer { n: scale(ly.n), ..ly.clone() };
+        let d = draw(&cm, &work, &ly, started)?;
+        let label = if d.name.is_empty() { String::new() } else { format!("層 {}: ", d.name) };
+        println!(
+            "{label}図形 {}（重なりで捨てた {}）。評価の中の RMSE {:.3} / PSNR {:.2}（{:.1} 秒）",
+            d.count,
+            d.discarded,
+            d.rmse,
+            psnr(d.rmse),
+            started.elapsed().as_secs_f64()
+        );
+        drawn.push((ly, d));
+    }
+
+    if o.layers.is_none() {
+        let (ly, d) = &drawn[0];
+        write_file(&o.output, &svg(&cm, &work, &[(ly, d)]))?;
+        println!("→ {}（描いた結果の画質は scripts/quality.sh で測る）", o.output);
+        return Ok(());
+    }
+    let all: Vec<(&Layer, &Drawn)> = drawn.iter().map(|(l, d)| (l, d)).collect();
+    write_file(&o.output, &svg(&cm, &work, &all))?;
+    let mut parts = Vec::new();
+    for (ly, d) in &drawn {
+        let one = svg(&cm, &work, &[(ly, d)]);
+        write_file(&layer_name(&o.output, &d.name), &one)?;
+        parts.push((d.depth, one));
+    }
+    println!("→ {}（層ごとの SVG は {}）", o.output, layer_name(&o.output, "名前"));
+    if let Some(p) = &o.preview {
+        write_file(p, &layers::preview(&parts, work.ow, work.oh))?;
+        println!("→ {p}（ブラウザで開き、マウスを動かす）");
+    }
+    Ok(())
+}
+
+fn psnr(rmse: f64) -> f64 {
+    20.0 * (255.0 / rmse.max(1e-9)).log10()
+}
+
+fn write_file(name: &str, s: &str) -> Result<(), String> {
+    std::fs::write(name, s).map_err(|e| format!("{name}: {e}"))
+}
+
+/// 層を 1 つ描く
+fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Result<Drawn, String> {
+    let (w, h, k) = (work.w, work.h, work.k);
+    let read = |p: &Option<String>| p.as_deref().map(|f| Area::read(f, work.ow, work.oh)).transpose();
+    let (region, holes) = (read(&ly.region)?, read(&ly.holes)?);
+    // 範囲と穴は元の絵の座標。評価の画素の中心で判定する
     let at = |i: usize| (((i % w) as f64 + 0.5) / k, ((i / w) as f64 + 0.5) / k);
-    let m: Vec<bool> = (0..w * h).map(|i| { let (x, y) = at(i); region.is_empty() || mask::inside(&region, x, y) }).collect();
-    let hole0: Vec<bool> = (0..w * h).map(|i| { let (x, y) = at(i); !holes.is_empty() && mask::inside(&holes, x, y) }).collect();
-    let hole = mask::dilate(&hole0, w, h, o.grow);
+    let m: Vec<bool> = (0..w * h).map(|i| region.as_ref().is_none_or(|a| a.contains(at(i).0, at(i).1))).collect();
+    let hole0: Vec<bool> = (0..w * h).map(|i| holes.as_ref().is_some_and(|a| a.contains(at(i).0, at(i).1))).collect();
+    let hole = mask::dilate(&hole0, w, h, (ly.grow * k).round() as i64);
 
     // 下地の色は、範囲の中で穴を除いた平均
     let (mut avg, mut cnt) = ([0.0; 3], 0.0);
     for i in 0..w * h {
         if m[i] && !hole[i] {
             for c in 0..3 {
-                avg[c] += px[i * 3 + c];
+                avg[c] += work.px[i * 3 + c];
             }
             cnt += 1.0;
         }
     }
     if cnt == 0.0 {
-        return Err("描く範囲に画素がありません（範囲と穴を確かめてください）".into());
+        return Err(format!("{}描く範囲に画素がありません（範囲と穴を確かめてください）", if ly.name.is_empty() { String::new() } else { format!("層 {}: ", ly.name) }));
     }
     avg = avg.map(|v| v / cnt);
-    mask::fill_holes(&mut px, &hole, w, h, o.fill, avg);
+    let mut px = work.px.clone();
+    mask::fill_holes(&mut px, &hole, w, h, ly.fill, avg);
 
-    let clip: String = region
-        .iter()
-        .map(|p| format!(r#"<polygon points="{}"/>"#, p.iter().map(|(x, y)| format!("{:.1},{:.1}", x * k, y * k)).collect::<Vec<_>>().join(" ")))
-        .collect();
+    let clip = match &region {
+        None => String::new(),
+        Some(Area::Polys(ps)) => ps
+            .iter()
+            .map(|p| format!(r#"<polygon points="{}"/>"#, p.iter().map(|(x, y)| format!("{:.1},{:.1}", x * k, y * k)).collect::<Vec<_>>().join(" ")))
+            .collect(),
+        Some(Area::Bits { .. }) => format!(r#"<path d="{}"/>"#, mask::runs_path(&m, w, h)),
+    };
+
+    let o = cm.o;
     let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, ..Params::default() } };
     let mut cur: Vec<f64> = (0..w * h * 3).map(|i| avg[i % 3]).collect();
-    let mut shapes = String::new();
-    let mut count = 0;
-    let every = o.every.unwrap_or(o.shapes).max(1);
-    let started = std::time::Instant::now();
-    let plan = Plan { shapes: o.shapes, searches: o.searches, threads: o.threads, seed: o.seed, max_r0: size / 3.0, pow: o.pow, batch: o.batch };
-
+    let plan = Plan { shapes: ly.n, searches: o.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
+    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, discarded: 0, rmse: 0.0 };
+    let every = o.every.unwrap_or(ly.n).max(1);
     let st = t.run(&mut cur, &plan, |n, best, _| {
         if let Some(b) = best {
-            let e = b.e;
-            write!(
-                shapes,
-                r#"<ellipse cx="{:.1}" cy="{:.1}" rx="{:.1}" ry="{:.1}" transform="rotate({:.1} {:.1} {:.1})" fill="{}"/>"#,
-                e.x, e.y, e.rx, e.ry, e.a * 180.0 / PI, e.x, e.y, rgb(b.color)
-            )
-            .unwrap();
-            count += 1;
+            d.shapes.push_str(&ellipse(b));
+            d.count += 1;
         }
-        if n % every == 0 || n == o.shapes {
-            let name = if n == o.shapes { o.output.clone() } else { step_name(&o.output, n) };
-            let (cdef, cuse) = if clip.is_empty() {
-                (String::new(), String::new())
-            } else {
-                (format!(r#"<defs><clipPath id="c">{clip}</clipPath></defs>"#), r#" clip-path="url(#c)""#.to_string())
-            };
-            let svg = format!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}">{cdef}<g{cuse}><rect width="{w}" height="{h}" fill="{}"/><g fill-opacity="{}">{shapes}</g></g></svg>"#,
-                rgb(avg),
-                o.alpha
-            );
-            std::fs::write(&name, svg).map_err(|e| format!("{name}: {e}"))?;
-            println!("{n}/{} 枚目 図形 {count} → {name}（{:.1} 秒）", o.shapes, started.elapsed().as_secs_f64());
+        if o.every.is_some() && n % every == 0 && n != ly.n {
+            let name = step_name(&o.output, n);
+            write_file(&name, &svg(cm, work, &[(ly, &d)]))?;
+            println!("{n}/{} 枚目 図形 {} → {name}（{:.1} 秒）", ly.n, d.count, started.elapsed().as_secs_f64());
         }
         Ok(())
     })?;
-    let r = t.rmse(&cur);
-    println!(
-        "図形 {}（重なりで捨てた {}）。評価の中の RMSE {:.3} / PSNR {:.2}（描いた結果は scripts/quality.sh で測る）",
-        st.placed,
-        st.discarded,
-        r,
-        20.0 * (255.0 / r.max(1e-9)).log10()
+    d.discarded = st.discarded;
+    d.rmse = t.rmse(&cur);
+    Ok(d)
+}
+
+fn ellipse(b: &Shape) -> String {
+    let e = b.e;
+    format!(
+        r#"<ellipse cx="{:.1}" cy="{:.1}" rx="{:.1}" ry="{:.1}" transform="rotate({:.1} {:.1} {:.1})" fill="{}"/>"#,
+        e.x,
+        e.y,
+        e.rx,
+        e.ry,
+        e.a * 180.0 / PI,
+        e.x,
+        e.y,
+        rgb(b.color)
+    )
+}
+
+/// XML の文字を置き換える
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// パスからファイル名だけを取り出す（配った SVG に場所を残さない）
+fn base(p: &str) -> String {
+    std::path::Path::new(p).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// 作り直しに要る設定（GDR-IO-002）
+fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
+    let o = cm.o;
+    let mut m = format!(
+        "kasane={} input={} size={} alpha={} searches={} batch={} pow={} seed={} draft={}",
+        env!("CARGO_PKG_VERSION"),
+        base(&o.input),
+        cm.size,
+        o.alpha,
+        o.searches,
+        cm.batch,
+        o.pow,
+        o.seed,
+        o.draft
     );
-    Ok(())
+    match &o.layers {
+        None => {
+            let ly = layers[0].0;
+            write!(m, " n={} fill={} grow={}", ly.n, if ly.fill == Fill::Vertical { "v" } else { "h" }, ly.grow).unwrap();
+            if let Some(r) = &ly.region {
+                write!(m, " region={}", base(r)).unwrap();
+            }
+            if let Some(r) = &ly.holes {
+                write!(m, " holes={}", base(r)).unwrap();
+            }
+        }
+        Some(f) => {
+            write!(m, " layers={}", base(f)).unwrap();
+            for (ly, _) in layers {
+                write!(m, "\nlayer: {}", ly.line).unwrap();
+            }
+        }
+    }
+    format!("<metadata>{}</metadata>", esc(&m))
+}
+
+/// SVG を組む。図形の座標は評価の座標のまま、元の絵の大きさで表示される（GDR-IO-002）
+fn svg(cm: &Common, work: &Work, layers: &[(&Layer, &Drawn)]) -> String {
+    let (vw, vh) = (work.ow as f64 * work.k, work.oh as f64 * work.k);
+    let mut defs = String::new();
+    let mut body = String::new();
+    for (_, d) in layers {
+        let id = if d.name.is_empty() { "c".to_string() } else { format!("c-{}", d.name) };
+        let cuse = if d.clip.is_empty() {
+            String::new()
+        } else {
+            write!(defs, r#"<clipPath id="{id}">{}</clipPath>"#, d.clip).unwrap();
+            format!(r#" clip-path="url(#{id})""#)
+        };
+        let gid = if d.name.is_empty() { String::new() } else { format!(r#" id="{}""#, d.name) };
+        write!(
+            body,
+            r#"<g{gid}{cuse}><rect width="100%" height="100%" fill="{}"/><g fill-opacity="{}">{}</g></g>"#,
+            rgb(d.avg),
+            cm.o.alpha,
+            d.shapes
+        )
+        .unwrap();
+    }
+    let defs = if defs.is_empty() { defs } else { format!("<defs>{defs}</defs>") };
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw} {vh}" width="{}" height="{}">{}{defs}{body}</svg>"#,
+        work.ow,
+        work.oh,
+        metadata(cm, layers)
+    )
 }
 
 /// 色を四捨五入して rgb(…) にする
@@ -254,10 +492,15 @@ fn rgb(c: [f64; 3]) -> String {
 
 /// 途中の SVG の名前。ファイル名の拡張子の前に _N を入れる（拡張子がなければ末尾に付ける）
 fn step_name(output: &str, n: usize) -> String {
+    layer_name(output, &n.to_string())
+}
+
+/// 層ごとの SVG の名前（出力_名前.svg）
+fn layer_name(output: &str, tag: &str) -> String {
     let p = std::path::Path::new(output);
     match (p.file_stem(), p.extension()) {
-        (Some(stem), Some(ext)) => p.with_file_name(format!("{}_{n}.{}", stem.to_string_lossy(), ext.to_string_lossy())).to_string_lossy().into_owned(),
-        _ => format!("{output}_{n}"),
+        (Some(stem), Some(ext)) => p.with_file_name(format!("{}_{tag}.{}", stem.to_string_lossy(), ext.to_string_lossy())).to_string_lossy().into_owned(),
+        _ => format!("{output}_{tag}"),
     }
 }
 
@@ -265,15 +508,64 @@ fn step_name(output: &str, n: usize) -> String {
 mod tests {
     use super::*;
 
+    fn args(s: &str) -> Result<Opt, String> {
+        parse_args(s.split_whitespace().map(String::from))
+    }
+
     #[test]
     fn step_names() {
         assert_eq!(step_name("out.svg", 5), "out_5.svg");
         assert_eq!(step_name("a.svg.d/x.svg", 5), "a.svg.d/x_5.svg");
         assert_eq!(step_name("out", 5), "out_5");
+        assert_eq!(layer_name("o/out.svg", "head"), "o/out_head.svg");
     }
 
     #[test]
     fn rgb_rounds() {
         assert_eq!(rgb([0.4, 0.5, 254.6]), "rgb(0,1,255)");
+    }
+
+    #[test]
+    fn option_conflicts() {
+        assert!(args("a b --layers l.txt -n 5").unwrap_err().contains("層の設定"));
+        assert!(args("a b --layers l.txt --region r.txt").is_err());
+        assert!(args("a b --layers l.txt -e 10").unwrap_err().contains("-e"));
+        assert!(args("a b --preview p.html").unwrap_err().contains("--layers"));
+        assert!(args("a b --batch 0").is_err());
+        assert!(args("a b --shape 3").unwrap_err().contains("--shapes"));
+        assert!(args("a b --layers l.txt --draft --preview p.html -s 300").is_ok());
+    }
+
+    /// 小さな絵を描いて SVG を組む
+    fn tiny_svg(layers: Option<&str>) -> String {
+        let src = bmp::Image { w: 40, h: 30, px: (0..1200).map(|i| [(i % 40 * 6) as f64, (i / 40 * 8) as f64, 90.0]).collect() };
+        let o = args("in/x&y.png out.svg -n 30 --seed 3").unwrap();
+        let o = Opt { layers: layers.map(String::from), ..o };
+        let work = shrink(&src, 40.0);
+        let cm = Common { o: &o, size: 40.0, batch: 4 };
+        let ls = match layers {
+            None => vec![Layer { name: String::new(), n: 30, region: None, holes: None, fill: Fill::Horizontal, grow: 3.0, depth: 0.0, line: String::new() }],
+            Some(_) => layers::parse("bg n=20\nfg--x n=10 depth=1", std::path::Path::new("."), 30, 3.0).unwrap(),
+        };
+        let t0 = std::time::Instant::now();
+        let ds: Vec<Drawn> = ls.iter().map(|l| draw(&cm, &work, l, t0).unwrap()).collect();
+        let pairs: Vec<(&Layer, &Drawn)> = ls.iter().zip(&ds).collect();
+        svg(&cm, &work, &pairs)
+    }
+
+    #[test]
+    fn svg_is_well_formed() {
+        let s = tiny_svg(None);
+        assert!(s.starts_with(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30" width="40" height="30">"#));
+        // コメントを使わず、& は置き換え、ファイル名だけを書く
+        assert!(!s.contains("<!--"));
+        assert!(s.contains("input=x&amp;y.png"));
+        assert!(!s.contains("in/"));
+        assert!(s.contains(r#"<rect width="100%" height="100%""#));
+        let l = tiny_svg(Some("my.txt"));
+        assert!(l.contains(r#"<g id="bg">"#) && l.contains(r#"<g id="fg--x">"#));
+        assert!(l.contains("layer: fg--x n=10 depth=1"));
+        // metadata の中に -- があっても、コメントではないので壊れない
+        assert_eq!(l.matches("<svg").count(), 1);
     }
 }

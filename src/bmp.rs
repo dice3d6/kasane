@@ -1,4 +1,4 @@
-//! 24 / 32 bit の非圧縮 BMP を読む（標準ライブラリだけで済ませるため、入力は BMP に限る）。
+//! 24 / 32 bit の非圧縮 BMP を読む。BMP でない絵は macOS の sips に BMP への変換を任せる（GDR-IO-001）。
 
 /// 読んだ画像。px は RGB（0〜255）
 pub struct Image {
@@ -7,9 +7,44 @@ pub struct Image {
     pub px: Vec<[f64; 3]>,
 }
 
-pub fn read(path: &str) -> Result<Image, String> {
+/// 絵を読む。BMP でなければ sips で BMP にしてから読む（向きは sips が直す）
+pub fn load(path: &str) -> Result<Image, String> {
     let b = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-    parse(&b).map_err(|e| format!("{path}: {e}"))
+    if b.starts_with(b"BM") {
+        return parse(&b).map_err(|e| format!("{path}: {e}"));
+    }
+    convert(path).map_err(|e| {
+        format!("{path}: {e}\nBMP に変換してから渡してください（例: sips -s format bmp 入力.jpg --out 入力.bmp）")
+    })
+}
+
+/// sips で BMP に変換して読む。成功は「終了コード 0・出力がある・BMP として読める」の 3 つで見る
+fn convert(path: &str) -> Result<Image, String> {
+    const SIPS: &str = "/usr/bin/sips";
+    if !std::path::Path::new(SIPS).exists() {
+        return Err("BMP ではありません（変換に使う sips がありません）".into());
+    }
+    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("kasane-{}-{n}.bmp", std::process::id()));
+    let out = std::process::Command::new(SIPS)
+        .args(["-s", "format", "bmp"])
+        .arg(path)
+        .arg("--out")
+        .arg(&tmp)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .output();
+    let res = match out {
+        Err(e) => Err(format!("sips を呼べません: {e}")),
+        Ok(o) if !o.status.success() => Err(format!("sips が失敗しました: {}", String::from_utf8_lossy(&o.stderr).trim())),
+        Ok(_) => match std::fs::read(&tmp) {
+            Err(_) => Err("sips が絵を書き出しませんでした（絵として読めないファイルかもしれません）".into()),
+            Ok(b) => parse(&b).map_err(|e| format!("sips の出力が読めません: {e}")),
+        },
+    };
+    let _ = std::fs::remove_file(&tmp);
+    res
 }
 
 pub fn parse(b: &[u8]) -> Result<Image, String> {
@@ -78,6 +113,27 @@ pub fn encode(w: usize, h: i32, px: &[[u8; 3]]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn converts_with_sips() {
+        // BMP を sips で PNG にし、それを load で読み戻す
+        let dir = std::env::temp_dir().join(format!("kasane-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (b, p) = (dir.join("a.bmp"), dir.join("a.png"));
+        let px: Vec<[u8; 3]> = (0..12).map(|i| [i * 20, 255 - i * 20, 7]).collect();
+        std::fs::write(&b, encode(4, 3, &px)).unwrap();
+        let ok = std::process::Command::new("/usr/bin/sips").args(["-s", "format", "png"]).arg(&b).arg("--out").arg(&p).output().unwrap();
+        assert!(ok.status.success());
+        let im = load(p.to_str().unwrap()).unwrap();
+        assert_eq!((im.w, im.h), (4, 3));
+        assert_eq!(im.px[5], [100.0, 155.0, 7.0]);
+        // 絵でないファイルは案内つきで止める
+        std::fs::write(dir.join("x.txt"), "not an image").unwrap();
+        let e = load(dir.join("x.txt").to_str().unwrap()).err().unwrap();
+        assert!(e.contains("BMP に変換してから"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn reads_both_orders() {
