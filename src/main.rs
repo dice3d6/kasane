@@ -10,6 +10,7 @@ mod fit;
 mod geom;
 mod layers;
 mod mask;
+mod morph;
 mod movie;
 mod palette;
 mod quiz;
@@ -46,6 +47,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --aspect 幅:高さ 動画の画面の比（例 9:16・1:1・4:5。余白はぼかした絵で埋める。既定は絵の形）
       --camera FILE  層の奥行きで横に流れ、ゆっくり寄るカメラの動画（8 秒ほど。--layers と一緒に使う）
       --anim FILE    層の動き（層の設定の move=blink・nod）の動画（6 秒。--layers と一緒に使う）
+      --morph FILE --to B  入力の絵から B の絵へ、図形が動いて変わる動画（6 秒。B も同じ設定で描く）
       --title 文字   クイズの題（既定「これは何でしょう？」）
       --answer 文字  クイズの答え（最後に写真に重ねる）
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
@@ -87,6 +89,8 @@ struct Opt {
     /// 層のカメラの動画（GDR-IO-007）
     camera: Option<String>,
     anim: Option<String>,
+    morph: Option<String>,
+    to: Option<String>,
     /// プレビューをスクロールで動かす（GDR-LAYER-003）
     scroll: bool,
     quiz: Option<String>,
@@ -217,6 +221,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         aspect: None,
         camera: None,
         anim: None,
+        morph: None,
+        to: None,
         scroll: false,
         quiz: None,
         title: None,
@@ -293,6 +299,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             }
             "--camera" => o.camera = Some(it.next().ok_or("--camera に値がありません")?),
             "--anim" => o.anim = Some(it.next().ok_or("--anim に値がありません")?),
+            "--morph" => o.morph = Some(it.next().ok_or("--morph に値がありません")?),
+            "--to" => o.to = Some(it.next().ok_or("--to に値がありません")?),
             "--aspect" => {
                 let v = it.next().ok_or("--aspect に値がありません（例 9:16）")?;
                 let bad = || format!("--aspect は 幅:高さ（例 9:16・1:1・4:5。比は 1:3〜3:1）です: {v}");
@@ -423,8 +431,25 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             return Err("--anim と出力の SVG・--preview・--camera が同じ名前です".into());
         }
     }
-    if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() && o.anim.is_none() {
-        return Err("--aspect は動画（--movie・--quiz・--camera・--anim）と一緒に使います".into());
+    if o.morph.is_some() != o.to.is_some() {
+        return Err("--morph と --to（変わった先の絵）は一緒に使います".into());
+    }
+    if let Some(c) = &o.morph {
+        if !c.to_ascii_lowercase().ends_with(".mp4") {
+            return Err(format!("--morph は .mp4 のファイルです: {c}"));
+        }
+        if o.layers.is_some() || o.movie.is_some() || o.quiz.is_some() || o.every.is_some() {
+            return Err("--morph は --layers・--movie・--quiz・-e と一緒に使えません".into());
+        }
+        if o.kinds.only().is_none() {
+            return Err("--morph は図形の種類が 1 つのときだけ使えます（--shape で 1 つにする）".into());
+        }
+        if pos.last().is_some_and(|out| out == c) {
+            return Err("--morph と出力の SVG が同じ名前です".into());
+        }
+    }
+    if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() && o.anim.is_none() && o.morph.is_none() {
+        return Err("--aspect は動画（--movie・--quiz・--camera・--anim・--morph）と一緒に使います".into());
     }
     if (o.title.is_some() || o.answer.is_some()) && o.quiz.is_none() {
         return Err("--title・--answer は --quiz と一緒に使います".into());
@@ -486,6 +511,38 @@ struct Work {
     px: Vec<f64>,
 }
 
+/// 絵を、縦横比 w:h に真ん中で切り抜き、w×h に縮める（面積平均。--morph の B。GDR-ANIM-002）
+fn fit_to(src: &bmp::Image, w: usize, h: usize) -> Vec<f64> {
+    let (sw, sh) = (src.w as f64, src.h as f64);
+    let (cw, ch) = if sw / sh > w as f64 / h as f64 { (sh * w as f64 / h as f64, sh) } else { (sw, sw * h as f64 / w as f64) };
+    let (x0, y0) = ((sw - cw) / 2.0, (sh - ch) / 2.0);
+    let span = |i: usize, n: usize, o: f64, c: f64, lim: usize| {
+        let a = ((o + i as f64 * c / n as f64) as usize).min(lim - 1);
+        (a, ((o + (i + 1) as f64 * c / n as f64) as usize).clamp(a + 1, lim))
+    };
+    let mut px = vec![0.0; w * h * 3];
+    for y in 0..h {
+        let (ya, yb) = span(y, h, y0, ch, src.h);
+        for x in 0..w {
+            let (xa, xb) = span(x, w, x0, cw, src.w);
+            let (mut s, mut n) = ([0.0; 3], 0.0);
+            for yy in ya..yb {
+                for xx in xa..xb {
+                    let p = src.px[yy * src.w + xx];
+                    for c in 0..3 {
+                        s[c] += p[c];
+                    }
+                    n += 1.0;
+                }
+            }
+            for c in 0..3 {
+                px[(y * w + x) * 3 + c] = s[c] / n;
+            }
+        }
+    }
+    px
+}
+
 /// 絵を評価の大きさに縮める（面積平均）
 fn shrink(src: &bmp::Image, size: f64) -> Work {
     let k = size / (src.w.max(src.h) as f64);
@@ -539,6 +596,8 @@ struct Drawn {
     palette: String,
     /// 描き終えた絵と範囲（--camera のとき。GDR-IO-007）
     canvas: Option<(Vec<f64>, Vec<bool>)>,
+    /// 置いた順の図形（--morph のとき。GDR-ANIM-002）
+    placed: Vec<Shape>,
 }
 
 /// 共通の設定
@@ -552,7 +611,7 @@ struct Common<'a> {
 fn run(o: &Opt) -> Result<(), String> {
     let src = bmp::load(&o.input)?;
     let lv = &LEVELS[o.quality];
-    if o.movie.is_some() || o.quiz.is_some() || o.camera.is_some() || o.anim.is_some() {
+    if o.movie.is_some() || o.quiz.is_some() || o.camera.is_some() || o.anim.is_some() || o.morph.is_some() {
         movie::check_tool()?;
     }
     let size = o.size.unwrap_or(lv.size.unwrap_or((src.w.max(src.h) as f64).min(800.0)));
@@ -610,6 +669,25 @@ fn run(o: &Opt) -> Result<(), String> {
         let (ly, d) = &drawn[0];
         write_file(&o.output, &svg(&cm, &work, &[(ly, d)]))?;
         say!("→ {}（描いた結果の画質は scripts/quality.sh で測る）", o.output);
+        if let (Some(mp4), Some(to)) = (&o.morph, &o.to) {
+            // モーフィング: B を A と同じ大きさ・設定で描き、図形どうしを補間する（GDR-ANIM-002）
+            let wb = Work { px: fit_to(&bmp::load(to)?, work.w, work.h), ow: work.ow, oh: work.oh, w: work.w, h: work.h, k: work.k };
+            let db = draw(&cm, &wb, ly, started)?;
+            say!("変わった先 {to}: 図形 {}（重なりで捨てた {}）", db.count, db.discarded);
+            let scr = movie::Screen::new(work.w, work.h, o.aspect);
+            if (morph::FRAMES * scr.fw * scr.fh * 3) as u64 + 8 > u32::MAX as u64 {
+                return Err("--morph: 動画が大きすぎます（-s を小さくしてください）".into());
+            }
+            let t = Target { w: work.w, h: work.h, px: Vec::new(), mask: vec![true; work.w * work.h], params: Params { alpha: o.alpha, ..Params::default() }, palette: Vec::new() };
+            let tmp = movie::temp_path("morph");
+            std::fs::File::create(&tmp.0)
+                .map_err(|e| format!("{}: {e}", tmp.0.display()))
+                .and_then(|f| {
+                    morph::write(&t, &d.placed, &db.placed, (d.avg, db.avg), &scr, o.threads, std::io::BufWriter::new(f)).map(|_| ()).map_err(|e| format!("モーフィング: {e}"))
+                })
+                .and_then(|_| movie::convert(&tmp.0, mp4))?;
+            say!("→ {mp4}（モーフィングの動画）");
+        }
         if let (Some(res), Some(mp4)) = (&d.movie, &o.movie) {
             res.clone()?;
             say!("→ {mp4}（制作の過程の動画）");
@@ -762,7 +840,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, min_r, min_h, elong: o.elong, ..Params::default() }, palette: pal };
     let mut cur: Vec<f64> = (0..w * h * 3).map(|i| avg[i % 3]).collect();
     let plan = Plan { shapes: ly.n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
-    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, by_kind: [0; 3], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette, canvas: None };
+    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, by_kind: [0; 3], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette, canvas: None, placed: Vec::new() };
     let every = o.every.unwrap_or(ly.n).max(1);
     // 動画の画面（GDR-IO-006）
     let screen = movie::Screen::new(w, h, o.aspect);
@@ -791,7 +869,9 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         if let Some(m) = mv.as_mut() {
             m.step(n, now).map_err(|e| format!("動画: {e}"))?;
         }
-        if let (Some(b), Some(_)) = (best, &quiz_texts) {
+        if let Some(b) = best
+            && (quiz_texts.is_some() || o.morph.is_some())
+        {
             placed.push(*b);
         }
         if let Some(b) = best {
@@ -812,6 +892,9 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     })?;
     d.discarded = st.discarded;
     d.rmse = t.rmse(&cur);
+    if o.morph.is_some() {
+        d.placed = placed.clone();
+    }
     if o.camera.is_some() || o.anim.is_some() {
         d.canvas = Some((cur.clone(), t.mask.clone()));
     }
@@ -1038,6 +1121,10 @@ mod tests {
         assert!(args("a b.svg --layers l.txt --anim c.mov").is_err());
         assert!(args("a b.svg --layers l.txt --anim c.mp4 --camera c.mp4").is_err());
         assert!(args("a b.svg --layers l.txt --anim c.mp4 --aspect 1:1").is_ok());
+        assert!(args("a b.svg --morph m.mp4").unwrap_err().contains("--to"));
+        assert!(args("a b.svg --morph m.mp4 --to c.jpg --shape ellipse,triangle").unwrap_err().contains("種類"));
+        assert!(args("a b.svg --morph m.mp4 --to c.jpg --movie v.mp4").is_err());
+        assert!(args("a b.svg --morph m.mp4 --to c.jpg --aspect 9:16").is_ok());
         assert!(args("a b.svg --title x").unwrap_err().contains("--quiz"));
         assert!(args("a b.svg --quiz q.mp4 --movie q.mp4").unwrap_err().contains("同じ名前"));
         assert!(args("a b.svg --quiz q.mp4 --layers l.txt").unwrap_err().contains("--layers"));
