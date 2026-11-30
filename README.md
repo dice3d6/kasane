@@ -283,3 +283,20 @@ scripts/quality.sh photo.bmp out.svg out.png   # 描いた結果の RMSE / PSNR�
 ```
 
 kasane が最後に出す「評価の中の PSNR」は、描いた結果より 0.5dB ほど高く出ます（座標や色の丸め、描く道具の違いのぶん）。
+
+## ライセンス
+
+次のどちらかを選んで使えます（`MIT OR Apache-2.0`）。
+
+- MIT ライセンス（[LICENSE-MIT](LICENSE-MIT)）
+- Apache License, Version 2.0（[LICENSE-APACHE](LICENSE-APACHE)）
+
+kasane が書き出したファイル（SVG・HTML・動画）に、このライセンスの条件は及びません。出力に入る kasane の雛形（HTML・CSS・JavaScript）は、表示なしで自由に使えます。元の絵の権利は、使う人が確かめてください。
+
+例外: `notes/91_gdr/_reference/` は [general-decision-record](https://github.com/yoshinag/general-decision-record) の文書の写しです（コミット bd9b4fc。変更していません）。この部分は上流の条件（Apache License, Version 2.0 だけ。[LICENSE-APACHE](LICENSE-APACHE)）に従います。
+
+### 寄稿
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+
+（別の定めを明示しない限り、取り込みのために提出された寄稿（Apache-2.0 ライセンスの定義による）は、追加の条件なしに、上と同じデュアルライセンスで提供されたものとします。）
