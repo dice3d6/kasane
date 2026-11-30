@@ -119,18 +119,12 @@
         <p class="meta">49 秒ほど・場面の時刻は <a href="in_00/parts_reverse.txt">parts_reverse.txt</a></p></div>
     </div>
     <div class="card wide">
-      <video src="in_00/effect_sakura.mp4" controls muted playsinline preload="metadata" loop></video>
-      <div class="body"><h3>エフェクト・桜（<code>--effect</code>）</h3>
-        <pre>kasane in_00.jpg in_00/effect.svg -q low \
-  --effect in_00/effect_sakura.mp4</pre>
-        <p class="meta">15 秒のループ・淡い桃と白の図形の写しが花びらになって左へ舞い散る（<code>--effect-wind</code>・<code>--effect-amount</code>・<code>--effect-region</code> で変えられる）</p></div>
-    </div>
-    <div class="card wide">
       <video src="in_00/effect_petals.mp4" controls muted playsinline preload="metadata" loop></video>
-      <div class="body"><h3>エフェクト・花びら（<code>--effect-type petals</code>）</h3>
+      <div class="body"><h3>エフェクト・花の散る様（<code>--effect --effect-type petals</code>）</h3>
         <pre>kasane in_00.jpg in_00/effect.svg -q low \
-  --effect in_00/effect_petals.mp4 --effect-type petals --effect-color d9655f</pre>
-        <p class="meta">15 秒のループ・赤い花の図形が、その色のまま花びらになって散る（<code>--effect-color</code> で花の色を渡す）</p></div>
+  --effect in_00/effect_petals.mp4 --effect-type petals \
+  --effect-color d9655f,ffe0c1</pre>
+        <p class="meta">15 秒のループ・赤い花とクリームの縁の図形が、その色のまま花びらになって左へ舞い散る（<code>--effect-color</code> で花の色を渡す。<code>--effect-wind</code>・<code>--effect-amount</code>・<code>--effect-region</code> で変えられる）</p></div>
     </div>
     <div class="card wide">
       <video src="in_00/effect_leaves.mp4" controls muted playsinline preload="metadata" loop></video>
