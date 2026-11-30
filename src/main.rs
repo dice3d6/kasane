@@ -170,8 +170,8 @@ const STYLES: [Style; 18] = [
     // GDR-CLI-003（スプリント 16）。値はたたき台で、描いて見て決める
     Style { name: "sketch", n: 3000, alpha: 0.9, min_r: Some(1.0), elong: Some(6.0), prep: &[prep::Step::Lines { fg: INK, bg: WHITE }], palette: Some("ffffff,202020"), base: Some(WHITE), ..PLAIN },
     Style { name: "pencil", n: 6000, alpha: 0.35, min_r: Some(0.8), elong: Some(8.0), prep: &[prep::Step::Paper], palette: Some("ffffff,303030"), base: Some(WHITE), cap: Some(0.04), ..PLAIN },
-    Style { name: "pointillism", n: 6000, alpha: 1.0, prep: &[prep::Step::Vivid(1.8)], cap: Some(0.012), circle: true, ..PLAIN },
-    Style { name: "watercolor", n: 1500, alpha: 0.25, min_r: Some(3.0), prep: &[prep::Step::Vivid(1.4), prep::Step::Blur], base: Some(WHITE), ..PLAIN },
+    Style { name: "pointillism", n: 6000, alpha: 1.0, prep: &[prep::Step::Vivid(1.8)], cap: Some(0.015), circle: true, ..PLAIN },
+    Style { name: "watercolor", n: 600, alpha: 0.3, min_r: Some(3.0), prep: &[prep::Step::Vivid(1.4), prep::Step::Blur], base: Some(WHITE), ..PLAIN },
     Style { name: "mono", prep: &[prep::Step::Gray], ..PLAIN },
     Style { name: "sepia", prep: &[prep::Step::Sepia], ..PLAIN },
     Style { name: "blueprint", n: 3000, alpha: 0.9, min_r: Some(1.0), elong: Some(6.0), prep: &[prep::Step::Lines { fg: WHITE, bg: BLUE }], palette: Some("1f4e8c,ffffff"), base: Some(BLUE), ..PLAIN },
@@ -1248,6 +1248,10 @@ mod tests {
         assert_eq!((st.shapes, st.alpha, st.colors), (100, 0.5, None));
         assert_eq!(args("a b --style placeholder").unwrap().size, Some(64.0));
         assert_eq!(args("a b --style brush").unwrap().elong, 6.0);
+        // 新しい作風（GDR-CLI-003）: 固定のパレットが入る。明示した色の数が勝つ
+        assert_eq!(args("a b --style sketch").unwrap().palette.map(|p| p.len()), Some(2));
+        assert!(args("a b --style sketch --colors 4").unwrap().palette.is_none());
+        assert!(STYLES.iter().all(|st| STYLES.iter().filter(|t| t.name == st.name).count() == 1));
         assert_eq!(args("a b").unwrap().elong, 1.0);
         assert!(args("a b.svg --quiz q.mov").unwrap_err().contains(".mp4"));
         assert!(args("a b.svg --aspect 9:16").unwrap_err().contains("動画"));
