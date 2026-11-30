@@ -3,9 +3,8 @@
 
 use crate::fit::{Shape, Target};
 use crate::geom::{Ellipse, Geom};
-use crate::movie::{MovWriter, Screen};
+use crate::movie::{Open, Sink, Screen};
 use std::f64::consts::PI;
-use std::io::Write;
 
 /// A で止める・変わる・B で止めるコマの数（30 コマで 1 秒）
 pub const HOLD_A: usize = 30;
@@ -79,8 +78,8 @@ pub fn frame(t: &Target, a: &[Shape], b: &[Shape], bg: ([f64; 3], [f64; 3]), p: 
 }
 
 /// モーフィングの動画のコマを .mov に書く（コマはスレッドに分けて描く）
-pub fn write<W: Write>(t: &Target, a: &[Shape], b: &[Shape], bg: ([f64; 3], [f64; 3]), scr: &Screen, threads: usize, out: W) -> std::io::Result<W> {
-    let mut mov = MovWriter::new(out, scr.fw, scr.fh, FRAMES)?;
+pub fn write<S: Sink>(t: &Target, a: &[Shape], b: &[Shape], bg: ([f64; 3], [f64; 3]), scr: &Screen, threads: usize, open: impl Open<S>) -> std::io::Result<S::Out> {
+    let mut mov = open(scr.fw, scr.fh, FRAMES)?;
     let first = scr.render(&frame(t, a, b, bg, 0.0));
     for _ in 0..HOLD_A {
         mov.push(&first)?;
@@ -161,7 +160,7 @@ mod tests {
         let t = target();
         let a = vec![sh(8.0, 0.1, 200.0)];
         let scr = Screen::new(30, 20, None);
-        let out = write(&t, &a, &a, ([0.0; 3], [9.0; 3]), &scr, 3, Vec::new()).unwrap();
+        let out = write(&t, &a, &a, ([0.0; 3], [9.0; 3]), &scr, 3, crate::movie::mem).unwrap();
         let mdat = u32::from_be_bytes(out[20..24].try_into().unwrap()) as usize;
         assert_eq!(mdat, 8 + FRAMES * scr.fw * scr.fh * 3);
     }

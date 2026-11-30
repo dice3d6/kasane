@@ -1,5 +1,5 @@
-//! 制作の過程の動画（GDR-IO-003）。描いている途中の絵をコマにし、圧縮しない QuickTime（`.mov`）に書いてから、
-//! OS に付属の `/usr/bin/avconvert` で H.264 の MP4 にする。描き終えた後に再生するもの（描きながら見せない）。
+//! 制作の過程の動画（GDR-IO-003）と、動画の出口（GDR-IO-013）。コマは Swift の層で H.264 の MP4 に書く
+//! （確かめ用に `KASANE_RAW_MOV=1` なら圧縮しない QuickTime）。描き終えた後に再生するもの（描きながら見せない）。
 
 use std::io::Write;
 
@@ -9,11 +9,86 @@ pub const FRAMES: usize = 300;
 pub const HOLD: usize = 30;
 /// コマを取る時点の指数（序盤ほど細かく取る）
 pub const POW: f64 = 3.0;
-const AVCONVERT: &str = "/usr/bin/avconvert";
 
 /// コマ k の時点: 探索の番号が ⌈N·(k/F)^p⌉ 以上になった最初のラウンドの終わり（コマ 0 は 0 = 図形を置く前）
 pub fn thresholds(n: usize, frames: usize, p: f64) -> Vec<usize> {
     (0..=frames).map(|k| ((n as f64) * (k as f64 / frames as f64).powf(p)).ceil() as usize).collect()
+}
+
+/// コマの出口。MP4（Swift の層）・圧縮しない `.mov`・テストのメモリ
+pub trait Sink {
+    /// 書き終えたときに返すもの（テストのメモリならバイト列）
+    type Out;
+    /// コマを 1 つ足す（上の行から RGB）
+    fn push(&mut self, rgb: &[u8]) -> std::io::Result<()>;
+    fn finish(self) -> std::io::Result<Self::Out>;
+}
+
+impl<W: Write> Sink for MovWriter<W> {
+    type Out = W;
+    fn push(&mut self, rgb: &[u8]) -> std::io::Result<()> {
+        MovWriter::push(self, rgb)
+    }
+    fn finish(self) -> std::io::Result<W> {
+        MovWriter::finish(self)
+    }
+}
+
+/// コマの数・大きさを受け取って出口を開くもの
+pub trait Open<S: Sink>: FnOnce(usize, usize, usize) -> std::io::Result<S> {}
+impl<S: Sink, F: FnOnce(usize, usize, usize) -> std::io::Result<S>> Open<S> for F {}
+
+/// テスト用: 圧縮しない `.mov` をメモリに書く出口
+#[cfg(test)]
+pub fn mem(w: usize, h: usize, total: usize) -> std::io::Result<MovWriter<Vec<u8>>> {
+    MovWriter::new(Vec::new(), w, h, total)
+}
+
+/// 圧縮の品質（0〜1。GDR-IO-013）。0.9 で、今までの avconvert の MP4 と大きさが 0.6〜1.2 倍・圧縮の前のコマとの PSNR が 51dB 以上
+pub const QUALITY: f64 = 0.9;
+
+/// 動画のファイルの出口: ふだんは MP4（出力と同じ場所の一時の名前に書き、成功で名前を替える）、
+/// `KASANE_RAW_MOV=1` なら出力の名前に `.raw.mov` を足した所に圧縮しない `.mov`
+pub enum Video {
+    Mp4 { enc: crate::platform::Mp4, tmp: TempFile, dest: String },
+    Raw(MovWriter<std::io::BufWriter<std::fs::File>>),
+}
+
+fn err(e: String) -> std::io::Error {
+    std::io::Error::other(e)
+}
+
+/// 出力 mp4 への出口を開く関数
+pub fn open(mp4: &str) -> impl Open<Video> + '_ {
+    move |w, h, total| {
+        if std::env::var_os("KASANE_RAW_MOV").is_some() {
+            let f = std::fs::File::create(format!("{mp4}.raw.mov"))?;
+            return Ok(Video::Raw(MovWriter::new(std::io::BufWriter::new(f), w, h, total)?));
+        }
+        let tmp = TempFile(std::path::PathBuf::from(format!("{mp4}.kasane-{}.tmp.mp4", std::process::id())));
+        let enc = crate::platform::Mp4::open(&tmp.0.to_string_lossy(), w, h, 30, QUALITY).map_err(err)?;
+        Ok(Video::Mp4 { enc, tmp, dest: mp4.to_string() })
+    }
+}
+
+impl Sink for Video {
+    type Out = ();
+    fn push(&mut self, rgb: &[u8]) -> std::io::Result<()> {
+        match self {
+            Video::Mp4 { enc, .. } => enc.push(rgb).map_err(err),
+            Video::Raw(m) => m.push(rgb),
+        }
+    }
+    fn finish(self) -> std::io::Result<()> {
+        match self {
+            Video::Mp4 { enc, tmp, dest } => {
+                enc.finish().map_err(err)?;
+                std::fs::rename(&tmp.0, &dest)?;
+                Ok(())
+            }
+            Video::Raw(m) => m.finish()?.flush(),
+        }
+    }
 }
 
 /// 圧縮しない QuickTime（生の RGB 24 bit）を書く。コマの数と大きさは先に決める
@@ -296,20 +371,20 @@ pub fn bilinear(px: &[f64], w: usize, h: usize, u: f64, v: f64) -> [f64; 3] {
     })
 }
 
-/// 動画を作る途中の状態。コマは一時ファイルの .mov に書き、最後に avconvert で MP4 にする
-pub struct Movie<W: Write> {
-    mov: MovWriter<W>,
+/// 制作の過程の動画を作る途中の状態
+pub struct Movie<S: Sink> {
+    mov: S,
     thr: Vec<usize>,
     next: usize,
     last: Vec<u8>,
     scr: Screen,
 }
 
-impl<W: Write> Movie<W> {
+impl<S: Sink> Movie<S> {
     /// cur0 は図形を置く前の絵（コマ 0）
-    pub fn start(out: W, cur0: &[f64], scr: Screen, n: usize) -> std::io::Result<Self> {
+    pub fn start(open: impl Open<S>, cur0: &[f64], scr: Screen, n: usize) -> std::io::Result<Self> {
         let f0 = scr.render(cur0);
-        let mut mov = MovWriter::new(out, scr.fw, scr.fh, FRAMES + 1 + HOLD)?;
+        let mut mov = open(scr.fw, scr.fh, FRAMES + 1 + HOLD)?;
         mov.push(&f0)?;
         Ok(Movie { mov, thr: thresholds(n, FRAMES, POW), next: 1, last: f0, scr })
     }
@@ -327,7 +402,7 @@ impl<W: Write> Movie<W> {
     }
 
     /// 残りのコマ（届かなかったもの）と、完成の絵を止めるコマを書いて閉じる
-    pub fn finish(mut self) -> std::io::Result<W> {
+    pub fn finish(mut self) -> std::io::Result<S::Out> {
         while self.next <= FRAMES {
             self.mov.push(&self.last)?;
             self.next += 1;
@@ -345,46 +420,22 @@ pub struct TempFile(pub std::path::PathBuf);
 impl Drop for TempFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+        // AVAssetWriter が目次を前に移すときに横に残す作業用のファイル（名前.sb-…）も消す
+        if let (Some(dir), Some(name)) = (self.0.parent(), self.0.file_name()) {
+            let pre = format!("{}.sb-", name.to_string_lossy());
+            let dir = if dir.as_os_str().is_empty() { std::path::Path::new(".") } else { dir };
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                if e.file_name().to_string_lossy().starts_with(&pre) {
+                    let _ = std::fs::remove_file(e.path()).or_else(|_| std::fs::remove_dir_all(e.path()));
+                }
+            }
+        }
     }
 }
 
-/// 描く前に、変換の道具があるかを確かめる
+/// 描く前に、動画を書けるか（Swift の層があるか）を確かめる
 pub fn check_tool() -> Result<(), String> {
-    check_tool_at(AVCONVERT)
-}
-
-fn check_tool_at(path: &str) -> Result<(), String> {
-    if std::path::Path::new(path).exists() {
-        Ok(())
-    } else {
-        Err(format!("動画（--movie・--quiz）には macOS の {path} が要ります（見つかりません）"))
-    }
-}
-
-/// 一時ファイルの .mov の場所（用途とプロセスの番号入り）
-pub fn temp_path(kind: &str) -> TempFile {
-    TempFile(std::env::temp_dir().join(format!("kasane-{kind}-{}.mov", std::process::id())))
-}
-
-/// .mov を avconvert で MP4 にする。成功は「終了コード 0・出力がある・空でない」
-pub fn convert(mov: &std::path::Path, mp4: &str) -> Result<(), String> {
-    if std::env::var_os("KASANE_RAW_MOV").is_some() {
-        return std::fs::copy(mov, mp4).map(|_| ()).map_err(|e| e.to_string());
-    }
-    let out = std::process::Command::new(AVCONVERT)
-        .arg("-s")
-        .arg(mov)
-        .args(["-p", "PresetHighestQuality", "-o", mp4, "--replace"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .output()
-        .map_err(|e| format!("avconvert を呼べません: {e}"))?;
-    let ok = out.status.success() && std::fs::metadata(mp4).map(|m| m.len() > 0).unwrap_or(false);
-    if ok {
-        Ok(())
-    } else {
-        Err(format!("avconvert が失敗しました（終了コード {:?}）: {}", out.status.code(), String::from_utf8_lossy(&out.stderr).trim()))
-    }
+    if crate::platform::AVAILABLE { Ok(()) } else { Err("動画（--movie・--quiz など）はこの OS では書けません（macOS か iOS が要ります）".into()) }
 }
 
 #[cfg(test)]
@@ -410,12 +461,38 @@ mod tests {
         assert_eq!(frame(&vec![0.0; 800 * 450 * 3], 800, 450).1, 800);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn writes_mp4() {
+        // Swift の層で MP4 を書く: 一時の名前は残らず、出力ができて空でない。前の出力は書き終えるまで残る（GDR-IO-013）
+        let dir = std::env::temp_dir().join(format!("kasane-test-mp4-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("a.mp4");
+        std::fs::write(&out, b"old").unwrap();
+        let p = out.to_str().unwrap();
+        let mut v = open(p)(64, 32, 10).unwrap();
+        for i in 0..10u8 {
+            v.push(&vec![i * 20; 64 * 32 * 3]).unwrap();
+        }
+        assert_eq!(std::fs::read(&out).unwrap(), b"old");
+        v.finish().unwrap();
+        assert!(std::fs::metadata(&out).unwrap().len() > 100);
+        let names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["a.mp4"]);
+        // 途中でやめると一時の名前も消え、前の出力は残る
+        let mut v = open(p)(64, 32, 10).unwrap();
+        v.push(&vec![0; 64 * 32 * 3]).unwrap();
+        drop(v);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn movie_writes_every_frame() {
         // 8×2 の絵、図形 10 個・ラウンド 4 個ずつ。コマは 331 で、どれも 8×2×3 バイト
         let (w, h, n) = (8, 2, 10);
         let c0 = vec![0.0; w * h * 3];
-        let mut m = Movie::start(Vec::new(), &c0, Screen::new(w, h, None), n).unwrap();
+        let mut m = Movie::start(mem, &c0, Screen::new(w, h, None), n).unwrap();
         for r in [4, 8, 10] {
             let cur = vec![r as f64; w * h * 3];
             for i in r - 3.min(r)..=r {
@@ -459,10 +536,5 @@ mod tests {
             }
         }
         assert!(f[0] < 120);
-    }
-
-    #[test]
-    fn missing_tool_stops() {
-        assert!(check_tool_at("/no/such/avconvert").is_err());
     }
 }

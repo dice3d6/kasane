@@ -2,8 +2,7 @@
 //! `move=blink` の層を縦につぶし（まばたき）、`move=nod` の層とその手前の層を首のまわりに動かす（うなずき）。
 
 use crate::camera::{self, LayerImg, Xf};
-use crate::movie::{MovWriter, Screen};
-use std::io::Write;
+use crate::movie::{Open, Sink, Screen};
 
 /// 1 秒のコマの数と、動画の長さ（6 秒）
 const FPS: f64 = 30.0;
@@ -72,8 +71,8 @@ pub fn transforms(layers: &[LayerImg], moves: &[(Move, f64)], t: f64) -> Vec<Xf>
 }
 
 /// 動きの動画のコマを .mov に書く（カメラは止める）
-pub fn write<W: Write>(layers: &[LayerImg], moves: &[(Move, f64)], w: usize, h: usize, scr: &Screen, out: W) -> std::io::Result<W> {
-    let mut mov = MovWriter::new(out, scr.fw, scr.fh, FRAMES)?;
+pub fn write<S: Sink>(layers: &[LayerImg], moves: &[(Move, f64)], w: usize, h: usize, scr: &Screen, open: impl Open<S>) -> std::io::Result<S::Out> {
+    let mut mov = open(scr.fw, scr.fh, FRAMES)?;
     let zero = vec![0.0; layers.len()];
     let one = vec![1.0; layers.len()];
     for f in 0..FRAMES {
@@ -123,7 +122,7 @@ mod tests {
     fn writes_all_frames() {
         let ls = imgs();
         let scr = Screen::new(40, 30, None);
-        let out = write(&ls, &[(Move::None, 0.0), (Move::Nod, 6.0), (Move::Blink, 6.0)], 40, 30, &scr, Vec::new()).unwrap();
+        let out = write(&ls, &[(Move::None, 0.0), (Move::Nod, 6.0), (Move::Blink, 6.0)], 40, 30, &scr, crate::movie::mem).unwrap();
         let mdat = u32::from_be_bytes(out[20..24].try_into().unwrap()) as usize;
         assert_eq!(mdat, 8 + FRAMES * scr.fw * scr.fh * 3);
     }

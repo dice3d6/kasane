@@ -3,10 +3,9 @@
 //! 図形は画面の座標の凸多角形（楕円は 24 角形）にして、縁をぼかして塗る（着いた図形も飛んでいる図形も同じ描き方）。
 
 use crate::fit::{Geom, Shape};
-use crate::movie::MovWriter;
+use crate::movie::{Open, Sink};
 use crate::quiz::{self, Overlay};
 use std::f64::consts::PI;
-use std::io::Write;
 
 /// 画面（縦長に固定）と 1 秒のコマの数
 pub const W: usize = 720;
@@ -665,7 +664,7 @@ fn blurred_bg(photo: &[f64], w: usize, h: usize, sw: usize, sh: usize) -> Vec<f6
 }
 
 /// 部品箱の動画のコマを .mov に書く。区切りの時刻の表を返す
-pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String> {
+pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Scene>), String> {
     let n = inp.shapes.len();
     let grp = groups(inp.shapes, inp.w, inp.h);
     let (w, h) = (inp.w as f64, inp.h as f64);
@@ -826,7 +825,7 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
     });
     let finale = inp.full_finale.then(|| (blurred_bg(inp.photo, inp.w, inp.h, sw, sh), fin_src.as_ref().map_or_else(|| full_rect(w, h, sw as f64, sh as f64), |f| f.3)));
     let t_full = p.t_sc + SCATTER;
-    let mut mov = MovWriter::new(out, sw, sh, total).map_err(|e| format!("部品箱: {e}"))?;
+    let mut mov = open(sw, sh, total).map_err(|e| format!("部品箱: {e}"))?;
     let mut bytes = vec![0u8; sw * sh * 3];
     let mut buf = vec![0.0; sw * sh * 3];
     let al = inp.alpha;

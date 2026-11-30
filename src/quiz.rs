@@ -3,8 +3,7 @@
 //! 文字は SVG を macOS の sips で背景が透明な BMP にして重ねる。
 
 use crate::fit::{Shape, Target, mix, seed_for};
-use crate::movie::{MovWriter, Screen, TempFile};
-use std::io::Write;
+use crate::movie::{Open, Sink, Screen, TempFile};
 
 /// 流れの値（コマの数は 30 コマ毎秒）。出来た動画を見て決める（起票の文書 §4.1・§7）
 pub const TITLE: usize = 45;
@@ -214,7 +213,7 @@ fn ink(s: &Shape) -> bool {
 }
 
 /// クイズの動画のコマを .mov に書く
-pub fn write<W: Write>(inp: &Input, texts: &Texts, out: W) -> std::io::Result<W> {
+pub fn write<S: Sink>(inp: &Input, texts: &Texts, open: impl Open<S>) -> std::io::Result<S::Out> {
     let (w, h, t) = (inp.w, inp.h, inp.t);
     // 飛んでくる図形: 線画から始めるときは、線の色の図形の初めの FLY_K 本（紙の色の図形は黙って重ねる）
     let (ft, fshapes, fbase) = match &inp.lines {
@@ -230,7 +229,7 @@ pub fn write<W: Write>(inp: &Input, texts: &Texts, out: W) -> std::io::Result<W>
     let scr = inp.scr;
     let color = inp.lines.as_ref().map(|l| l.color);
     let reveal = reveal_frames(color);
-    let mut mov = MovWriter::new(out, scr.fw, scr.fh, total_frames(k, color))?;
+    let mut mov = open(scr.fw, scr.fh, total_frames(k, color))?;
     let mut emit = |cur: &[f64], s: f64, text: Option<&Overlay>, times: usize| -> std::io::Result<()> {
         let g = gray(cur, s);
         let mut f = scr.render(&g);

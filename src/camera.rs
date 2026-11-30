@@ -1,8 +1,7 @@
 //! 層のカメラの動画（GDR-IO-007）。層を描き終えた後、各層の絵と範囲を奥から手前へ重ね、
 //! 層の奥行き（depth）で横に流れ、全体がゆっくり寄る動画を作る。
 
-use crate::movie::{MovWriter, Screen};
-use std::io::Write;
+use crate::movie::{Open, Sink, Screen};
 
 /// カメラの動きのコマの数（8 秒）と、最後に止めるコマ
 pub const FRAMES: usize = 240;
@@ -161,8 +160,8 @@ fn read4(ly: &LayerImg, w: usize, h: usize, u: f64, v: f64) -> ([f64; 3], f64) {
 }
 
 /// カメラの動画のコマを .mov に書く
-pub fn write<W: Write>(layers: &[LayerImg], w: usize, h: usize, scr: &Screen, out: W) -> std::io::Result<W> {
-    let mut mov = MovWriter::new(out, scr.fw, scr.fh, FRAMES + HOLD)?;
+pub fn write<S: Sink>(layers: &[LayerImg], w: usize, h: usize, scr: &Screen, open: impl Open<S>) -> std::io::Result<S::Out> {
+    let mut mov = open(scr.fw, scr.fh, FRAMES + HOLD)?;
     let mut last = Vec::new();
     for f in 0..FRAMES {
         let (s1, scale) = motion(f);
@@ -256,7 +255,7 @@ mod tests {
     fn writes_all_frames() {
         let (ls, _, _, _) = layers();
         let scr = Screen::new(40, 30, Some((1, 1)));
-        let out = write(&ls, 40, 30, &scr, Vec::new()).unwrap();
+        let out = write(&ls, 40, 30, &scr, crate::movie::mem).unwrap();
         let mdat = u32::from_be_bytes(out[20..24].try_into().unwrap()) as usize;
         assert_eq!(mdat, 8 + (FRAMES + HOLD) * scr.fw * scr.fh * 3);
     }

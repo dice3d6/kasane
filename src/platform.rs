@@ -7,6 +7,20 @@ mod sys {
     unsafe extern "C" {
         pub fn kp_image_load(bytes: *const u8, len: usize, w: *mut usize, h: *mut usize) -> *mut u8;
         pub fn kp_free(p: *mut c_void);
+        pub fn kp_video_open(path: *const std::ffi::c_char, w: usize, h: usize, fps: i32, quality: f64) -> *mut c_void;
+        pub fn kp_video_push(e: *mut c_void, rgb: *const u8) -> i32;
+        pub fn kp_video_close(e: *mut c_void, cancel: i32, err: *mut *mut std::ffi::c_char) -> i32;
+        pub fn kp_video_error(e: *mut c_void) -> *mut std::ffi::c_char;
+    }
+
+    /// malloc の C の文字列を String にして放す
+    pub unsafe fn take(p: *mut std::ffi::c_char) -> Option<String> {
+        if p.is_null() {
+            return None;
+        }
+        let s = unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned();
+        unsafe { kp_free(p.cast()) };
+        Some(s)
     }
 }
 
@@ -32,4 +46,74 @@ pub fn image_load(bytes: &[u8]) -> Option<(usize, usize, Vec<[u8; 4]>)> {
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn image_load(_bytes: &[u8]) -> Option<(usize, usize, Vec<[u8; 4]>)> {
     None
+}
+
+/// MP4 の書き手（GDR-IO-013）。finish せずに放すと書くのをやめる
+pub struct Mp4 {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    h: *mut std::ffi::c_void,
+    len: usize,
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+impl Mp4 {
+    /// path に w×h・fps コマ毎秒・圧縮の品質 quality（0〜1）の H.264 で書き始める
+    pub fn open(path: &str, w: usize, h: usize, fps: i32, quality: f64) -> Result<Mp4, String> {
+        let c = std::ffi::CString::new(path).map_err(|_| format!("{path}: 名前に NUL があります"))?;
+        // SAFETY: c は呼び出しの間だけ生きていればよい。戻りは必ず放す（Drop）
+        let m = Mp4 { h: unsafe { sys::kp_video_open(c.as_ptr(), w, h, fps, quality) }, len: w * h * 3 };
+        match unsafe { sys::take(sys::kp_video_error(m.h)) } {
+            Some(e) => Err(e),
+            None => Ok(m),
+        }
+    }
+
+    /// コマを 1 つ足す（上の行から RGB）
+    pub fn push(&mut self, rgb: &[u8]) -> Result<(), String> {
+        assert_eq!(rgb.len(), self.len);
+        // SAFETY: rgb は w×h×3 バイト
+        if unsafe { sys::kp_video_push(self.h, rgb.as_ptr()) } == 1 {
+            Ok(())
+        } else {
+            Err(unsafe { sys::take(sys::kp_video_error(self.h)) }.unwrap_or_else(|| "コマを足せません".into()))
+        }
+    }
+
+    /// 書き終える
+    pub fn finish(mut self) -> Result<(), String> {
+        let h = std::mem::replace(&mut self.h, std::ptr::null_mut());
+        let mut err = std::ptr::null_mut();
+        // SAFETY: h は open で得たもので、ここで放す（Drop では放さない）
+        let ok = unsafe { sys::kp_video_close(h, 0, &mut err) } == 1;
+        let e = unsafe { sys::take(err) };
+        if ok { Ok(()) } else { Err(e.unwrap_or_else(|| "動画を書き終えられません".into())) }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+impl Drop for Mp4 {
+    fn drop(&mut self) {
+        if !self.h.is_null() {
+            let mut err = std::ptr::null_mut();
+            // SAFETY: まだ放していない書き手。誤りの文は捨てる
+            unsafe {
+                sys::kp_video_close(self.h, 1, &mut err);
+                sys::take(err);
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+impl Mp4 {
+    pub fn open(_path: &str, _w: usize, _h: usize, _fps: i32, _quality: f64) -> Result<Mp4, String> {
+        Err("動画はこの OS では書けません（macOS か iOS が要ります）".into())
+    }
+    pub fn push(&mut self, _rgb: &[u8]) -> Result<(), String> {
+        unreachable!()
+    }
+    pub fn finish(self) -> Result<(), String> {
+        let _ = self.len;
+        unreachable!()
+    }
 }

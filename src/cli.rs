@@ -905,17 +905,8 @@ fn run(o: &Opt) -> Result<(), String> {
             let db = draw(&cm, &wb, ly, started)?;
             say!("変わった先 {to}: 図形 {}（重なりで捨てた {}）", db.count, db.discarded);
             let scr = movie::Screen::new(work.w, work.h, o.aspect);
-            if (morph::FRAMES * scr.fw * scr.fh * 3) as u64 + 8 > u32::MAX as u64 {
-                return Err("--morph: 動画が大きすぎます（-s を小さくしてください）".into());
-            }
             let t = Target { w: work.w, h: work.h, px: Vec::new(), mask: vec![true; work.w * work.h], params: Params { alpha: o.alpha, ..Params::default() }, palette: Vec::new() };
-            let tmp = movie::temp_path("morph");
-            std::fs::File::create(&tmp.0)
-                .map_err(|e| format!("{}: {e}", tmp.0.display()))
-                .and_then(|f| {
-                    morph::write(&t, &d.placed, &db.placed, (d.avg, db.avg), &scr, o.threads, std::io::BufWriter::new(f)).map(|_| ()).map_err(|e| format!("モーフィング: {e}"))
-                })
-                .and_then(|_| movie::convert(&tmp.0, mp4))?;
+            morph::write(&t, &d.placed, &db.placed, (d.avg, db.avg), &scr, o.threads, movie::open(mp4)).map_err(|e| format!("モーフィング: {e}"))?;
             say!("→ {mp4}（モーフィングの動画）");
         }
         if let (Some(res), Some(mp4)) = (&d.movie, &o.movie) {
@@ -940,9 +931,6 @@ fn run(o: &Opt) -> Result<(), String> {
     if let Some(mp4) = &o.camera {
         // カメラの動画: 層を奥から手前へ重ね、奥行きで横に流れ、全体がゆっくり寄る（GDR-IO-007）
         let scr = movie::Screen::new(work.w, work.h, o.aspect);
-        if ((camera::FRAMES + camera::HOLD) * scr.fw * scr.fh * 3) as u64 + 8 > u32::MAX as u64 {
-            return Err("--camera: 動画が大きすぎます（-s を小さくしてください）".into());
-        }
         if drawn.iter().all(|(l, _)| l.depth == 0.0) {
             say!("どの層も depth が 0 なので、カメラは寄るだけになります");
         }
@@ -953,19 +941,12 @@ fn run(o: &Opt) -> Result<(), String> {
                 camera::prepare(c, m, work.w, work.h, l.depth)
             })
             .collect();
-        let tmp = movie::temp_path("camera");
-        std::fs::File::create(&tmp.0)
-            .map_err(|e| format!("{}: {e}", tmp.0.display()))
-            .and_then(|f| camera::write(&imgs, work.w, work.h, &scr, std::io::BufWriter::new(f)).map(|_| ()).map_err(|e| format!("カメラ: {e}")))
-            .and_then(|_| movie::convert(&tmp.0, mp4))?;
+        camera::write(&imgs, work.w, work.h, &scr, movie::open(mp4)).map_err(|e| format!("カメラ: {e}"))?;
         say!("→ {mp4}（カメラの動画）");
     }
     if let Some(mp4) = &o.anim {
         // 層の動きの動画: まばたき・うなずき（GDR-ANIM-001）
         let scr = movie::Screen::new(work.w, work.h, o.aspect);
-        if (anim::FRAMES * scr.fw * scr.fh * 3) as u64 + 8 > u32::MAX as u64 {
-            return Err("--anim: 動画が大きすぎます（-s を小さくしてください）".into());
-        }
         if drawn.iter().all(|(l, _)| l.mv == anim::Move::None) {
             say!("どの層にも move がないので、動きません（層の設定に move=blink・move=nod を書く）");
         }
@@ -977,11 +958,7 @@ fn run(o: &Opt) -> Result<(), String> {
             })
             .collect();
         let moves: Vec<(anim::Move, f64)> = drawn.iter().map(|(l, _)| (l.mv, l.angle)).collect();
-        let tmp = movie::temp_path("anim");
-        std::fs::File::create(&tmp.0)
-            .map_err(|e| format!("{}: {e}", tmp.0.display()))
-            .and_then(|f| anim::write(&imgs, &moves, work.w, work.h, &scr, std::io::BufWriter::new(f)).map(|_| ()).map_err(|e| format!("動き: {e}")))
-            .and_then(|_| movie::convert(&tmp.0, mp4))?;
+        anim::write(&imgs, &moves, work.w, work.h, &scr, movie::open(mp4)).map_err(|e| format!("動き: {e}"))?;
         say!("→ {mp4}（動きの動画）");
     }
     if let Some(p) = &o.preview && o.scroll {
@@ -1089,23 +1066,15 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     let every = o.every.unwrap_or(ly.n).max(1);
     // 動画の画面（GDR-IO-006）
     let screen = movie::Screen::new(w, h, o.aspect);
-    // 動画: コマは一時ファイルの .mov に書く（GDR-IO-003）
-    let tmp = movie::temp_path("movie");
+    // 動画: コマは Swift の層で MP4 に書く（GDR-IO-003・GDR-IO-013）
     let mut mv = match &o.movie {
         None => None,
-        Some(_) => {
-            let f = std::fs::File::create(&tmp.0).map_err(|e| format!("{}: {e}", tmp.0.display()))?;
-            Some(movie::Movie::start(std::io::BufWriter::new(f), &cur, screen, ly.n).map_err(|e| format!("動画: {e}"))?)
-        }
+        Some(mp4) => Some(movie::Movie::start(movie::open(mp4), &cur, screen, ly.n).map_err(|e| format!("動画: {e}"))?),
     };
-    // クイズ: 文字の絵を先に作り（sips の失敗を早く知る）、置いた図形の並びを持つ（GDR-IO-005）
+    // クイズ: 文字の絵を先に作り（失敗を早く知る）、置いた図形の並びを持つ（GDR-IO-005）
     let quiz_texts = match &o.quiz {
         None => None,
         Some(_) => {
-            let color = o.quiz_lines.then(|| quiz::color_frames(o.quiz_color_len.unwrap_or(1.0)));
-            if (quiz::total_frames(quiz::FLY_K, color) * screen.fw * screen.fh * 3) as u64 + 8 > u32::MAX as u64 {
-                return Err("--quiz: 動画が大きすぎます（-s を小さくするか、--quiz-color-len を下げてください）".into());
-            }
             Some(quiz::Texts::render(&o.title.as_deref().unwrap_or(quiz::DEFAULT_TITLE).split('|').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>().join("　"), o.answer.as_deref(), &screen)?)
         }
     };
@@ -1157,12 +1126,11 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     if o.camera.is_some() || o.anim.is_some() {
         d.canvas = Some((cur.clone(), t.mask.clone()));
     }
-    if let (Some(m), Some(mp4)) = (mv, &o.movie) {
-        let res = m.finish().map_err(|e| format!("動画: {e}")).and_then(|_| movie::convert(&tmp.0, mp4));
+    if let Some(m) = mv {
+        let res = m.finish().map_err(|e| format!("動画: {e}"));
         d.movie = Some(res);
     }
     if let (Some(texts), Some(mp4)) = (&quiz_texts, &o.quiz) {
-        let qtmp = movie::temp_path("quiz");
         // 透明のある絵: 透明な所は写真の代わりに描き終えた絵の色にする（切り替えで色が飛ばない。GDR-IO-008）
         let mut photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
         if let Some(op) = &work.opaque {
@@ -1204,10 +1172,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             scr: screen,
             lines: lines.as_ref().map(|(lt, ls, p)| quiz::Lines { t: lt, shapes: ls, base: p, color: quiz::color_frames(o.quiz_color_len.unwrap_or(1.0)) }),
         };
-        let res = std::fs::File::create(&qtmp.0)
-            .map_err(|e| format!("{}: {e}", qtmp.0.display()))
-            .and_then(|f| quiz::write(&inp, texts, std::io::BufWriter::new(f)).map(|_| ()).map_err(|e| format!("クイズ: {e}")))
-            .and_then(|_| movie::convert(&qtmp.0, mp4));
+        let res = quiz::write(&inp, texts, movie::open(mp4)).map_err(|e| format!("クイズ: {e}"));
         d.quiz = Some(res);
     }
     if let Some(mp4) = &o.parts {
@@ -1225,11 +1190,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         });
         let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
         let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_texts.as_deref() == Some("quiz"), hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) } };
-        let ptmp = movie::temp_path("parts");
-        let scenes = std::fs::File::create(&ptmp.0)
-            .map_err(|e| format!("{}: {e}", ptmp.0.display()))
-            .and_then(|f| parts::write(&inp, std::io::BufWriter::new(f)).map(|(_, s)| s))
-            .and_then(|s| movie::convert(&ptmp.0, mp4).map(|_| s))?;
+        let scenes = parts::write(&inp, movie::open(mp4))?.1;
         let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
         let txt = format!("{}.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4));
         write_file(&txt, &format!("始まり（秒）\t終わり（秒）\t場面\n{table}"))?;
