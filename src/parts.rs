@@ -249,6 +249,8 @@ pub struct Input<'a> {
     pub landscape: bool,
     /// 完成形を答えの文字なしで画面いっぱいの写真にする（文言 quiz。GDR-ANIM-011）
     pub full_finale: bool,
+    /// 元の解像度の写真（RGB を並べたもの・幅・高さ）。あれば全画面の完成形に使う（GDR-ANIM-013）
+    pub hi: Option<(&'a [f64], usize, usize)>,
 }
 
 /// 場面の区切り（名前・始まり・終わり。止めた分を含む実際の時刻）
@@ -493,6 +495,50 @@ fn full_rect(w: f64, h: f64, sw: f64, sh: f64) -> (f64, f64, f64, f64) {
     ((sw - fw) / 2.0, (sh - fh) / 2.0, fw, fh)
 }
 
+/// 写真を tw×th にする: 縮めるときは画素の重なりの割合で重みを付けた面積平均、広げるときは双一次（GDR-ANIM-013）
+fn resample(px: &[f64], w: usize, h: usize, tw: usize, th: usize) -> Vec<f64> {
+    let mut out = vec![0.0; tw * th * 3];
+    let (kx, ky) = (w as f64 / tw as f64, h as f64 / th as f64);
+    // 出力の 1 画素が覆う元の区間 [a, b) と、元の画素ごとの重み
+    let spans = |n: usize, k: f64, lim: usize| -> Vec<Vec<(usize, f64)>> {
+        (0..n)
+            .map(|i| {
+                let (a, b) = (i as f64 * k, ((i + 1) as f64 * k).min(lim as f64));
+                (a.floor() as usize..(b.ceil() as usize).min(lim)).map(|q| (q, (b.min((q + 1) as f64) - a.max(q as f64)).max(0.0))).filter(|&(_, wt)| wt > 0.0).collect()
+            })
+            .collect()
+    };
+    if kx >= 1.0 && ky >= 1.0 {
+        let (sx, sy) = (spans(tw, kx, w), spans(th, ky, h));
+        for y in 0..th {
+            for x in 0..tw {
+                let o = (y * tw + x) * 3;
+                let mut n = 0.0;
+                for &(yy, wy) in &sy[y] {
+                    for &(xx, wx) in &sx[x] {
+                        let wt = wx * wy;
+                        for c in 0..3 {
+                            out[o + c] += px[(yy * w + xx) * 3 + c] * wt;
+                        }
+                        n += wt;
+                    }
+                }
+                for c in 0..3 {
+                    out[o + c] /= n;
+                }
+            }
+        }
+    } else {
+        for y in 0..th {
+            for x in 0..tw {
+                let o = (y * tw + x) * 3;
+                out[o..o + 3].copy_from_slice(&crate::movie::bilinear(px, w, h, (x as f64 + 0.5) * kx - 0.5, (y as f64 + 0.5) * ky - 0.5));
+            }
+        }
+    }
+    out
+}
+
 /// 画面を覆う大きさの写真をぼかして 0.6 倍に暗くした絵（movie のぼかしと同じ作り）
 fn blurred_bg(photo: &[f64], w: usize, h: usize, sw: usize, sh: usize) -> Vec<f64> {
     let (mw, mh) = (sw.div_ceil(8), sh.div_ceil(8));
@@ -660,7 +706,15 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
     });
 
     // 完成形の全画面（GDR-ANIM-011）: ぼかした背景と、写真の目標の四角
-    let finale = inp.full_finale.then(|| (blurred_bg(inp.photo, inp.w, inp.h, sw, sh), full_rect(w, h, sw as f64, sh as f64)));
+    // 写真の出どころ: 元の解像度があれば、目標の四角の大きさにした絵（GDR-ANIM-013）。なければ評価の大きさの写真
+    // 元の解像度の道では、目標の四角を整数の画素にそろえ、広がり終えたら R をそのまま写す（レビュー A-2）
+    let fin_src: Option<(Vec<f64>, usize, usize, (f64, f64, f64, f64))> = inp.full_finale.then_some(()).and(inp.hi).map(|(hp, hw, hh)| {
+        let r = full_rect(w, h, sw as f64, sh as f64);
+        let (tw, th) = ((r.2.round() as usize).max(1), (r.3.round() as usize).max(1));
+        let (x0, y0) = (((sw as f64 - tw as f64) / 2.0).round(), ((sh as f64 - th as f64) / 2.0).round());
+        (resample(hp, hw, hh, tw, th), tw, th, (x0, y0, tw as f64, th as f64))
+    });
+    let finale = inp.full_finale.then(|| (blurred_bg(inp.photo, inp.w, inp.h, sw, sh), fin_src.as_ref().map_or_else(|| full_rect(w, h, sw as f64, sh as f64), |f| f.3)));
     let t_full = p.t_sc + SCATTER;
     let mut mov = MovWriter::new(out, sw, sh, total).map_err(|e| format!("部品箱: {e}"))?;
     let mut bytes = vec![0u8; sw * sh * 3];
@@ -831,7 +885,14 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
                     let o = (y * sw + x) * 3;
                     let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
                     if px >= rx && px < rx + rw && py >= ry && py < ry + rh {
-                        let c = crate::movie::bilinear(inp.photo, inp.w, inp.h, (px - rx) / rw * w - 0.5, (py - ry) / rh * h - 0.5);
+                        let mut c = crate::movie::bilinear(inp.photo, inp.w, inp.h, (px - rx) / rw * w - 0.5, (py - ry) / rh * h - 0.5);
+                        // 元の解像度の絵へ、広がる進み具合で移る（u = 0 は今と同じ。レビュー A-1）
+                        if let Some((rp, tw, th, _)) = &fin_src {
+                            let d = crate::movie::bilinear(rp, *tw, *th, (px - rx) / rw * *tw as f64 - 0.5, (py - ry) / rh * *th as f64 - 0.5);
+                            for k in 0..3 {
+                                c[k] = c[k] * (1.0 - u) + d[k] * u;
+                            }
+                        }
                         buf[o..o + 3].copy_from_slice(&c);
                     } else {
                         for k in 0..3 {
@@ -901,6 +962,18 @@ mod tests {
         let s = scenes(&grp, PAUSE, true);
         assert!(s.iter().any(|x| x.name.starts_with("雪崩 3")) && s.iter().all(|x| x.start.is_finite() && x.end >= x.start));
         assert_eq!((s.last().unwrap().end * FPS).ceil() as usize, frames(&grp, PAUSE, true));
+    }
+
+    #[test]
+    fn resamples() {
+        // 縮めるときは面積平均（2×2 → 1×1 は平均）、同じ大きさは変わらない（GDR-ANIM-013）
+        let px = vec![0.0, 0.0, 0.0, 100.0, 100.0, 100.0, 50.0, 50.0, 50.0, 250.0, 250.0, 250.0];
+        assert_eq!(resample(&px, 2, 2, 1, 1), vec![100.0; 3]);
+        assert_eq!(resample(&px, 2, 2, 2, 2), px);
+        // 比 1.5（3 → 2 画素）: 重なりの割合で重み（0,1 番目と 1,2 番目を半分ずつ）
+        let row = vec![0.0, 0.0, 0.0, 30.0, 30.0, 30.0, 90.0, 90.0, 90.0];
+        let r = resample(&row, 3, 1, 2, 1);
+        assert!((r[0] - 10.0).abs() < 1e-9 && (r[3] - 70.0).abs() < 1e-9);
     }
 
     #[test]

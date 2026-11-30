@@ -683,6 +683,8 @@ struct Work {
     opaque: Option<Vec<bool>>,
     /// 下ごしらえの前の絵（作風の下ごしらえがあるとき。クイズの「写真へ」に使う。GDR-FIT-013）
     orig: Option<Vec<f64>>,
+    /// 元の解像度の絵（部品箱の全画面の完成形。GDR-ANIM-013）
+    hi: Option<(usize, usize, Vec<f64>)>,
 }
 
 /// 絵を、縦横比 w:h に真ん中で切り抜き、w×h に縮める（面積平均。--morph の B。GDR-ANIM-002）
@@ -768,7 +770,7 @@ fn shrink(src: &bmp::Image, size: f64) -> Work {
             })
             .collect()
     });
-    Work { ow: src.w, oh: src.h, w, h, k, px, opaque, orig: None }
+    Work { ow: src.w, oh: src.h, w, h, k, px, opaque, orig: None, hi: None }
 }
 
 /// 描いた層 1 つ
@@ -837,6 +839,11 @@ fn run(o: &Opt) -> Result<(), String> {
         work.orig = Some(work.px.clone());
         prep::apply(&mut work.px, work.w, work.h, st.prep);
     }
+    // 部品箱の全画面の完成形は、入力が評価の大きさより大きければ元の解像度から作る（不透明な絵だけ。GDR-ANIM-013）
+    if o.parts.is_some() && o.parts_texts.as_deref() == Some("quiz") && src.opaque.is_none() && src.w > work.w {
+        // src はこの後使わないので、写さずに移す（レビュー B-1）
+        work.hi = Some((src.w, src.h, std::mem::take(&mut src.px).into_flattened()));
+    }
     let cm = Common { o, size, batch, searches };
     let scale = |n: usize| (n * lv.num / lv.den).max(1);
 
@@ -890,7 +897,7 @@ fn run(o: &Opt) -> Result<(), String> {
         say!("→ {}（描いた結果の画質は scripts/quality.sh で測る）", o.output);
         if let (Some(mp4), Some(to)) = (&o.morph, &o.to) {
             // モーフィング: B を A と同じ大きさ・設定で描き、図形どうしを補間する（GDR-ANIM-002）
-            let mut wb = Work { px: fit_to(&bmp::load(to)?, work.w, work.h), ow: work.ow, oh: work.oh, w: work.w, h: work.h, k: work.k, opaque: None, orig: None };
+            let mut wb = Work { px: fit_to(&bmp::load(to)?, work.w, work.h), ow: work.ow, oh: work.oh, w: work.w, h: work.h, k: work.k, opaque: None, orig: None, hi: None };
             if let Some(st) = o.style {
                 prep::apply(&mut wb.px, wb.w, wb.h, st.prep);
             }
@@ -1216,7 +1223,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             std::array::from_fn(|i| v[i].clone())
         });
         let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
-        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_texts.as_deref() == Some("quiz") };
+        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_texts.as_deref() == Some("quiz"), hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)) };
         let ptmp = movie::temp_path("parts");
         let scenes = std::fs::File::create(&ptmp.0)
             .map_err(|e| format!("{}: {e}", ptmp.0.display()))
