@@ -125,6 +125,48 @@
   --effect in_00/effect_sakura.mp4</pre>
         <p class="meta">15 秒のループ・淡い桃と白の図形の写しが花びらになって左へ舞い散る（<code>--effect-wind</code>・<code>--effect-amount</code>・<code>--effect-region</code> で変えられる）</p></div>
     </div>
+    <div class="card wide">
+      <video src="in_00/effect_petals.mp4" controls muted playsinline preload="metadata" loop></video>
+      <div class="body"><h3>エフェクト・花びら（<code>--effect-type petals</code>）</h3>
+        <pre>kasane in_00.jpg in_00/effect.svg -q low \
+  --effect in_00/effect_petals.mp4 --effect-type petals --effect-color d9655f</pre>
+        <p class="meta">15 秒のループ・赤い花の図形が、その色のまま花びらになって散る（<code>--effect-color</code> で花の色を渡す）</p></div>
+    </div>
+    <div class="card wide">
+      <video src="in_00/effect_leaves.mp4" controls muted playsinline preload="metadata" loop></video>
+      <div class="body"><h3>エフェクト・落ち葉（<code>--effect-type leaves</code>）</h3>
+        <pre>kasane in_00.jpg in_00/effect.svg -q low \
+  --effect in_00/effect_leaves.mp4 --effect-type leaves</pre>
+        <p class="meta">15 秒のループ・秋の色の図形が大きめの葉になってひらひら落ちる</p></div>
+    </div>
+    <div class="card wide">
+      <video src="in_00/effect_sakura-storm.mp4" controls muted playsinline preload="metadata" loop></video>
+      <div class="body"><h3>エフェクト・桜吹雪（<code>--effect-type sakura-storm</code>）</h3>
+        <pre>kasane in_00.jpg in_00/effect.svg -q low \
+  --effect in_00/effect_sakura-storm.mp4 --effect-type sakura-storm</pre>
+        <p class="meta">15 秒のループ・画面全体に風上から花びらが吹き込む（降る族。絵に桜がなくても使える）</p></div>
+    </div>
+    <div class="card wide">
+      <video src="in_00/effect_fireworks.mp4" controls muted playsinline preload="metadata" loop></video>
+      <div class="body"><h3>エフェクト・花火（<code>--effect-type fireworks</code>）</h3>
+        <pre>kasane in_00.jpg in_00/effect.svg -q low \
+  --effect in_00/effect_fireworks.mp4 --effect-type fireworks --effect-dim 0.6</pre>
+        <p class="meta">15 秒のループ・絵の上半分で順に開く（光る族。<code>--effect-dim</code> で背景を暗く）</p></div>
+    </div>
+    <div class="card wide">
+      <video src="in_00/effect_aurora.mp4" controls muted playsinline preload="metadata" loop></video>
+      <div class="body"><h3>エフェクト・オーロラ（<code>--effect-type aurora</code>）</h3>
+        <pre>kasane in_00.jpg in_00/effect.svg -q low \
+  --effect in_00/effect_aurora.mp4 --effect-type aurora --effect-dim 0.6</pre>
+        <p class="meta">15 秒のループ・絵の上半分に光の幕が揺らめく</p></div>
+    </div>
+    <div class="card wide">
+      <video src="in_00/effect_tornado.mp4" controls muted playsinline preload="metadata" loop></video>
+      <div class="body"><h3>エフェクト・竜巻（<code>--effect-type tornado</code>）</h3>
+        <pre>kasane in_00.jpg in_00/effect.svg -q low \
+  --effect in_00/effect_tornado.mp4 --effect-type tornado</pre>
+        <p class="meta">15 秒のループ・渦を回し、小さな図形を巻き上げる</p></div>
+    </div>
   </div>
 
   <footer>動画は見本の大きさを抑えるため、kasane の出力を H.264（CRF 28）で圧縮し直しています。</footer>
