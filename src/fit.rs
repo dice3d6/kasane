@@ -511,6 +511,10 @@ impl Target {
         if self.params.circle {
             e.ry = e.rx;
         }
+        // 上限で長い半径を切るときは、細長さを保つ（短い半径も同じ割合で縮める。丸くしない）
+        if e.rx > self.params.cap && self.params.elong > 1.0 {
+            e.ry = (e.ry * self.params.cap / e.rx).max(self.params.min_r);
+        }
         e.rx = e.rx.min(self.params.cap);
         e.ry = e.ry.min(self.params.cap);
         e

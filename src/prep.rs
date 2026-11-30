@@ -18,7 +18,14 @@ pub enum Step {
     Blur,
     /// 彩度を強める（倍率）
     Vivid(f64),
+    /// 色を残して紙に寄せる（色鉛筆。GDR-FIT-014）
+    CPaper,
+    /// 光る線（ネオン。暗い地に明るい色の線とにじみ。GDR-FIT-014）
+    Neon,
 }
+
+/// ネオンの暗い地の色
+pub const NEON_BG: [f64; 3] = [12.0, 12.0, 20.0];
 
 fn luma(px: &[f64], i: usize) -> f64 {
     0.299 * px[i * 3] + 0.587 * px[i * 3 + 1] + 0.114 * px[i * 3 + 2]
@@ -122,6 +129,35 @@ pub fn apply(px: &mut [f64], w: usize, h: usize, steps: &[Step]) {
                     }
                 }
             }
+            Step::CPaper => {
+                // 濃さ d = 紙に寄せた濃さ + 0.35 ×（暗さ）。白い紙と、彩度を強めた元の色を d で混ぜる
+                let y: Vec<f64> = (0..w * h).map(|i| luma(px, i)).collect();
+                let b = blur1(&y, w, h, (8.0 * scale).max(2.0));
+                for i in 0..w * h {
+                    let paper = (255.0 * (y[i] + 1.0) / (b[i] + 1.0)).min(255.0);
+                    let d = ((1.0 - paper / 255.0) + 0.35 * (1.0 - y[i] / 255.0)).min(1.0);
+                    for c in 0..3 {
+                        let v = (y[i] + (px[i * 3 + c] - y[i]) * 1.6).clamp(0.0, 255.0);
+                        px[i * 3 + c] = 255.0 * (1.0 - d) + v * d;
+                    }
+                }
+            }
+            Step::Neon => {
+                let l = lines(px, w, h);
+                let m: Vec<f64> = l.iter().map(|v| 1.0 - v / 255.0).collect();
+                let g: Vec<f64> = blur1(&m, w, h, (4.0 * scale).max(1.5)).iter().map(|v| (2.0 * v).min(1.0)).collect();
+                for i in 0..w * h {
+                    let y = luma(px, i);
+                    let v: Vec<f64> = (0..3).map(|c| (y + (px[i * 3 + c] - y) * 2.0).clamp(0.0, 255.0)).collect();
+                    // 明るく鮮やかに。暗いときは白に寄せる（真っ黒でも 0 で割らない）
+                    let mx = v.iter().cloned().fold(0.0, f64::max);
+                    for c in 0..3 {
+                        let col = (v[c] + 60.0) * 255.0 / (mx + 60.0);
+                        let mid = (col + 255.0) / 2.0;
+                        px[i * 3 + c] = (NEON_BG[c] + col * 0.35 * g[i] + mid * m[i]).min(255.0);
+                    }
+                }
+            }
             Step::Vivid(k) => {
                 for i in 0..w * h {
                     let v = luma(px, i);
@@ -149,6 +185,22 @@ mod tests {
         // 平らな絵には線が出ない
         let flat = vec![90.0; w * h * 3];
         assert!(lines(&flat, w, h).iter().all(|&v| v == 255.0));
+    }
+
+    #[test]
+    fn pencil_and_neon() {
+        // 白い平らな絵: cpaper は白のまま。黒い平らな絵: neon は暗い地の色（0 で割らない）
+        let mut wpx = vec![255.0; 20 * 20 * 3];
+        apply(&mut wpx, 20, 20, &[Step::CPaper]);
+        assert!(wpx.iter().all(|&v| (v - 255.0).abs() < 1e-6));
+        let mut k = vec![0.0; 20 * 20 * 3];
+        apply(&mut k, 20, 20, &[Step::Neon]);
+        assert!(k.iter().all(|v| v.is_finite()));
+        assert_eq!(&k[..3], &NEON_BG);
+        // 暗い平らな色の面にも cpaper は色を乗せる（白のままにしない）
+        let mut d = vec![40.0, 60.0, 160.0].repeat(20 * 20);
+        apply(&mut d, 20, 20, &[Step::CPaper]);
+        assert!(d[0] < 200.0 && d[2] > d[0]);
     }
 
     #[test]

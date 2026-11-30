@@ -160,17 +160,19 @@ struct Style {
     base: Option<[u8; 3]>,
     cap: Option<f64>,
     circle: bool,
+    /// 図形の縁の線（色と太さ。太さは評価の大きさに対する比。SVG だけの飾り。GDR-IO-011）
+    stroke: Option<([u8; 3], f64)>,
 }
 
 /// 作風の組の、足した値の既定（使わない）
-const PLAIN: Style = Style { name: "", kinds: "ellipse", n: 45000, alpha: 0.5, colors: None, batch: None, size: None, pow: None, min_r: None, elong: None, prep: &[], palette: None, base: None, cap: None, circle: false };
+const PLAIN: Style = Style { name: "", kinds: "ellipse", n: 45000, alpha: 0.5, colors: None, batch: None, size: None, pow: None, min_r: None, elong: None, prep: &[], palette: None, base: None, cap: None, circle: false, stroke: None };
 const WHITE: [u8; 3] = [255, 255, 255];
 const INK: [u8; 3] = [32, 32, 32];
 const BLUE: [u8; 3] = [31, 78, 140];
 const BOARD: [u8; 3] = [47, 74, 58];
 const CHALK: [u8; 3] = [238, 238, 230];
 
-const STYLES: [Style; 18] = [
+const STYLES: [Style; 21] = [
     Style { name: "poster", kinds: "ellipse", n: 4500, alpha: 1.0, colors: Some(6), batch: None, size: None, pow: None, min_r: Some(3.0), elong: None, ..PLAIN },
     Style { name: "woodcut", kinds: "triangle", n: 4500, alpha: 1.0, colors: Some(3), batch: None, size: None, pow: None, min_r: Some(1.0), elong: None, ..PLAIN },
     Style { name: "lowpoly", kinds: "triangle", n: 600, alpha: 1.0, colors: None, batch: None, size: None, pow: Some(3.0), min_r: None, elong: None, ..PLAIN },
@@ -189,6 +191,10 @@ const STYLES: [Style; 18] = [
     Style { name: "chalk", n: 3000, alpha: 0.6, min_r: Some(1.2), elong: Some(4.0), prep: &[prep::Step::Lines { fg: CHALK, bg: BOARD }], palette: Some("2f4a3a,eeeee6"), base: Some(BOARD), ..PLAIN },
     Style { name: "popart", n: 4500, alpha: 1.0, min_r: Some(3.0), prep: &[prep::Step::Vivid(2.5)], palette: Some("ff2d6f,ffd400,00b4ff,1b1b1b,ffffff"), ..PLAIN },
     Style { name: "comic", n: 4500, alpha: 1.0, colors: Some(7), min_r: Some(1.0), prep: &[prep::Step::Ink], ..PLAIN },
+    // GDR-CLI-004（スプリント 18）
+    Style { name: "stainedglass", kinds: "triangle", n: 800, alpha: 1.0, colors: Some(10), pow: Some(5.0), min_r: Some(5.5), prep: &[prep::Step::Vivid(2.2)], stroke: Some(([40, 36, 32], 0.0025)), ..PLAIN },
+    Style { name: "colorpencil", n: 3500, alpha: 0.35, min_r: Some(0.8), elong: Some(8.0), prep: &[prep::Step::CPaper], base: Some(WHITE), cap: Some(0.04), ..PLAIN },
+    Style { name: "neon", n: 3000, alpha: 0.8, min_r: Some(1.0), elong: Some(6.0), prep: &[prep::Step::Neon], base: Some([12, 12, 20]), ..PLAIN },
     Style { name: "placeholder", kinds: "ellipse", n: 60, alpha: 0.5, colors: None, batch: Some(1), size: Some(64.0), pow: None, min_r: None, elong: None, ..PLAIN },
 ];
 
@@ -1205,9 +1211,14 @@ fn svg(cm: &Common, work: &Work, layers: &[(&Layer, &Drawn)]) -> String {
             format!(r#" clip-path="url(#{id})""#)
         };
         let gid = if d.name.is_empty() { String::new() } else { format!(r#" id="{}""#, d.name) };
+        // 図形の縁の線（GDR-IO-011。評価・動画には入れない飾り）
+        let stroke = match cm.o.style.and_then(|st| st.stroke) {
+            Some((c, r)) => format!(r#" stroke="{}" stroke-width="{}" stroke-linejoin="round""#, rgb(c.map(|v| v as f64)), num1((r * cm.size).max(0.5))),
+            None => String::new(),
+        };
         write!(
             body,
-            r#"<g{gid}{cuse}><rect width="{vw}" height="{vh}" fill="{}"/><g fill-opacity="{}">{}</g></g>"#,
+            r#"<g{gid}{cuse}><rect width="{vw}" height="{vh}" fill="{}"/><g fill-opacity="{}"{stroke}>{}</g></g>"#,
             rgb(d.avg),
             cm.o.alpha,
             d.shapes
@@ -1352,6 +1363,9 @@ mod tests {
         assert!(args("a b --no-paper").is_err());
         assert!(args("a b --style poster --no-paper").is_err());
         assert!(args("a b --style sketch --no-paper --colors 3").is_err());
+        for st in ["stainedglass", "colorpencil", "neon"] {
+            assert!(args(&format!("a b --style {st} --no-paper")).is_err(), "{st}");
+        }
         // 線画から始めるクイズ（GDR-ANIM-003）
         assert!(args("a b.svg --quiz q.mp4 --quiz-from lines").unwrap().quiz_lines);
         assert!(args("a b.svg --quiz-from lines").is_err());
