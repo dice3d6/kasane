@@ -194,7 +194,7 @@ kasane in.png out.svg --style mosaic -n 2000 --parts parts.mp4 --parts-texts qui
 
 ## 透明な絵・止めどころ
 
-- **主役だけ描く（背景を透明に）:** `--region` に主役の範囲（多角形か白黒の絵）を渡すと、範囲の外は描かず透明になります。範囲の白黒の絵は、Claude Code のスキルの道具 `cutout.py` で作れます（無地・単色に近い背景は道具だけで、空と街並みのような背景は主役を大まかに囲む多角形と合わせて。スキルの「主役だけ描く」）
+- **主役だけ描く（背景を透明に）:** `--region` に主役の範囲（多角形か白黒の絵）を渡すと、範囲の外は描かず透明になります。範囲の白黒の絵は `scripts/cutout.py` で作れます（無地・単色に近い背景は道具だけで、空と街並みのような背景は主役を大まかに囲む多角形と合わせて。使い方は道具の頭のコメント）
 - **地を透明に:** `--no-paper` を `sketch`・`pencil`・`blueprint`・`chalk` に付けると、紙の色（白・青・深緑）を透明にして線だけを残します（SVG の `<mask>`。ブラウザ・sips で描けます）
 
 - **透明な所のある絵**（PNG のロゴ・アイコン・切り抜いた写真）は、不透明な所（α ≥ 128）だけを描き、SVG の透明な所は透明のままにします。縮めるときは不透明な画素だけを平均するので、輪郭が黒くなりません。半透明（影など）は、半分より濃い所を不透明として扱います。動画では透明な所を白で表します。`--morph` では透明を見ません。`scripts/quality.sh` は、入力の不透明な所だけで比べます
@@ -262,13 +262,18 @@ kasane in.jpg out.svg --layers layers.txt --preview out.html           # 仕上�
 
 複数の種類を選ぶと、候補は均等に作りますが、採られる割合は絵によります（基準の写真では三角形が 8 割を超えました）。種類をまたいで画質を比べるときは `scripts/quality.sh` の値を使います（kasane が出す「評価の中の値」は、種類の間では比べられません）。
 
-## Claude Code から使う
+## 道具（`scripts/`）
 
-このリポジトリには Claude Code のスキル `kasane`（`.claude/skills/kasane/`）があります。Claude が絵を見て層の多角形を書き、下書き → 確かめ → 仕上げまで進めます。「この写真を楕円で模写して」「層に分けて動かしたい」と頼むと使われます（`/kasane` でも呼べます）。
+作業を助けるスクリプトです。macOS 専用です。使い方は各スクリプトの頭のコメントにあります。
 
-- ほかのプロジェクトからも使うには、`cargo install --path .` で `kasane` を入れ、スキルを個人のスキルの場所へリンクします: `ln -s "$PWD/.claude/skills/kasane" ~/.claude/skills/kasane`
-- スキルの道具（`tools/`）: 作業用の絵を作る・SVG を PNG に描く・多角形を絵に重ねる・プレビューを撮る（Chrome）・画質を測る・枚数と画質のグラフ（`curve.sh`）・主役の範囲を作る（`cutout.py`）・作風の見本の一覧（`styles.py`。全作風を描いて名前付きの 1 枚に）。macOS 専用です
-- このリポジトリでは、Claude Code がコミットする前に `cargo test` を走らせる hook があります（`.claude/settings.json`）
+- `work.sh`: 作業用の絵（向きを直し、長い辺 800 まで）を作る
+- `render.sh`: SVG を PNG に描く
+- `outline.sh`: 多角形を絵に重ねて確かめる
+- `shot.sh`: プレビューの HTML を撮る（Chrome）
+- `quality.sh`: 描いた結果の RMSE / PSNR を測る
+- `curve.sh`: 枚数と画質のグラフ・途中の絵
+- `cutout.py`: 主役の範囲の白黒の絵を作る
+- `styles.py`: 全作風を描いて名前付きの一覧の 1 枚にする
 
 ## 向くもの・向かないもの
 
@@ -301,8 +306,6 @@ kasane が最後に出す「評価の中の PSNR」は、描いた結果より 0
 - Apache License, Version 2.0（[LICENSE-APACHE](LICENSE-APACHE)）
 
 kasane が書き出したファイル（SVG・HTML・動画）に、このライセンスの条件は及びません。出力に入る kasane の雛形（HTML・CSS・JavaScript）は、表示なしで自由に使えます。元の絵の権利は、使う人が確かめてください。
-
-例外: `notes/91_gdr/_reference/` は [general-decision-record](https://github.com/yoshinag/general-decision-record) の文書の写しです（コミット bd9b4fc。変更していません）。この部分は上流の条件（Apache License, Version 2.0 だけ。[LICENSE-APACHE](LICENSE-APACHE)）に従います。
 
 ### 寄稿
 

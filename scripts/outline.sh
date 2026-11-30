@@ -1,0 +1,10 @@
+#!/bin/sh
+# 作業用の絵に多角形の線を重ねた PNG を作る（ファイルごとに 紫・水色・黄・緑・橙）
+# 使い方: outline.sh work.bmp 出力.png 多角形のファイル…
+set -eu
+d=$(cd "$(dirname "$0")" && pwd)
+work=$1; out=$2; shift 2
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+python3 -I "$d/outline.py" "$work" "$tmp/o.bmp" "$@" >/dev/null
+/usr/bin/sips -s format png "$tmp/o.bmp" --out "$out" >/dev/null
+echo "$out"

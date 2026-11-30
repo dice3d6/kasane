@@ -12,3 +12,9 @@ tmp/
 # エディタ・OS
 .idea/
 .DS_Store
+
+# 文書と AI の設定（kasane-notes へのリンク。GDR-META-003・GDR-DEV-005）
+/submodules/
+/CLAUDE.md
+/.claude
+/notes
