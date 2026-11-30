@@ -261,7 +261,7 @@ kasane in.jpg out.svg --layers layers.txt --preview out.html           # 仕上�
 このリポジトリには Claude Code のスキル `kasane`（`.claude/skills/kasane/`）があります。Claude が絵を見て層の多角形を書き、下書き → 確かめ → 仕上げまで進めます。「この写真を楕円で模写して」「層に分けて動かしたい」と頼むと使われます（`/kasane` でも呼べます）。
 
 - ほかのプロジェクトからも使うには、`cargo install --path .` で `kasane` を入れ、スキルを個人のスキルの場所へリンクします: `ln -s "$PWD/.claude/skills/kasane" ~/.claude/skills/kasane`
-- スキルの道具（`tools/`）: 作業用の絵を作る・SVG を PNG に描く・多角形を絵に重ねる・プレビューを撮る（Chrome）・画質を測る。macOS 専用です
+- スキルの道具（`tools/`）: 作業用の絵を作る・SVG を PNG に描く・多角形を絵に重ねる・プレビューを撮る（Chrome）・画質を測る・枚数と画質のグラフ（`curve.sh`）・主役の範囲を作る（`cutout.py`）・作風の見本の一覧（`styles.py`。全作風を描いて名前付きの 1 枚に）。macOS 専用です
 - このリポジトリでは、Claude Code がコミットする前に `cargo test` を走らせる hook があります（`.claude/settings.json`）
 
 ## 向くもの・向かないもの
