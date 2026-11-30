@@ -1,6 +1,6 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
 
-use crate::{anim, bmp, camera, fit, layers, mask, morph, movie, palette, parts, prep, quiz};
+use crate::{anim, bmp, camera, effect, fit, layers, mask, morph, movie, palette, parts, prep, quiz};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -50,6 +50,14 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --title 文字   クイズの題（既定「これは何でしょう？」）。部品箱の動画では絵のまわりの余白に出す（「上の行|下の行」で 2 行）
       --answer 文字  クイズの答え（最後に写真に重ねる）
       --quiz-texts 文言,文言,文言  クイズの 3 つの席（ヒント 1・ヒント 2・正解は…）の文言（既定「ヒント 1,ヒント 2,正解は…」。空なら文字なしで止める）
+  エフェクト（描いた図形と元の写真から作るループの動画。GDR-ANIM-017）:
+      --effect FILE  エフェクトの動画（MP4。画面の長い辺は 1920 まで。元の写真の上で図形の写しが動く）
+      --effect-type 名前  種類（sakura: 花びらが風で舞い散る。既定 sakura）
+      --effect-region FILE  写しにする図形を選ぶ範囲（--region と同じ形。既定は絵全体）
+      --effect-color 色  写しにする図形の色（rrggbb をカンマで。塗りの色との差 48 以内。既定は種類の色。sakura は淡い桃と白）
+      --effect-wind 度  風の向き（0 右へ・90 上へ・180 左へ・270 下へ。既定 180）
+      --effect-amount 倍率  量（0.1〜5。既定 1）
+      --effect-len 秒  長さ（10〜60。既定 15。頭と終わりがつながる）。散り方は --seed で変わる
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
       --colors N     絵から N 色（2〜64）を選び、図形の色をその中から選ぶ
       --palette 色   図形の色を指定の色から選ぶ（rrggbb をカンマで並べる。# は付けなくてよい）
@@ -109,6 +117,14 @@ struct Opt {
     parts_reverse: bool,
     /// クイズの演出（雪崩が既定・全画面の完成形）。--parts-quiz か --parts-texts quiz（GDR-ANIM-016）
     parts_quiz: bool,
+    /// エフェクトの動画（GDR-ANIM-017）: 出力・種類・範囲・色・共通の指定
+    effect: Option<String>,
+    effect_type: Option<String>,
+    effect_region: Option<String>,
+    effect_color: Option<Vec<[f64; 3]>>,
+    effect_wind: Option<f64>,
+    effect_amount: Option<f64>,
+    effect_len: Option<f64>,
     paper: Option<([f64; 3], [f64; 3])>,
     morph: Option<String>,
     to: Option<String>,
@@ -284,6 +300,13 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         parts_av: None,
         parts_reverse: false,
         parts_quiz: false,
+        effect: None,
+        effect_type: None,
+        effect_region: None,
+        effect_color: None,
+        effect_wind: None,
+        effect_amount: None,
+        effect_len: None,
         paper: None,
         morph: None,
         to: None,
@@ -357,6 +380,13 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "--parts" => o.parts = Some(it.next().ok_or("--parts に値がありません")?),
             "--parts-reverse" => o.parts_reverse = true,
             "--parts-quiz" => o.parts_quiz = true,
+            "--effect" => o.effect = Some(it.next().ok_or("--effect に値がありません")?),
+            "--effect-type" => o.effect_type = Some(it.next().ok_or("--effect-type に値がありません")?),
+            "--effect-region" => o.effect_region = Some(it.next().ok_or("--effect-region に値がありません")?),
+            "--effect-color" => o.effect_color = Some(effect::parse_colors(&it.next().ok_or("--effect-color に値がありません")?)?),
+            "--effect-wind" => o.effect_wind = Some(num(&a, it.next())?),
+            "--effect-amount" => o.effect_amount = Some(num(&a, it.next())?),
+            "--effect-len" => o.effect_len = Some(num(&a, it.next())?),
             "--parts-avalanche" | "--no-parts-avalanche" => {
                 let v = a == "--parts-avalanche";
                 if o.parts_av == Some(!v) {
@@ -564,8 +594,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             return Err("--morph と出力の SVG が同じ名前です".into());
         }
     }
-    if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() && o.anim.is_none() && o.morph.is_none() && o.parts.is_none() {
-        return Err("--aspect は動画（--movie・--quiz・--camera・--anim・--morph・--parts）と一緒に使います".into());
+    if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() && o.anim.is_none() && o.morph.is_none() && o.parts.is_none() && o.effect.is_none() {
+        return Err("--aspect は動画（--movie・--quiz・--camera・--anim・--morph・--parts・--effect）と一緒に使います".into());
     }
     // 部品箱の動画は縦長（9:16）と横長（16:9）だけ（GDR-ANIM-010）。ほかの動画と一緒のときは、16:9 なら横長、ほかの比は部品箱では効かない
     if o.parts.is_some()
@@ -574,11 +604,41 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         && o.camera.is_none()
         && o.anim.is_none()
         && o.morph.is_none()
+        && o.effect.is_none()
         && let Some(a) = o.aspect
         && a != (9, 16)
         && a != (16, 9)
     {
         return Err(format!("--parts の --aspect は 9:16（縦長 720×1280。既定）か 16:9（横長 1280×720）です: {}:{}", a.0, a.1));
+    }
+    // エフェクト（GDR-ANIM-017）
+    if (o.effect_type.is_some() || o.effect_region.is_some() || o.effect_color.is_some() || o.effect_wind.is_some() || o.effect_amount.is_some() || o.effect_len.is_some()) && o.effect.is_none() {
+        return Err("--effect-type・--effect-region・--effect-color・--effect-wind・--effect-amount・--effect-len は --effect と一緒に使います".into());
+    }
+    if let Some(c) = &o.effect {
+        if !c.to_ascii_lowercase().ends_with(".mp4") {
+            return Err(format!("--effect は .mp4 のファイルです: {c}"));
+        }
+        if o.layers.is_some() || o.morph.is_some() {
+            return Err("--effect は --layers・--morph と一緒に使えません".into());
+        }
+        if pos.last().is_some_and(|out| out == c) || [&o.movie, &o.quiz, &o.parts].iter().any(|v| v.as_ref() == Some(c)) {
+            return Err("--effect と出力の SVG・--movie・--quiz・--parts が同じ名前です".into());
+        }
+        if let Some(t) = &o.effect_type
+            && !effect::TYPES.contains(&t.as_str())
+        {
+            return Err(format!("--effect-type は {} です: {t}", effect::TYPES.join("・")));
+        }
+        if o.effect_amount.is_some_and(|v| !(0.1..=5.0).contains(&v)) {
+            return Err("--effect-amount は 0.1〜5 です".into());
+        }
+        if o.effect_len.is_some_and(|v| !(10.0..=60.0).contains(&v)) {
+            return Err("--effect-len は 10〜60（秒）です".into());
+        }
+        if o.effect_wind.is_some_and(|v| !v.is_finite()) {
+            return Err("--effect-wind は角度（度）です".into());
+        }
     }
     if o.quiz_color_len.is_some() && !o.quiz_lines {
         return Err("--quiz-color-len は --quiz-from lines と一緒に使います".into());
@@ -852,7 +912,7 @@ fn run(o: &Opt) -> Result<(), String> {
         }
     }
     let lv = &LEVELS[o.quality];
-    if o.movie.is_some() || o.quiz.is_some() || o.camera.is_some() || o.anim.is_some() || o.morph.is_some() {
+    if o.movie.is_some() || o.quiz.is_some() || o.camera.is_some() || o.anim.is_some() || o.morph.is_some() || o.effect.is_some() {
         movie::check_tool()?;
     }
     let size = o.size.unwrap_or(lv.size.unwrap_or((src.w.max(src.h) as f64).min(800.0)));
@@ -871,7 +931,8 @@ fn run(o: &Opt) -> Result<(), String> {
         prep::apply(&mut work.px, work.w, work.h, st.prep);
     }
     // 部品箱の全画面の完成形は、入力が評価の大きさより大きければ元の解像度から作る（不透明な絵だけ。GDR-ANIM-013）
-    if o.parts.is_some() && o.parts_quiz && src.opaque.is_none() && src.w > work.w {
+    // エフェクトの背景も同じ（GDR-ANIM-017）
+    if (o.parts.is_some() && o.parts_quiz || o.effect.is_some()) && src.opaque.is_none() && src.w > work.w {
         // src はこの後使わないので、写さずに移す（レビュー B-1）
         work.hi = Some((src.w, src.h, std::mem::take(&mut src.px).into_flattened()));
     }
@@ -1115,7 +1176,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             m.step(n, now).map_err(|e| format!("動画: {e}"))?;
         }
         if let Some(b) = best
-            && (quiz_texts.is_some() || o.morph.is_some() || o.parts.is_some())
+            && (quiz_texts.is_some() || o.morph.is_some() || o.parts.is_some() || o.effect.is_some())
         {
             placed.push(*b);
         }
@@ -1229,7 +1290,60 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         write_file(&txt, &format!("始まり（秒）\t終わり（秒）\t場面\n{table}"))?;
         say!("→ {mp4}（部品箱の動画。{:.1} 秒）・{txt}（区切りの時刻）", scenes.last().map_or(0.0, |s| s.end));
     }
+    if let Some(mp4) = &o.effect {
+        write_effect(o, mp4, &work, &placed)?;
+    }
     Ok(d)
+}
+
+/// エフェクトの動画を書く（GDR-ANIM-017）。種を選び、背景の写真を画面の長い辺 1920 までの大きさにして、写しを動かす
+fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape]) -> Result<(), String> {
+    let (w, h, k) = (work.w, work.h, work.k);
+    let region = o.effect_region.as_ref().map(|p| mask::Area::read(p, work.ow, work.oh)).transpose()?;
+    let seeds = effect::pick(placed, |x, y| region.as_ref().is_none_or(|a| a.contains(x / k, y / k)), o.effect_color.as_deref(), w.max(h) as f64, o.seed);
+    let cond = match &o.effect_color {
+        Some(cs) => format!("色 {}（差 {} 以内）", palette::label(cs), effect::COLOR_DIST),
+        None => "sakura の色（淡い桃と白）".to_string(),
+    };
+    if seeds.is_empty() {
+        say!("エフェクト: 写しにする図形がないので、動画は書きません（{cond}。--effect-region・--effect-color を見直してください）");
+        return Ok(());
+    }
+    // 背景: 元の写真（下ごしらえの前。透明な所は白）。元の解像度があればそこから
+    let (sw, sh, src): (usize, usize, std::borrow::Cow<[f64]>) = match &work.hi {
+        Some((hw, hh, px)) => (*hw, *hh, std::borrow::Cow::Borrowed(&px[..])),
+        None => {
+            let mut p = work.orig.clone().unwrap_or_else(|| work.px.clone());
+            if let Some(op) = &work.opaque {
+                for i in (0..w * h).filter(|&i| !op[i]) {
+                    p[i * 3..i * 3 + 3].copy_from_slice(&[255.0; 3]);
+                }
+            }
+            (w, h, std::borrow::Cow::Owned(p))
+        }
+    };
+    let long = |iw: usize, ih: usize| {
+        let s = movie::Screen::new(iw, ih, o.aspect);
+        s.fw.max(s.fh)
+    };
+    let mut f = (1920.0 / long(sw, sh) as f64).min(1.0);
+    let (iw, ih) = loop {
+        let (iw, ih) = (((sw as f64 * f).round() as usize).max(1), ((sh as f64 * f).round() as usize).max(1));
+        if long(iw, ih) <= 1920 || f < 0.01 {
+            break (iw, ih);
+        }
+        f *= 0.995;
+    };
+    let img = if (iw, ih) == (sw, sh) { src.into_owned() } else { movie::resample(&src, sw, sh, iw, ih) };
+    let scr = movie::Screen::new(iw, ih, o.aspect);
+    let base = scr.render(&img);
+    let pl = effect::Place { ox: scr.ox as f64, oy: scr.oy as f64, scale: iw as f64 / w as f64, fw: scr.fw, fh: scr.fh };
+    let opts = effect::Opts { wind: o.effect_wind.unwrap_or(180.0), amount: o.effect_amount.unwrap_or(1.0), len: o.effect_len.unwrap_or(15.0), seed: o.seed };
+    let petals = effect::sakura(&seeds, &pl, &opts);
+    say!("エフェクト sakura: 写しにする図形 {}（{cond}）・舞う花びら {}", seeds.len(), petals.len());
+    effect::write(&base, &pl, &petals, &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+    say!("→ {mp4}（エフェクト sakura。{:.1} 秒のループ・{}×{}）", opts.frames().1, scr.fw, scr.fh);
+    Ok(())
 }
 
 /// 図形を SVG の要素にする。楕円は <ellipse>、三角形と長方形は <polygon>（GDR-FIT-006）
@@ -1541,6 +1655,19 @@ mod tests {
         assert!(!hide("a b.svg -n 2000 --parts p.mp4 --parts-quiz --parts-texts a,b,c,d,e,f,"));
         assert!(!hide("a b.svg -n 2000 --parts p.mp4 --parts-quiz --parts-texts quiz"));
         assert!(!hide("a b.svg -n 2000 --parts p.mp4 --parts-texts a,b,c,d,e,f,g"));
+        // エフェクト（GDR-ANIM-017）: .mp4・--effect が要る・種類・量と長さの範囲・--layers と --morph とは誤り・--aspect が効く
+        assert!(args("a b.svg --effect e.mp4").is_ok());
+        assert!(args("a b.svg --effect e.mov").is_err());
+        assert!(args("a b.svg --effect-wind 90").unwrap_err().contains("--effect と一緒"));
+        assert!(args("a b.svg --effect e.mp4 --effect-type snow").unwrap_err().contains("sakura"));
+        assert!(args("a b.svg --effect e.mp4 --effect-type sakura --effect-wind 45 --effect-amount 2 --effect-len 20 --effect-color f4c6d4").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-amount 6").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-len 9").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-color xyz").is_err());
+        assert!(args("a b.svg --effect e.mp4 --layers l.txt").is_err());
+        assert!(args("a b.svg --effect b.svg").is_err());
+        assert!(args("a b.svg --effect e.mp4 --quiz e.mp4").is_err());
+        assert!(args("a b.svg --effect e.mp4 --aspect 9:16").is_ok());
         // 題（GDR-ANIM-015）: --parts でも使える・逆向きとは誤り
         assert!(args("a b.svg -n 2000 --parts p.mp4 --title 上|下").is_ok());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-reverse --title 上").is_err());

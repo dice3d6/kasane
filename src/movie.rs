@@ -359,6 +359,50 @@ pub fn box_blur(px: &[f64], w: usize, h: usize, r: i64) -> Vec<f64> {
     pass(&pass(px, true), false)
 }
 
+/// 写真を tw×th にする: 縮めるときは画素の重なりの割合で重みを付けた面積平均、広げるときは双一次（GDR-ANIM-013）
+pub fn resample(px: &[f64], w: usize, h: usize, tw: usize, th: usize) -> Vec<f64> {
+    let mut out = vec![0.0; tw * th * 3];
+    let (kx, ky) = (w as f64 / tw as f64, h as f64 / th as f64);
+    // 出力の 1 画素が覆う元の区間 [a, b) と、元の画素ごとの重み
+    let spans = |n: usize, k: f64, lim: usize| -> Vec<Vec<(usize, f64)>> {
+        (0..n)
+            .map(|i| {
+                let (a, b) = (i as f64 * k, ((i + 1) as f64 * k).min(lim as f64));
+                (a.floor() as usize..(b.ceil() as usize).min(lim)).map(|q| (q, (b.min((q + 1) as f64) - a.max(q as f64)).max(0.0))).filter(|&(_, wt)| wt > 0.0).collect()
+            })
+            .collect()
+    };
+    if kx >= 1.0 && ky >= 1.0 {
+        let (sx, sy) = (spans(tw, kx, w), spans(th, ky, h));
+        for y in 0..th {
+            for x in 0..tw {
+                let o = (y * tw + x) * 3;
+                let mut n = 0.0;
+                for &(yy, wy) in &sy[y] {
+                    for &(xx, wx) in &sx[x] {
+                        let wt = wx * wy;
+                        for c in 0..3 {
+                            out[o + c] += px[(yy * w + xx) * 3 + c] * wt;
+                        }
+                        n += wt;
+                    }
+                }
+                for c in 0..3 {
+                    out[o + c] /= n;
+                }
+            }
+        }
+    } else {
+        for y in 0..th {
+            for x in 0..tw {
+                let o = (y * tw + x) * 3;
+                out[o..o + 3].copy_from_slice(&crate::movie::bilinear(px, w, h, (x as f64 + 0.5) * kx - 0.5, (y as f64 + 0.5) * ky - 0.5));
+            }
+        }
+    }
+    out
+}
+
 /// 双一次で読む（端は切り詰め）
 pub fn bilinear(px: &[f64], w: usize, h: usize, u: f64, v: f64) -> [f64; 3] {
     let u = u.clamp(0.0, (w - 1) as f64);
