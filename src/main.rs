@@ -11,6 +11,7 @@ mod geom;
 mod layers;
 mod mask;
 mod morph;
+mod parts;
 mod movie;
 mod palette;
 mod prep;
@@ -51,6 +52,9 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --no-paper     地を透明にして線だけ残す（sketch・pencil・blueprint・chalk の作風）
       --anim FILE    層の動き（層の設定の move=blink・nod）の動画（6 秒。--layers と一緒に使う）
       --morph FILE --to B  入力の絵から B の絵へ、図形が動いて変わる動画（6 秒。B も同じ設定で描く）
+      --parts FILE   部品箱から図形を運んで絵を完成させる動画（720×1280・70 秒ほど。図形 3000 枚まで）
+      --parts-texts 文言,…|quiz  部品箱の動画の文言（箱 1〜5・しめの間・完成形の 7 つ。quiz で基本の組・完成形は --answer）
+      --parts-pause 秒  部品箱の動画で場面ごとに止める長さ（既定 0.5）
       --quiz-from lines|shapes  クイズの始まり方（lines: 線画が描かれてから色が重なる ／ shapes: 既定）
       --quiz-color-len 倍率     線画のクイズの、色が付いていく区間の長さ（0.5〜3。既定 1 = 6 秒）
       --title 文字   クイズの題（既定「これは何でしょう？」）
@@ -102,6 +106,10 @@ struct Opt {
     quiz_lines: bool,
     /// 線画のクイズの色の区間の倍率（GDR-ANIM-004）
     quiz_color_len: Option<f64>,
+    /// 部品箱の動画（GDR-ANIM-005・006）: 出力・文言（7 つの席）・場面ごとに止める長さ
+    parts: Option<String>,
+    parts_texts: Option<String>,
+    parts_pause: f64,
     paper: Option<([f64; 3], [f64; 3])>,
     morph: Option<String>,
     to: Option<String>,
@@ -269,6 +277,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         no_paper: false,
         quiz_lines: false,
         quiz_color_len: None,
+        parts: None,
+        parts_texts: None,
+        parts_pause: parts::PAUSE,
         paper: None,
         morph: None,
         to: None,
@@ -339,6 +350,15 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             }
             "--movie" => o.movie = Some(it.next().ok_or("--movie に値がありません")?),
             "--quiz" => o.quiz = Some(it.next().ok_or("--quiz に値がありません")?),
+            "--parts" => o.parts = Some(it.next().ok_or("--parts に値がありません")?),
+            "--parts-texts" => o.parts_texts = Some(it.next().ok_or("--parts-texts に値がありません")?),
+            "--parts-pause" => {
+                let v: f64 = num(&a, it.next())?;
+                if !(v.is_finite() && (0.0..=5.0).contains(&v)) {
+                    return Err("--parts-pause は 0〜5（秒）です".into());
+                }
+                o.parts_pause = v;
+            }
             "--quiz-color-len" => {
                 let v: f64 = num(&a, it.next())?;
                 if !(v.is_finite() && (0.5..=3.0).contains(&v)) {
@@ -539,8 +559,36 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     if o.quiz_lines && o.quiz.is_none() {
         return Err("--quiz-from は --quiz と一緒に使います".into());
     }
-    if (o.title.is_some() || o.answer.is_some()) && o.quiz.is_none() {
-        return Err("--title・--answer は --quiz と一緒に使います".into());
+    if let Some(c) = &o.parts {
+        if !c.to_ascii_lowercase().ends_with(".mp4") {
+            return Err(format!("--parts は .mp4 のファイルです: {c}"));
+        }
+        if o.layers.is_some() || o.morph.is_some() {
+            return Err("--parts は --layers・--morph と一緒に使えません".into());
+        }
+        if pos.last().is_some_and(|out| out == c) || o.movie.as_ref() == Some(c) || o.quiz.as_ref() == Some(c) {
+            return Err("--parts と出力の SVG・--movie・--quiz が同じ名前です".into());
+        }
+        let lv = &LEVELS[o.quality];
+        let n = (o.shapes * lv.num / lv.den).max(1);
+        if n > parts::MAX_SHAPES {
+            return Err(format!("--parts は図形 {} 枚までです（今は {n} 枚。--style mosaic や -n 2000 などで減らしてください。箱の中が読めなくなるため）", parts::MAX_SHAPES));
+        }
+    }
+    if (o.parts_texts.is_some() || o.parts_pause != parts::PAUSE) && o.parts.is_none() {
+        return Err("--parts-texts・--parts-pause は --parts と一緒に使います".into());
+    }
+    if let Some(t) = &o.parts_texts
+        && t != "quiz"
+        && t.split(',').count() != parts::SEATS
+    {
+        return Err(format!("--parts-texts は {} 個の文言をカンマで並べます（箱 1〜5・しめの間・完成形。空なら出さない）か quiz です（今は {} 個）", parts::SEATS, t.split(',').count()));
+    }
+    if o.title.is_some() && o.quiz.is_none() {
+        return Err("--title は --quiz と一緒に使います".into());
+    }
+    if o.answer.is_some() && o.quiz.is_none() && o.parts_texts.as_deref() != Some("quiz") {
+        return Err("--answer は --quiz か --parts-texts quiz と一緒に使います".into());
     }
     if let Some(q) = &o.quiz {
         if !q.to_ascii_lowercase().ends_with(".mp4") {
@@ -1025,7 +1073,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             m.step(n, now).map_err(|e| format!("動画: {e}"))?;
         }
         if let Some(b) = best
-            && (quiz_texts.is_some() || o.morph.is_some())
+            && (quiz_texts.is_some() || o.morph.is_some() || o.parts.is_some())
         {
             placed.push(*b);
         }
@@ -1118,6 +1166,28 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             .and_then(|f| quiz::write(&inp, texts, std::io::BufWriter::new(f)).map(|_| ()).map_err(|e| format!("クイズ: {e}")))
             .and_then(|_| movie::convert(&qtmp.0, mp4));
         d.quiz = Some(res);
+    }
+    if let Some(mp4) = &o.parts {
+        // 部品箱の動画（GDR-ANIM-005・006）
+        let texts = o.parts_texts.as_ref().map(|t| {
+            let v: Vec<String> = if t == "quiz" {
+                parts::QUIZ_TEXTS.iter().map(|s| s.to_string()).chain(std::iter::once(o.answer.clone().unwrap_or_default())).collect()
+            } else {
+                t.split(',').map(|s| s.trim().to_string()).collect()
+            };
+            std::array::from_fn(|i| v[i].clone())
+        });
+        let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
+        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause };
+        let ptmp = movie::temp_path("parts");
+        let scenes = std::fs::File::create(&ptmp.0)
+            .map_err(|e| format!("{}: {e}", ptmp.0.display()))
+            .and_then(|f| parts::write(&inp, std::io::BufWriter::new(f)).map(|(_, s)| s))
+            .and_then(|s| movie::convert(&ptmp.0, mp4).map(|_| s))?;
+        let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
+        let txt = format!("{}.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4));
+        write_file(&txt, &format!("始まり（秒）\t終わり（秒）\t場面\n{table}"))?;
+        say!("→ {mp4}（部品箱の動画。{:.1} 秒）・{txt}（区切りの時刻）", scenes.last().map_or(0.0, |s| s.end));
     }
     Ok(d)
 }
@@ -1375,6 +1445,17 @@ mod tests {
         assert!(args("a b.svg --quiz q.mp4 --quiz-color-len 1.5").is_err());
         assert!(args("a b.svg --quiz q.mp4 --quiz-from lines --quiz-color-len nan").is_err());
         assert!(args("a b.svg --quiz q.mp4 --quiz-from lines --quiz-color-len 4").is_err());
+        // 部品箱の動画（GDR-ANIM-005・006）
+        assert!(args("a b.svg --style mosaic --parts p.mp4").is_ok());
+        assert!(args("a b.svg --parts p.mp4").unwrap_err().contains("3000"));
+        assert!(args("a b.svg -n 2000 --parts p.mov").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --layers l.txt").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-texts a,b,c").unwrap_err().contains("7"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-texts a,b,,,,c,d").is_ok());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-texts quiz --answer X").is_ok());
+        assert!(args("a b.svg -n 2000 --parts-texts quiz").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-pause 0").unwrap().parts_pause == 0.0);
+        assert!(args("a b.svg -n 2000 --answer X").is_err());
         assert_eq!(args("a b").unwrap().elong, 1.0);
         assert!(args("a b.svg --quiz q.mov").unwrap_err().contains(".mp4"));
         assert!(args("a b.svg --aspect 9:16").unwrap_err().contains("動画"));

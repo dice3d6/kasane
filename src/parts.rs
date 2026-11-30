@@ -1,0 +1,642 @@
+//! 部品箱の動画（GDR-ANIM-005・006）。描き終えた図形を面積で 5 つの箱に分け、箱から 1 つずつ絵へ運んで完成させ、
+//! はじけて元の写真へ。見た目はユーザーと詰めた試作（別のセッションの tmp/parts_proto/parts_proto.rs）の値に合わせる。
+//! 図形は画面の座標の凸多角形（楕円は 24 角形）にして、縁をぼかして塗る（着いた図形も飛んでいる図形も同じ描き方）。
+
+use crate::fit::{Geom, Shape};
+use crate::movie::MovWriter;
+use crate::quiz::{self, Overlay};
+use std::f64::consts::PI;
+use std::io::Write;
+
+/// 画面（縦長に固定）と 1 秒のコマの数
+pub const W: usize = 720;
+pub const H: usize = 1280;
+const FPS: f64 = 30.0;
+/// 図形の面積（絵の面積に対する %）でグループに分ける境目と、グループの数
+const TH: [f64; 4] = [3.0, 0.6, 0.1, 0.03];
+pub const G: usize = 5;
+/// 文言の席の数（箱 1〜5・しめの間・完成形。GDR-ANIM-006）
+pub const SEATS: usize = G + 2;
+/// 図形の数の上限（箱の中が読めない。GDR-ANIM-005）
+pub const MAX_SHAPES: usize = 3000;
+/// 場面ごとに止める長さの既定（秒）
+pub const PAUSE: f64 = 0.5;
+/// 文言の基本の組（ユーザーの表。完成形は --answer。GDR-ANIM-006）
+pub const QUIZ_TEXTS: [&str; 6] = ["ここで分かったら「ガチ恋！」", "最推し級", "やや推しかな？", "ふつう！", "・・・", "正解は・・・"];
+
+/// 箱の色の候補（名前・色）
+const BOXES: [(&str, [f64; 3]); 6] = [
+    ("チャコール", [40.0, 44.0, 52.0]),
+    ("クリーム", [238.0, 230.0, 212.0]),
+    ("ネイビー", [26.0, 38.0, 80.0]),
+    ("ミント", [190.0, 214.0, 202.0]),
+    ("テラコッタ", [150.0, 80.0, 60.0]),
+    ("ラベンダー", [204.0, 196.0, 228.0]),
+];
+/// 画面の地の色
+const PAGE: [f64; 3] = [24.0, 26.0, 31.0];
+/// 箱ごとの、運ぶ長さ（秒）・飛ぶ時間（秒）
+const SPAN: [f64; G] = [7.0, 8.0, 8.0, 8.0, 10.0];
+const FLY: [f64; G] = [1.6, 1.3, 1.0, 0.8, 0.7];
+/// 箱が滑る時間・入ってから運び始めるまでの間・最後が着いてから抜けるまで・最後の箱が抜けた後の間・はじける時間・写真で止める時間
+const SLIDE: f64 = 1.0;
+const WAIT: f64 = 1.2;
+const LEAVE: f64 = 0.6;
+const GAP: f64 = 2.2;
+const SCATTER: f64 = 2.4;
+const HOLD: f64 = 4.0;
+/// ラベルの帯の高さ・大きな文字の帯の高さ
+const LH: usize = 56;
+const BH: usize = 120;
+
+fn ease(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
+}
+
+fn ease_out(t: f64) -> f64 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+
+fn rnd(i: usize, k: u64) -> f64 {
+    let mut z = (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ k.wrapping_mul(0xD1B5_4A32_D192_ED03);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z >> 11) as f64 / (1u64 << 53) as f64
+}
+
+fn lum(c: [f64; 3]) -> f64 {
+    0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+}
+
+/// 色相（0〜1）。灰色は −1（先頭にまとめる）
+fn hue(c: [f64; 3]) -> f64 {
+    let (r, g, b) = (c[0] / 255.0, c[1] / 255.0, c[2] / 255.0);
+    let mx = r.max(g).max(b);
+    let d = mx - r.min(g).min(b);
+    if d < 0.08 {
+        return -1.0;
+    }
+    let h = if mx == r { ((g - b) / d).rem_euclid(6.0) } else if mx == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+    h / 6.0
+}
+
+/// 色の差（redmean。見た目の差に近い）
+fn cdist(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let rm = (a[0] + b[0]) / 2.0;
+    let (dr, dg, db) = (a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    ((2.0 + rm / 256.0) * dr * dr + 4.0 * dg * dg + (2.0 + (255.0 - rm) / 256.0) * db * db).sqrt()
+}
+
+/// 図形を凸多角形の頂点にする（評価の座標。楕円は 24 角形）
+pub fn polygon(g: &Geom) -> Vec<(f64, f64)> {
+    match g {
+        Geom::Ellipse(e) => {
+            let (si, co) = e.a.sin_cos();
+            (0..24)
+                .map(|k| {
+                    let t = 2.0 * PI * k as f64 / 24.0;
+                    let (u, v) = (e.rx * t.cos(), e.ry * t.sin());
+                    (e.x + u * co - v * si, e.y + u * si + v * co)
+                })
+                .collect()
+        }
+        Geom::Rect(e) => e.corners().to_vec(),
+        Geom::Tri(p) => p.to_vec(),
+    }
+}
+
+fn area(p: &[(f64, f64)]) -> f64 {
+    let n = p.len();
+    (0..n).map(|i| p[i].0 * p[(i + 1) % n].1 - p[(i + 1) % n].0 * p[i].1).sum::<f64>().abs() / 2.0
+}
+
+/// 面積（絵の面積に対する %）からグループ
+pub fn group(pct: f64) -> usize {
+    TH.iter().position(|&t| pct >= t).unwrap_or(G - 1)
+}
+
+/// 凸多角形を塗る（縁は辺までの距離でぼかす）。clip: 塗る範囲。out_a: 範囲の外に掛ける濃さ
+fn fill(buf: &mut [f64], p: &[(f64, f64)], col: [f64; 3], alpha: f64, clip: Option<(f64, f64, f64, f64)>, out_a: f64) {
+    let n = p.len();
+    if n < 3 || alpha <= 0.0 {
+        return;
+    }
+    let mut ar = 0.0;
+    for i in 0..n {
+        let (a, b) = (p[i], p[(i + 1) % n]);
+        ar += a.0 * b.1 - b.0 * a.1;
+    }
+    let sg = if ar >= 0.0 { 1.0 } else { -1.0 };
+    let edges: Vec<(f64, f64, f64)> = (0..n)
+        .map(|i| {
+            let (a, b) = (p[i], p[(i + 1) % n]);
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let l = (dx * dx + dy * dy).sqrt().max(1e-9);
+            let (nx, ny) = (-dy * sg / l, dx * sg / l);
+            (nx, ny, -(nx * a.0 + ny * a.1))
+        })
+        .collect();
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for &(x, y) in p {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    if x1 < 0.0 || y1 < 0.0 || x0 > W as f64 || y0 > H as f64 {
+        return;
+    }
+    let (xa, ya) = (x0.floor().max(0.0) as usize, y0.floor().max(0.0) as usize);
+    let xb = x1.ceil().min(W as f64 - 1.0).max(0.0) as usize;
+    let yb = y1.ceil().min(H as f64 - 1.0).max(0.0) as usize;
+    for y in ya..=yb {
+        let py = y as f64 + 0.5;
+        for x in xa..=xb {
+            let px = x as f64 + 0.5;
+            let mut d = f64::MAX;
+            for e in &edges {
+                d = d.min(e.0 * px + e.1 * py + e.2);
+            }
+            let cov = (d + 0.5).clamp(0.0, 1.0);
+            if cov <= 0.0 {
+                continue;
+            }
+            let mut a = cov * alpha;
+            if let Some((cx0, cy0, cx1, cy1)) = clip {
+                let inside = (px - cx0).min(cx1 - px).min(py - cy0).min(cy1 - py);
+                let k = (inside + 0.5).clamp(0.0, 1.0);
+                a *= k + (1.0 - k) * out_a;
+            }
+            if a <= 0.0 {
+                continue;
+            }
+            let o = (y * W + x) * 3;
+            for c in 0..3 {
+                buf[o + c] = buf[o + c] * (1.0 - a) + col[c] * a;
+            }
+        }
+    }
+}
+
+fn rect(buf: &mut [f64], x0: f64, y0: f64, x1: f64, y1: f64, col: [f64; 3], a: f64) {
+    fill(buf, &[(x0, y0), (x1, y0), (x1, y1), (x0, y1)], col, a, None, 1.0);
+}
+
+/// RGBA の絵を、左上 (x0, y0)・横のずれ dx で重ねる（濃さ k）
+fn blit(buf: &mut [f64], o: &Overlay, ow: usize, x0: f64, y0: usize, k: f64) {
+    let oh = o.px.len() / ow;
+    for y in 0..oh {
+        let yy = y0 + y;
+        if yy >= H {
+            break;
+        }
+        for x in 0..ow {
+            let xx = x as f64 + x0;
+            if xx < 0.0 || xx >= W as f64 {
+                continue;
+            }
+            let p = o.px[y * ow + x];
+            let a = p[3] as f64 / 255.0 * k;
+            if a <= 0.0 {
+                continue;
+            }
+            let i = (yy * W + xx as usize) * 3;
+            for c in 0..3 {
+                buf[i + c] = buf[i + c] * (1.0 - a) + p[c] as f64 * a;
+            }
+        }
+    }
+}
+
+/// 動画の材料（評価の大きさ w×h の絵と、置いた順の図形）
+pub struct Input<'a> {
+    pub shapes: &'a [Shape],
+    /// 作風の不透明度
+    pub alpha: f64,
+    /// 下地の色・元の写真（評価の大きさ）・描いてよい画素
+    pub base: [f64; 3],
+    pub photo: &'a [f64],
+    pub mask: &'a [bool],
+    pub w: usize,
+    pub h: usize,
+    /// 文言（7 つの席。空なら出さない）と、場面ごとに止める長さ（秒）
+    pub texts: Option<[String; SEATS]>,
+    pub pause: f64,
+}
+
+/// 場面の区切り（名前・始まり・終わり。止めた分を含む実際の時刻）
+pub struct Scene {
+    pub name: String,
+    pub start: f64,
+    pub end: f64,
+}
+
+/// 時刻の計画: 図形ごとの飛び立ち・飛ぶ時間、箱の出入り、終わりの時刻、止める所
+struct Plan {
+    members: Vec<Vec<usize>>,
+    launch: Vec<f64>,
+    dur: Vec<f64>,
+    box_in: [f64; G],
+    box_out: [f64; G],
+    t_gap: f64,
+    t_sc: f64,
+    end: f64,
+    /// 止める所（試作の時刻。昇順）と、それぞれの場面の名前・席
+    stops: Vec<(f64, usize)>,
+}
+
+fn plan(groups: &[usize]) -> Plan {
+    let n = groups.len();
+    let members: Vec<Vec<usize>> = (0..G).map(|g| (0..n).filter(|&i| groups[i] == g).collect()).collect();
+    let (mut launch, mut dur) = (vec![f64::INFINITY; n], vec![0.0; n]);
+    let (mut box_in, mut box_out) = ([f64::NAN; G], [f64::NAN; G]);
+    let mut t0 = 1.5;
+    let mut stops = Vec::new();
+    for g in 0..G {
+        let m = &members[g];
+        if m.is_empty() {
+            continue;
+        }
+        box_in[g] = t0;
+        stops.push((t0 + SLIDE, g));
+        let st = t0 + SLIDE + WAIT;
+        let k = m.len();
+        for (q, &i) in m.iter().enumerate() {
+            launch[i] = st + SPAN[g] * (q as f64 / k as f64).powf(0.6);
+            dur[i] = FLY[g];
+        }
+        let last = m.iter().map(|&i| launch[i]).fold(st, f64::max);
+        box_out[g] = last + FLY[g] + LEAVE;
+        t0 = box_out[g];
+    }
+    let t_gap = t0 + SLIDE + 0.3;
+    let t_sc = t_gap + GAP;
+    let end = t_sc + SCATTER + HOLD;
+    stops.push((t_gap, G));
+    stops.push((t_sc + SCATTER, G + 1));
+    Plan { members, launch, dur, box_in, box_out, t_gap, t_sc, end, stops }
+}
+
+/// 実際の時刻 → 試作の時刻（止めている間は止めた所）
+fn warp(t: f64, stops: &[(f64, usize)], pause: f64) -> f64 {
+    let mut acc = 0.0;
+    for &(p, _) in stops {
+        if t < p + acc {
+            break;
+        }
+        if t < p + acc + pause {
+            return p;
+        }
+        acc += pause;
+    }
+    t - acc
+}
+
+/// 試作の時刻 → 実際の時刻（その時刻より前の止めた分を足す）
+fn real(t: f64, stops: &[(f64, usize)], pause: f64) -> f64 {
+    t + stops.iter().filter(|&&(p, _)| p <= t).count() as f64 * pause
+}
+
+/// コマの数
+pub fn frames(groups: &[usize], pause: f64) -> usize {
+    let p = plan(groups);
+    ((p.end + pause * p.stops.len() as f64) * FPS).ceil() as usize
+}
+
+/// 区切りの時刻の表（実際の時刻）
+pub fn scenes(groups: &[usize], pause: f64) -> Vec<Scene> {
+    let p = plan(groups);
+    let r = |t: f64| real(t, &p.stops, pause);
+    // 止める所から始まる場面は、止める前の時刻から（止めている間はその場面）
+    let rs = |t: f64| real(t, &p.stops, pause) - if p.stops.iter().any(|&(q, _)| q == t) { pause } else { 0.0 };
+    let names = ["特大", "大", "中", "小", "極小"];
+    let mut out = Vec::new();
+    for g in 0..G {
+        if p.members[g].is_empty() {
+            continue;
+        }
+        let first = p.members[g].iter().map(|&i| p.launch[i]).fold(f64::MAX, f64::min);
+        let land = p.members[g].iter().map(|&i| p.launch[i] + p.dur[i]).fold(0.0, f64::max);
+        out.push(Scene { name: format!("箱 {}（{}・{} 個）: 入る〜抜ける（運び始め {:.1}・最後が着く {:.1}）", g + 1, names[g], p.members[g].len(), r(first), r(land)), start: r(p.box_in[g]), end: r(p.box_out[g] + SLIDE) });
+    }
+    out.push(Scene { name: "しめの間".into(), start: rs(p.t_gap), end: r(p.t_sc) });
+    out.push(Scene { name: "はじける".into(), start: r(p.t_sc), end: rs(p.t_sc + SCATTER) });
+    out.push(Scene { name: "完成形（写真）".into(), start: rs(p.t_sc + SCATTER), end: r(p.end) });
+    out
+}
+
+/// 文言の絵（ラベルの帯・大きな文字）。SVG を sips で絵にする
+fn label_svg(text: &str, dark: bool) -> String {
+    let units: f64 = text.chars().map(|c| if c.is_ascii() { 0.6 } else { 1.0 }).sum::<f64>().max(1.0);
+    let fs = 30.0f64.min(W as f64 * 0.85 / units);
+    let col = if dark { "#202024" } else { "#f4f4f4" };
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{LH}" viewBox="0 0 {W} {LH}"><text x="{}" y="{:.1}" font-family="Hiragino Sans" font-weight="600" font-size="{fs:.1}" fill="{col}" text-anchor="middle">{}</text></svg>"##,
+        W / 2,
+        LH as f64 / 2.0 + fs * 0.35,
+        quiz::esc_text(text)
+    )
+}
+
+fn big_svg(text: &str) -> String {
+    let units: f64 = text.chars().map(|c| if c.is_ascii() { 0.6 } else { 1.0 }).sum::<f64>().max(1.0);
+    let fs = 64.0f64.min(W as f64 * 0.85 / units);
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{BH}" viewBox="0 0 {W} {BH}"><rect x="0" y="0" width="{W}" height="{BH}" fill="rgb(0,0,0)" fill-opacity="0.55"/><text x="{}" y="{:.1}" font-family="Hiragino Sans" font-weight="600" font-size="{fs:.1}" fill="#ffffff" text-anchor="middle">{}</text></svg>"##,
+        W / 2,
+        BH as f64 / 2.0 + fs * 0.35,
+        quiz::esc_text(text)
+    )
+}
+
+/// 図形をグループに分ける（面積は評価の絵の面積に対する %）
+pub fn groups(shapes: &[Shape], w: usize, h: usize) -> Vec<usize> {
+    shapes.iter().map(|s| group(area(&polygon(&s.e)) / (w * h) as f64 * 100.0)).collect()
+}
+
+/// 部品箱の動画のコマを .mov に書く。区切りの時刻の表を返す
+pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String> {
+    let n = inp.shapes.len();
+    let grp = groups(inp.shapes, inp.w, inp.h);
+    let p = plan(&grp);
+    let pause = inp.pause;
+    let total = frames(&grp, pause);
+    let (w, h) = (inp.w as f64, inp.h as f64);
+    // 絵の場所: 上の枠（672×850）に縦横比を保って収める
+    let sc = (672.0 / w).min(850.0 / h);
+    let (pw, ph) = ((w * sc).round(), (h * sc).round());
+    let (ox, oy) = (((W as f64 - pw) / 2.0).round(), 28.0);
+    let clip = (ox, oy, ox + pw, oy + ph);
+    let ly = oy + ph + 10.0;
+    let (bx0, by0, bx1, by1) = (24.0, ly + LH as f64 + 6.0, W as f64 - 24.0, H as f64 - 24.0);
+    let (tw, th) = (bx1 - bx0 - 16.0, by1 - by0 - 16.0);
+
+    // 図形ごとの色・中心・相対の頂点・半径（評価の座標）
+    let geo: Vec<((f64, f64), Vec<(f64, f64)>, f64)> = inp
+        .shapes
+        .iter()
+        .map(|s| {
+            let pts = polygon(&s.e);
+            let k = pts.len() as f64;
+            let c = (pts.iter().map(|q| q.0).sum::<f64>() / k, pts.iter().map(|q| q.1).sum::<f64>() / k);
+            let rel: Vec<(f64, f64)> = pts.iter().map(|q| (q.0 - c.0, q.1 - c.1)).collect();
+            let r = rel.iter().map(|q| (q.0 * q.0 + q.1 * q.1).sqrt()).fold(0.0, f64::max).max(1e-6);
+            (c, rel, r)
+        })
+        .collect();
+    let col = |i: usize| inp.shapes[i].color;
+    // 箱の色: 中の部品の色との差の小さいほう 1 割と最小がいちばん大きい候補。隣の箱と同じ色は避ける
+    let mut boxc = [0usize; G];
+    let mut prev: Option<usize> = None;
+    for g in 0..G {
+        if p.members[g].is_empty() {
+            continue;
+        }
+        let mut best = (f64::MIN, 0);
+        for (b, &(_, bc)) in BOXES.iter().enumerate() {
+            if prev == Some(b) {
+                continue;
+            }
+            let mut ds: Vec<f64> = p.members[g].iter().map(|&i| cdist(col(i), bc)).collect();
+            ds.sort_by(|a, b| a.total_cmp(b));
+            let score = ds[ds.len() / 10] + 0.3 * ds[0];
+            if score > best.0 {
+                best = (score, b);
+            }
+        }
+        boxc[g] = best.1;
+        prev = Some(best.1);
+    }
+    // 箱ごとの升目（色の順）と、箱での縮み（グループで大きさの比をなるべく保つ）
+    let mut cell = vec![(0.0, 0.0); n];
+    let mut fitk = vec![0.0; n];
+    for m in &p.members {
+        if m.is_empty() {
+            continue;
+        }
+        let k = m.len();
+        let cols = ((k as f64 * tw / th).sqrt()).ceil().max(1.0) as usize;
+        let rows = k.div_ceil(cols);
+        let (cwid, chei) = (tw / cols as f64, th / rows as f64);
+        let half = cwid.min(chei) * 0.47;
+        let mut rs: Vec<f64> = m.iter().map(|&i| geo[i].2).collect();
+        rs.sort_by(|a, b| a.total_cmp(b));
+        let gscale = half / rs[rs.len() * 3 / 4];
+        let mut ord = m.clone();
+        ord.sort_by(|&a, &b| hue(col(a)).total_cmp(&hue(col(b))).then(lum(col(a)).total_cmp(&lum(col(b)))));
+        for (q, &i) in ord.iter().enumerate() {
+            let (r, c) = (q / cols, q % cols);
+            cell[i] = (8.0 + (c as f64 + 0.5) * cwid, 8.0 + (r as f64 + 0.5) * chei);
+            fitk[i] = gscale.min(half / geo[i].2).min(sc * 2.0);
+        }
+    }
+    // 文言の絵
+    let (mut labels, mut bigs): (Vec<Option<Overlay>>, Vec<Option<Overlay>>) = (Vec::new(), Vec::new());
+    if let Some(t) = &inp.texts {
+        for g in 0..G {
+            let dark = lum(BOXES[boxc[g]].1) > 128.0;
+            labels.push(if t[g].is_empty() || p.members[g].is_empty() { None } else { Some(quiz::render_svg(&label_svg(&t[g], dark), W, LH)?) });
+        }
+        for k in 0..2 {
+            let s = &t[G + k];
+            bigs.push(if s.is_empty() { None } else { Some(quiz::render_svg(&big_svg(s), W, BH)?) });
+        }
+    }
+    // 写真（評価の大きさ）を絵の場所の大きさに（双一次）
+    let (pwi, phi) = (pw as usize, ph as usize);
+    let photo: Vec<f64> = (0..pwi * phi * 3)
+        .map(|j| {
+            let (q, c) = (j / 3, j % 3);
+            let (x, y) = ((q % pwi) as f64, (q / pwi) as f64);
+            let (u, v) = (((x + 0.5) / sc - 0.5).clamp(0.0, w - 1.0), ((y + 0.5) / sc - 0.5).clamp(0.0, h - 1.0));
+            let (x0, y0) = (u.floor() as usize, v.floor() as usize);
+            let (x1, y1) = ((x0 + 1).min(inp.w - 1), (y0 + 1).min(inp.h - 1));
+            let (fx, fy) = (u - x0 as f64, v - y0 as f64);
+            let at = |xx: usize, yy: usize| inp.photo[(yy * inp.w + xx) * 3 + c];
+            (at(x0, y0) * (1.0 - fx) + at(x1, y0) * fx) * (1.0 - fy) + (at(x0, y1) * (1.0 - fx) + at(x1, y1) * fx) * fy
+        })
+        .collect();
+    // 範囲・透明: 描いてはいけない画素（絵の場所の画素ごと）
+    let hide: Option<Vec<bool>> = inp.mask.iter().any(|m| !m).then(|| {
+        (0..pwi * phi)
+            .map(|q| {
+                let (x, y) = (((q % pwi) as f64 + 0.5) / sc, ((q / pwi) as f64 + 0.5) / sc);
+                !inp.mask[(y as usize).min(inp.h - 1) * inp.w + (x as usize).min(inp.w - 1)]
+            })
+            .collect()
+    });
+
+    let mut mov = MovWriter::new(out, W, H, total).map_err(|e| format!("部品箱: {e}"))?;
+    let mut bytes = vec![0u8; W * H * 3];
+    let mut buf = vec![0.0; W * H * 3];
+    let al = inp.alpha;
+    let to_screen = |i: usize, px: f64, py: f64, ang: f64, scale: f64| -> Vec<(f64, f64)> {
+        let (ca, sa) = (ang.cos(), ang.sin());
+        geo[i].1.iter().map(|q| (px + (q.0 * ca - q.1 * sa) * scale, py + (q.0 * sa + q.1 * ca) * scale)).collect()
+    };
+    for f in 0..total {
+        let t = warp(f as f64 / FPS, &p.stops, pause);
+        for q in buf.chunks_exact_mut(3) {
+            q.copy_from_slice(&PAGE);
+        }
+        // 絵: 下地と、着いた図形を描いた順に重ねる
+        let ba = ((t - 0.2) / 0.7).clamp(0.0, 1.0);
+        let su = ((t - p.t_sc) / SCATTER).clamp(0.0, 1.0);
+        rect(&mut buf, clip.0, clip.1, clip.2, clip.3, inp.base, ba);
+        if su > 0.0 {
+            // はじける: 下は下地から写真へ混ぜ、図形を外へずらしながら薄くする
+            for y in 0..phi {
+                for x in 0..pwi {
+                    let o = ((oy as usize + y) * W + ox as usize + x) * 3;
+                    for c in 0..3 {
+                        buf[o + c] = inp.base[c] * (1.0 - su) + photo[(y * pwi + x) * 3 + c] * su;
+                    }
+                }
+            }
+            if su < 1.0 {
+                let e = su * su;
+                let (ccx, ccy) = (w / 2.0, h / 2.0);
+                for i in 0..n {
+                    let (c, _, _) = &geo[i];
+                    let (mut ddx, mut ddy) = (c.0 - ccx, c.1 - ccy);
+                    let l = (ddx * ddx + ddy * ddy).sqrt().max(1e-6);
+                    ddx /= l;
+                    ddy /= l;
+                    let dist = 0.6 * h * (0.4 + 0.6 * rnd(i, 7)) * e;
+                    let ang = 0.6 * (rnd(i, 8) - 0.5) * 2.0 * e;
+                    let pts = to_screen(i, ox + (c.0 + ddx * dist) * sc, oy + (c.1 + ddy * dist) * sc, ang, sc);
+                    fill(&mut buf, &pts, col(i), al * (1.0 - su), Some(clip), 0.0);
+                }
+            }
+        } else {
+            for i in 0..n {
+                if t >= p.launch[i] + p.dur[i] {
+                    let (c, _, _) = &geo[i];
+                    let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc);
+                    fill(&mut buf, &pts, col(i), al, Some(clip), 0.0);
+                }
+            }
+        }
+        // 範囲・透明の外は描かない（画面の地の色）
+        if let Some(hd) = &hide {
+            for (q, &hh) in hd.iter().enumerate() {
+                if hh && su < 1.0 {
+                    let o = ((oy as usize + q / pwi) * W + ox as usize + q % pwi) * 3;
+                    buf[o..o + 3].copy_from_slice(&PAGE);
+                }
+            }
+        }
+        // 箱（横に滑って入れ替わる）とラベル
+        for g in 0..G {
+            if p.members[g].is_empty() {
+                continue;
+            }
+            let dx = if t < p.box_in[g] {
+                continue;
+            } else if t < p.box_in[g] + SLIDE {
+                W as f64 * (1.0 - ease_out((t - p.box_in[g]) / SLIDE))
+            } else if t < p.box_out[g] {
+                0.0
+            } else if t < p.box_out[g] + SLIDE {
+                -(W as f64) * ease((t - p.box_out[g]) / SLIDE)
+            } else {
+                continue;
+            };
+            let bcol = BOXES[boxc[g]].1;
+            rect(&mut buf, bx0 + dx, by0, bx1 + dx, by1, bcol, 1.0);
+            if let Some(Some(lab)) = labels.get(g) {
+                rect(&mut buf, bx0 + dx, ly, bx1 + dx, ly + LH as f64, bcol, 1.0);
+                blit(&mut buf, lab, W, dx, ly as usize, 1.0);
+            }
+            for &i in &p.members[g] {
+                if t >= p.launch[i] {
+                    continue;
+                }
+                let pop = 1.0 + 0.3 * (1.0 - ((p.launch[i] - t) / 0.4).clamp(0.0, 1.0));
+                let (cx, cy) = (bx0 + cell[i].0 + dx, by0 + cell[i].1);
+                // 箱の色に近い部品には、明るさの逆のふちを付ける
+                if cdist(col(i), bcol) < 120.0 {
+                    let k = 1.0 + 2.0 / (geo[i].2 * fitk[i] * pop).max(1.0);
+                    let edge = if lum(col(i)) < 128.0 { [245.0, 245.0, 245.0] } else { [20.0, 20.0, 24.0] };
+                    fill(&mut buf, &to_screen(i, cx, cy, 0.0, fitk[i] * pop * k), edge, 1.0, None, 1.0);
+                }
+                fill(&mut buf, &to_screen(i, cx, cy, 0.0, fitk[i] * pop), col(i), 1.0, None, 1.0);
+            }
+        }
+        // 飛んでいる図形（描いた順）。箱と飛び始めは不透明、着くにつれて作風の不透明度へ
+        for i in 0..n {
+            if t < p.launch[i] || t >= p.launch[i] + p.dur[i] {
+                continue;
+            }
+            let (c, _, _) = &geo[i];
+            let e = ease((t - p.launch[i]) / p.dur[i]);
+            let g = grp[i];
+            let _ = g;
+            let (sx, sy) = (bx0 + cell[i].0, by0 + cell[i].1);
+            let (ex, ey) = (ox + c.0 * sc, oy + c.1 * sc);
+            let (mx, my) = ((sx + ex) / 2.0 + (rnd(i, 1) - 0.5) * 200.0, sy.min(ey) - 100.0 - rnd(i, 2) * 120.0);
+            let u = 1.0 - e;
+            let (px, py) = (u * u * sx + 2.0 * u * e * mx + e * e * ex, u * u * sy + 2.0 * u * e * my + e * e * ey);
+            let scale = fitk[i] + (sc - fitk[i]) * e;
+            let ang = (1.0 - e) * (rnd(i, 3) - 0.5) * 2.0 * PI;
+            fill(&mut buf, &to_screen(i, px, py, ang, scale), col(i), 1.0 + (al - 1.0) * e, Some(clip), 1.0 - e);
+        }
+        // 大きな文字（しめの間・完成形）
+        let spans = [(p.t_gap, p.t_sc + 0.5), (p.t_sc + SCATTER * 0.6, p.end + 1.0)];
+        for (k, &(a0, a1)) in spans.iter().enumerate() {
+            if let Some(Some(o)) = bigs.get(k)
+                && t >= a0
+                && t <= a1
+            {
+                let fa = ((t - a0) / 0.25).min((a1 - t) / 0.25).clamp(0.0, 1.0);
+                blit(&mut buf, o, W, 0.0, ((by0 + by1) / 2.0) as usize - BH / 2, fa);
+            }
+        }
+        for (o, v) in bytes.iter_mut().zip(&buf) {
+            *o = v.round().clamp(0.0, 255.0) as u8;
+        }
+        mov.push(&bytes).map_err(|e| format!("部品箱: {e}"))?;
+    }
+    let out = mov.finish().map_err(|e| format!("部品箱: {e}"))?;
+    Ok((out, scenes(&grp, pause)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_and_timing() {
+        // 面積の境目でグループに分かれる
+        assert_eq!([5.0, 3.0, 1.0, 0.2, 0.05, 0.01].map(group), [0, 0, 1, 2, 3, 4]);
+        // 空のグループは箱を出さず、時刻は場面の順に増える
+        let grp = vec![0, 0, 2, 2, 2, 4];
+        let s = scenes(&grp, PAUSE);
+        assert_eq!(s.len(), 3 + 3);
+        assert!(s.windows(2).all(|w| w[0].start < w[1].start && w[0].start <= w[0].end));
+        // 場面はすき間なく続く（しめの間 → はじける → 完成形）。終わりは全体の長さ
+        let k = s.len();
+        assert!((s[k - 2].start - s[k - 3].end).abs() < 1e-9 && (s[k - 1].start - s[k - 2].end).abs() < 1e-9);
+        assert!((s[k - 1].end * FPS).ceil() as usize == frames(&grp, PAUSE));
+        // 止める所ごとにコマが増える（箱 3 つ・しめの間・完成形 = 5 か所）
+        assert_eq!(frames(&grp, 0.5) - frames(&grp, 0.0), 75);
+        // 止めている間は時刻が進まない
+        let p = plan(&grp);
+        let (s0, _) = p.stops[0];
+        assert_eq!(warp(s0 + 0.2, &p.stops, 0.5), s0);
+        assert!((warp(s0 + 0.7, &p.stops, 0.5) - (s0 + 0.2)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn polygons() {
+        use crate::fit::Ellipse;
+        let e = Geom::Ellipse(Ellipse { x: 10.0, y: 5.0, rx: 4.0, ry: 2.0, a: 0.0 });
+        let p = polygon(&e);
+        assert_eq!(p.len(), 24);
+        assert!((area(&p) - PI * 8.0).abs() < 1.0);
+        let t = Geom::Tri([(0.0, 0.0), (4.0, 0.0), (0.0, 3.0)]);
+        assert_eq!(area(&polygon(&t)), 6.0);
+    }
+}

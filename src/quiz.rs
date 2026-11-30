@@ -51,7 +51,7 @@ pub fn color_frames(scale: f64) -> usize {
 
 /// 文字を重ねる絵（RGBA。コマと同じ大きさ）
 pub struct Overlay {
-    px: Vec<[u8; 4]>,
+    pub px: Vec<[u8; 4]>,
 }
 
 /// 文字の中の XML の文字を置き換え、制御文字は空白にする
@@ -97,13 +97,17 @@ pub fn text_svg(text: &str, scr: &Screen) -> String {
 
 /// 文字の絵を sips で作る
 pub fn render_text(text: &str, scr: &Screen) -> Result<Overlay, String> {
-    let (fw, fh) = (scr.fw, scr.fh);
+    render_svg(&text_svg(text, scr), scr.fw, scr.fh)
+}
+
+/// SVG を sips で fw×fh の RGBA の絵にする（文字の絵。部品箱の動画でも使う）
+pub fn render_svg(svg_text: &str, fw: usize, fh: usize) -> Result<Overlay, String> {
     static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir();
     let svg = TempFile(dir.join(format!("kasane-text-{}-{n}.svg", std::process::id())));
     let bmp = TempFile(dir.join(format!("kasane-text-{}-{n}.bmp", std::process::id())));
-    std::fs::write(&svg.0, text_svg(text, scr)).map_err(|e| format!("{}: {e}", svg.0.display()))?;
+    std::fs::write(&svg.0, svg_text).map_err(|e| format!("{}: {e}", svg.0.display()))?;
     let out = std::process::Command::new("/usr/bin/sips")
         .args(["-s", "format", "bmp"])
         .arg(&svg.0)
