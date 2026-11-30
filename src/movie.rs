@@ -23,6 +23,8 @@ pub struct MovWriter<W: Write> {
     h: usize,
     total: usize,
     written: usize,
+    /// 画素のデータの始まり（ftyp と mdat の頭の後。mdat の大きさが 32 bit を超えるときは 64 bit の頭で 16 バイト）
+    start: u32,
 }
 
 fn atom(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
@@ -40,12 +42,18 @@ impl<W: Write> MovWriter<W> {
         let ftyp = atom(b"ftyp", &[b"qt  ".as_slice(), &0x2005_0300u32.to_be_bytes(), b"qt  "].concat());
         out.write_all(&ftyp)?;
         let data = (total * w * h * 3) as u64;
-        if data + 8 > u32::MAX as u64 {
-            return Err(std::io::Error::other("動画が大きすぎます"));
+        // mdat の大きさが 32 bit に収まらなければ、64 bit の大きさの頭（大きさ 1 + 8 バイトの大きさ）にする（GDR-ANIM-005）
+        let big = data + 8 > u32::MAX as u64;
+        if big {
+            out.write_all(&1u32.to_be_bytes())?;
+            out.write_all(b"mdat")?;
+            out.write_all(&(data + 16).to_be_bytes())?;
+        } else {
+            out.write_all(&((data + 8) as u32).to_be_bytes())?;
+            out.write_all(b"mdat")?;
         }
-        out.write_all(&((data + 8) as u32).to_be_bytes())?;
-        out.write_all(b"mdat")?;
-        Ok(MovWriter { out, w, h, total, written: 0 })
+        let start = 20 + if big { 16 } else { 8 };
+        Ok(MovWriter { out, w, h, total, written: 0, start })
     }
 
     /// コマを 1 つ書く（上の行から、RGB の順）
@@ -122,7 +130,7 @@ impl<W: Write> MovWriter<W> {
         let stts = atom(b"stts", &[vec![0u8; 4], be(1).to_vec(), be(n).to_vec(), be(1).to_vec()].concat());
         let stsc = atom(b"stsc", &[vec![0u8; 4], be(1).to_vec(), be(1).to_vec(), be(n).to_vec(), be(1).to_vec()].concat());
         let stsz = atom(b"stsz", &[vec![0u8; 4], be(w * h * 3).to_vec(), be(n).to_vec()].concat());
-        let stco = atom(b"stco", &[vec![0u8; 4], be(1).to_vec(), be(20 + 8).to_vec()].concat());
+        let stco = atom(b"stco", &[vec![0u8; 4], be(1).to_vec(), be(self.start).to_vec()].concat());
         let stbl = atom(b"stbl", &[stsd, stts, stsc, stsz, stco].concat());
         let minf = atom(b"minf", &[vmhd, hdlr(b"dhlr", b"alis"), dinf, stbl].concat());
         let mdia = atom(b"mdia", &[atom(b"mdhd", &mdhd), hdlr(b"mhlr", b"vide"), minf].concat());
