@@ -52,6 +52,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --anim FILE    層の動き（層の設定の move=blink・nod）の動画（6 秒。--layers と一緒に使う）
       --morph FILE --to B  入力の絵から B の絵へ、図形が動いて変わる動画（6 秒。B も同じ設定で描く）
       --quiz-from lines|shapes  クイズの始まり方（lines: 線画が描かれてから色が重なる ／ shapes: 既定）
+      --quiz-color-len 倍率     線画のクイズの、色が付いていく区間の長さ（0.5〜3。既定 1 = 6 秒）
       --title 文字   クイズの題（既定「これは何でしょう？」）
       --answer 文字  クイズの答え（最後に写真に重ねる）
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
@@ -98,6 +99,8 @@ struct Opt {
     no_paper: bool,
     /// クイズを線画から始める（GDR-ANIM-003）
     quiz_lines: bool,
+    /// 線画のクイズの色の区間の倍率（GDR-ANIM-004）
+    quiz_color_len: Option<f64>,
     paper: Option<([f64; 3], [f64; 3])>,
     morph: Option<String>,
     to: Option<String>,
@@ -258,6 +261,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         anim: None,
         no_paper: false,
         quiz_lines: false,
+        quiz_color_len: None,
         paper: None,
         morph: None,
         to: None,
@@ -328,6 +332,13 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             }
             "--movie" => o.movie = Some(it.next().ok_or("--movie に値がありません")?),
             "--quiz" => o.quiz = Some(it.next().ok_or("--quiz に値がありません")?),
+            "--quiz-color-len" => {
+                let v: f64 = num(&a, it.next())?;
+                if !(v.is_finite() && (0.5..=3.0).contains(&v)) {
+                    return Err("--quiz-color-len は 0.5〜3 です".into());
+                }
+                o.quiz_color_len = Some(v);
+            }
             "--quiz-from" => {
                 o.quiz_lines = match it.next().as_deref() {
                     Some("lines") => true,
@@ -514,6 +525,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     }
     if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() && o.anim.is_none() && o.morph.is_none() {
         return Err("--aspect は動画（--movie・--quiz・--camera・--anim・--morph）と一緒に使います".into());
+    }
+    if o.quiz_color_len.is_some() && !o.quiz_lines {
+        return Err("--quiz-color-len は --quiz-from lines と一緒に使います".into());
     }
     if o.quiz_lines && o.quiz.is_none() {
         return Err("--quiz-from は --quiz と一緒に使います".into());
@@ -990,8 +1004,9 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     let quiz_texts = match &o.quiz {
         None => None,
         Some(_) => {
-            if (quiz::total_frames(quiz::FLY_K) * screen.fw * screen.fh * 3) as u64 + 8 > u32::MAX as u64 {
-                return Err("--quiz: 動画が大きすぎます（-s を小さくしてください）".into());
+            let color = o.quiz_lines.then(|| quiz::color_frames(o.quiz_color_len.unwrap_or(1.0)));
+            if (quiz::total_frames(quiz::FLY_K, color) * screen.fw * screen.fh * 3) as u64 + 8 > u32::MAX as u64 {
+                return Err("--quiz: 動画が大きすぎます（-s を小さくするか、--quiz-color-len を下げてください）".into());
             }
             Some(quiz::Texts::render(o.title.as_deref().unwrap_or(quiz::DEFAULT_TITLE), o.answer.as_deref(), &screen)?)
         }
@@ -1089,7 +1104,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             h,
             seed: o.seed,
             scr: screen,
-            lines: lines.as_ref().map(|(lt, ls, p)| quiz::Lines { t: lt, shapes: ls, base: p }),
+            lines: lines.as_ref().map(|(lt, ls, p)| quiz::Lines { t: lt, shapes: ls, base: p, color: quiz::color_frames(o.quiz_color_len.unwrap_or(1.0)) }),
         };
         let res = std::fs::File::create(&qtmp.0)
             .map_err(|e| format!("{}: {e}", qtmp.0.display()))
@@ -1341,6 +1356,10 @@ mod tests {
         assert!(args("a b.svg --quiz q.mp4 --quiz-from lines").unwrap().quiz_lines);
         assert!(args("a b.svg --quiz-from lines").is_err());
         assert!(args("a b.svg --quiz q.mp4 --quiz-from dots").is_err());
+        assert_eq!(args("a b.svg --quiz q.mp4 --quiz-from lines --quiz-color-len 1.5").unwrap().quiz_color_len, Some(1.5));
+        assert!(args("a b.svg --quiz q.mp4 --quiz-color-len 1.5").is_err());
+        assert!(args("a b.svg --quiz q.mp4 --quiz-from lines --quiz-color-len nan").is_err());
+        assert!(args("a b.svg --quiz q.mp4 --quiz-from lines --quiz-color-len 4").is_err());
         assert_eq!(args("a b").unwrap().elong, 1.0);
         assert!(args("a b.svg --quiz q.mov").unwrap_err().contains(".mp4"));
         assert!(args("a b.svg --aspect 9:16").unwrap_err().contains("動画"));

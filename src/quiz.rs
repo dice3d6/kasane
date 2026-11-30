@@ -34,9 +34,19 @@ pub fn fly_frames(k: usize) -> usize {
     if k == 0 { 0 } else { (k - 1) * FLY_GAP + FLY_MOVE + 1 }
 }
 
-/// 流れ全体のコマの数（.mov に渡す数）
-pub fn total_frames(k: usize) -> usize {
-    TITLE + fly_frames(k) + REVEAL + HINT * HINTS.len() + SEIKAI + SCATTER + ANSWER
+/// 流れ全体のコマの数（.mov に渡す数）。color は線画から始めるときの色の区間のコマの数（GDR-ANIM-004。None は既定のクイズ）
+pub fn total_frames(k: usize, color: Option<usize>) -> usize {
+    TITLE + fly_frames(k) + reveal_frames(color) + HINT * HINTS.len() + SEIKAI + SCATTER + ANSWER
+}
+
+/// だんだん鮮明にする区間のコマの数
+pub fn reveal_frames(color: Option<usize>) -> usize {
+    color.map_or(REVEAL, |c| LINES_PART + c)
+}
+
+/// 線画のクイズの色の区間のコマの数（倍率 × 180。GDR-ANIM-004）
+pub fn color_frames(scale: f64) -> usize {
+    ((REVEAL - LINES_PART) as f64 * scale).round() as usize
 }
 
 /// 文字を重ねる絵（RGBA。コマと同じ大きさ）
@@ -185,6 +195,8 @@ pub struct Lines<'a> {
     pub t: &'a Target,
     pub shapes: &'a [Shape],
     pub base: &'a [f64],
+    /// 色の区間のコマの数（color_frames。GDR-ANIM-004）
+    pub color: usize,
 }
 
 /// 線画から始めるときの、線を描く区間（だんだん鮮明にする区間 REVEAL の初めの 1/3。残りが色の区間）
@@ -212,7 +224,9 @@ pub fn write<W: Write>(inp: &Input, texts: &Texts, out: W) -> std::io::Result<W>
     let k = fly.len();
     let last_fly = fly.last().map_or(0, |&i| i + 1);
     let scr = inp.scr;
-    let mut mov = MovWriter::new(out, scr.fw, scr.fh, total_frames(k))?;
+    let color = inp.lines.as_ref().map(|l| l.color);
+    let reveal = reveal_frames(color);
+    let mut mov = MovWriter::new(out, scr.fw, scr.fh, total_frames(k, color))?;
     let mut emit = |cur: &[f64], s: f64, text: Option<&Overlay>, times: usize| -> std::io::Result<()> {
         let g = gray(cur, s);
         let mut f = scr.render(&g);
@@ -273,8 +287,12 @@ pub fn write<W: Write>(inp: &Input, texts: &Texts, out: W) -> std::io::Result<W>
     let mut sse = sse0 + inp.shapes[..k0].iter().map(|s| s.delta).sum::<f64>();
     let (p_k, p_end) = (psnr(sse), psnr(sse0 + inp.shapes.iter().map(|s| s.delta).sum::<f64>()));
     let mut next = k0;
-    let hint_at: Vec<usize> = HINTS.iter().map(|&x| (x * REVEAL as f64).round() as usize).collect();
-    for j in 1..=REVEAL {
+    // ヒントの位置: 既定は HINTS の割合。線画から始めるときは線の区間の終わりと、色の区間の真ん中（切り捨て）
+    let hint_at: Vec<usize> = match color {
+        None => HINTS.iter().map(|&x| (x * REVEAL as f64).round() as usize).collect(),
+        Some(c) => vec![LINES_PART, LINES_PART + (c / 2).max(1)],
+    };
+    for j in 1..=reveal {
         if let Some(l) = &inp.lines {
             // 線画から始める（GDR-ANIM-003）: 初めの 1/3 は残りの線を置いた順に描き、残りの 2/3 で色が紙から出てきて線が薄れる
             let (fr, sv) = if j <= LINES_PART {
@@ -285,15 +303,15 @@ pub fn write<W: Write>(inp: &Input, texts: &Texts, out: W) -> std::io::Result<W>
                 }
                 (lcur.clone(), 0.0)
             } else {
-                let u = (j - LINES_PART) as f64 / (REVEAL - LINES_PART) as f64;
+                let u = (j - LINES_PART) as f64 / (reveal - LINES_PART) as f64;
                 let thr = p_k + (p_end - p_k) * u.powf(REVEAL_Q);
-                while next < inp.shapes.len() && (psnr(sse) < thr || j == REVEAL) {
+                while next < inp.shapes.len() && (psnr(sse) < thr || j == reveal) {
                     t.apply(&mut cur, &inp.shapes[next]);
                     sse += inp.shapes[next].delta;
                     next += 1;
                 }
                 // 色は白い紙から出てくる。線は掛け算で重ね、だんだん薄れる（最後のコマで消える）
-                let s = if j == REVEAL { 1.0 } else { u.powf(COLOR_EXP) };
+                let s = if j == reveal { 1.0 } else { u.powf(COLOR_EXP) };
                 let g = gray(&cur, s);
                 let a = (u / COLOR_IN).min(1.0);
                 let fade = 1.0 - u;
@@ -396,7 +414,11 @@ mod tests {
     fn frame_counts() {
         assert_eq!(fly_frames(0), 0);
         assert_eq!(fly_frames(30), 29 * FLY_GAP + FLY_MOVE + 1);
-        assert_eq!(total_frames(30), 45 + 103 + 270 + 90 + 45 + 45 + 45);
+        assert_eq!(total_frames(30, None), 45 + 103 + 270 + 90 + 45 + 45 + 45);
+        // 線画のクイズの色の区間（GDR-ANIM-004）: 倍率 1 は既定と同じ数、1.5 は 90 コマ増える
+        assert_eq!(total_frames(30, Some(color_frames(1.0))), total_frames(30, None));
+        assert_eq!(total_frames(30, Some(color_frames(1.5))), total_frames(30, None) + 90);
+        assert_eq!(color_frames(1.25), 225);
     }
 
     #[cfg(target_os = "macos")]
