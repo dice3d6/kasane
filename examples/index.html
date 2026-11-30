@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kasane の見本</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --fg: #1d1d1f; --muted: #6b6b70; --card: #ffffff; --line: #e2e0da;
+    --code-bg: #f0eee9; --accent: #c2473b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151517; --fg: #ececee; --muted: #9a9aa0; --card: #1f1f22; --line: #2e2e33; --code-bg: #26262a; --accent: #ef7a6c; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.7 -apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 20px; margin: 48px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  p.lead { color: var(--muted); margin: 0 0 24px; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+  .card img, .card video { display: block; width: 100%; height: auto; background: #000; }
+  .card .body { padding: 10px 12px 12px; }
+  .card h3 { font-size: 15px; margin: 0 0 6px; }
+  .meta { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+  pre { margin: 0; background: var(--code-bg); border-radius: 6px; padding: 8px 10px; overflow-x: auto; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .wide { grid-column: 1 / -1; }
+  .src { max-width: 520px; }
+  a { color: var(--accent); }
+  footer { margin-top: 56px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>kasane の見本</h1>
+  <p class="lead">1 枚の絵（<code>in_00.jpg</code>・1014×766）から、kasane で描いた SVG と動画です。時間は Apple M4 での目安。各コマンドは <code>examples/</code> で走らせたものです。</p>
+
+  <div class="card src">
+    <img src="in_00.jpg" alt="元の絵：水色の地に赤い撫子の花と細い茎が散る花柄" loading="lazy">
+    <div class="body"><h3>元の絵</h3><p class="meta">in_00.jpg</p></div>
+  </div>
+
+  <h2>図形を重ねて描く</h2>
+  <div class="grid">
+    <div class="card">
+      <img src="in_00/ellipse.svg" alt="楕円で描いた花柄" loading="lazy">
+      <div class="body"><h3>楕円（既定）</h3>
+        <pre>kasane in_00.jpg in_00/ellipse.svg -q low</pre>
+        <p class="meta">3 秒ほど・SVG 0.97MB</p></div>
+    </div>
+    <div class="card">
+      <img src="in_00/triangle.svg" alt="三角形で描いた花柄" loading="lazy">
+      <div class="body"><h3>三角形</h3>
+        <pre>kasane in_00.jpg in_00/triangle.svg -q low --shape triangle</pre>
+        <p class="meta">SVG 0.72MB</p></div>
+    </div>
+  </div>
+
+  <h2>作風（<code>--style</code>）</h2>
+  <div class="grid">
+    <div class="card"><img src="in_00/style_poster.svg" alt="ポスター風" loading="lazy"><div class="body"><h3>poster</h3><pre>kasane in_00.jpg in_00/style_poster.svg --style poster</pre><p class="meta">SVG 378KB</p></div></div>
+    <div class="card"><img src="in_00/style_lowpoly.svg" alt="ローポリ風" loading="lazy"><div class="body"><h3>lowpoly</h3><pre>kasane in_00.jpg in_00/style_lowpoly.svg --style lowpoly</pre><p class="meta">SVG 29KB</p></div></div>
+    <div class="card"><img src="in_00/style_mosaic.svg" alt="モザイク風" loading="lazy"><div class="body"><h3>mosaic</h3><pre>kasane in_00.jpg in_00/style_mosaic.svg --style mosaic</pre><p class="meta">SVG 51KB</p></div></div>
+    <div class="card"><img src="in_00/style_watercolor.svg" alt="水彩風" loading="lazy"><div class="body"><h3>watercolor</h3><pre>kasane in_00.jpg in_00/style_watercolor.svg --style watercolor</pre><p class="meta">SVG 34KB</p></div></div>
+    <div class="card"><img src="in_00/style_pointillism.svg" alt="点描" loading="lazy"><div class="body"><h3>pointillism</h3><pre>kasane in_00.jpg in_00/style_pointillism.svg --style pointillism</pre><p class="meta">SVG 508KB</p></div></div>
+    <div class="card"><img src="in_00/style_stainedglass.svg" alt="ステンドグラス風" loading="lazy"><div class="body"><h3>stainedglass</h3><pre>kasane in_00.jpg in_00/style_stainedglass.svg --style stainedglass</pre><p class="meta">SVG 39KB</p></div></div>
+    <div class="card"><img src="in_00/style_pixelart.svg" alt="ピクセルアート" loading="lazy"><div class="body"><h3>pixelart</h3><pre>kasane in_00.jpg in_00/style_pixelart.svg --style pixelart</pre><p class="meta">SVG 154KB</p></div></div>
+    <div class="card"><img src="in_00/style_sketch.svg" alt="線画" loading="lazy"><div class="body"><h3>sketch</h3><pre>kasane in_00.jpg in_00/style_sketch.svg --style sketch</pre><p class="meta">SVG 241KB</p></div></div>
+  </div>
+
+  <h2>動画</h2>
+  <div class="grid">
+    <div class="card">
+      <video src="in_00/movie.mp4" controls muted playsinline preload="metadata"></video>
+      <div class="body"><h3>制作の過程（<code>--movie</code>）</h3>
+        <pre>kasane in_00.jpg in_00/movie.svg -q low --movie in_00/movie.mp4</pre>
+        <p class="meta">11 秒ほど</p></div>
+    </div>
+    <div class="card">
+      <video src="in_00/quiz.mp4" controls muted playsinline preload="metadata"></video>
+      <div class="body"><h3>クイズ（<code>--quiz</code>）</h3>
+        <pre>kasane in_00.jpg in_00/quiz.svg -q low \
+  --quiz in_00/quiz.mp4 \
+  --title "これは何の柄でしょう？" \
+  --answer "撫子（なでしこ）の花柄"</pre>
+        <p class="meta">21 秒ほど</p></div>
+    </div>
+    <div class="card wide">
+      <video src="in_00/parts.mp4" controls muted playsinline preload="metadata"></video>
+      <div class="body"><h3>部品箱（<code>--parts</code>・雪崩・横長）</h3>
+        <pre>kasane in_00.jpg in_00/parts.svg --style mosaic -n 2000 \
+  --parts in_00/parts.mp4 --parts-avalanche --aspect 16:9</pre>
+        <p class="meta">53 秒ほど・場面の時刻は <a href="in_00/parts.txt">parts.txt</a></p></div>
+    </div>
+    <div class="card wide">
+      <video src="in_00/parts_reverse.mp4" controls muted playsinline preload="metadata"></video>
+      <div class="body"><h3>部品箱の逆向き（<code>--parts-reverse</code>・横長）</h3>
+        <pre>kasane in_00.jpg in_00/reverse.svg --style mosaic -n 2000 \
+  --parts in_00/parts_reverse.mp4 --parts-reverse --aspect 16:9</pre>
+        <p class="meta">49 秒ほど・場面の時刻は <a href="in_00/parts_reverse.txt">parts_reverse.txt</a></p></div>
+    </div>
+  </div>
+
+  <footer>動画は見本の大きさを抑えるため、kasane の出力を H.264（CRF 28）で圧縮し直しています。</footer>
+</main>
+</body>
+</html>
