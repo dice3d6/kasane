@@ -45,6 +45,9 @@ const LEAVE: f64 = 0.6;
 const GAP: f64 = 1.2;
 const SCATTER: f64 = 2.4;
 const HOLD: f64 = 4.0;
+/// 完成形で写真が画面いっぱいに広がる時間・切り抜いてよい割合（GDR-ANIM-011）
+const ZOOM: f64 = 0.8;
+const CROP_MAX: f64 = 0.25;
 /// 雪崩（GDR-ANIM-008）: 1 つの雪崩の長さ・位置に比例する部分・揺らし・次の雪崩までの間（長さに対する比）
 const AV_LEN: f64 = 8.0;
 const AV_SPREAD: f64 = 0.85;
@@ -237,6 +240,8 @@ pub struct Input<'a> {
     pub avalanche: bool,
     /// 横長（1280×720。GDR-ANIM-010）
     pub landscape: bool,
+    /// 完成形を答えの文字なしで画面いっぱいの写真にする（文言 quiz。GDR-ANIM-011）
+    pub full_finale: bool,
 }
 
 /// 場面の区切り（名前・始まり・終わり。止めた分を含む実際の時刻）
@@ -462,6 +467,40 @@ fn layout(iw: usize, ih: usize, landscape: bool) -> Layout {
     }
 }
 
+/// 完成形の写真の四角（左・上・幅・高さ）: 画面を覆う倍率と、収める倍率で切ってよい割合まで広げた倍率の小さいほう（GDR-ANIM-011。境目で飛ばない）
+fn full_rect(w: f64, h: f64, sw: f64, sh: f64) -> (f64, f64, f64, f64) {
+    let s = (sw / w).max(sh / h).min((sw / w).min(sh / h) / (1.0 - CROP_MAX));
+    let (fw, fh) = (w * s, h * s);
+    ((sw - fw) / 2.0, (sh - fh) / 2.0, fw, fh)
+}
+
+/// 画面を覆う大きさの写真をぼかして 0.6 倍に暗くした絵（movie のぼかしと同じ作り）
+fn blurred_bg(photo: &[f64], w: usize, h: usize, sw: usize, sh: usize) -> Vec<f64> {
+    let (mw, mh) = (sw.div_ceil(8), sh.div_ceil(8));
+    let s = (sw as f64 / w as f64).max(sh as f64 / h as f64);
+    let mut small = vec![0.0; mw * mh * 3];
+    for y in 0..mh {
+        for x in 0..mw {
+            let (u, v) = (((x * 8 + 4) as f64 - sw as f64 / 2.0) / s + w as f64 / 2.0 - 0.5, ((y * 8 + 4) as f64 - sh as f64 / 2.0) / s + h as f64 / 2.0 - 0.5);
+            small[(y * mw + x) * 3..(y * mw + x) * 3 + 3].copy_from_slice(&crate::movie::bilinear(photo, w, h, u, v));
+        }
+    }
+    let rad = ((0.04 * sw.min(sh) as f64) / 8.0).round().max(1.0) as i64;
+    for _ in 0..3 {
+        small = crate::movie::box_blur(&small, mw, mh, rad);
+    }
+    let mut out = vec![0.0; sw * sh * 3];
+    for y in 0..sh {
+        for x in 0..sw {
+            let c = crate::movie::bilinear(&small, mw, mh, (x as f64 + 0.5) / 8.0 - 0.5, (y as f64 + 0.5) / 8.0 - 0.5);
+            for k in 0..3 {
+                out[(y * sw + x) * 3 + k] = c[k] * 0.6;
+            }
+        }
+    }
+    out
+}
+
 /// 部品箱の動画のコマを .mov に書く。区切りの時刻の表を返す
 pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String> {
     let n = inp.shapes.len();
@@ -573,7 +612,8 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
         }
         for k in 0..2 {
             let s = &t[G + k];
-            bigs.push(if s.is_empty() { None } else { Some(quiz::render_svg(&big_svg(s, txw), txw, BH)?) });
+            // 全画面の完成形では答えの文字を出さない（GDR-ANIM-011）
+            bigs.push(if s.is_empty() || (k == 1 && inp.full_finale) { None } else { Some(quiz::render_svg(&big_svg(s, txw), txw, BH)?) });
         }
     }
     // 写真（評価の大きさ）を絵の場所の大きさに（双一次）
@@ -600,6 +640,9 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
             .collect()
     });
 
+    // 完成形の全画面（GDR-ANIM-011）: ぼかした背景と、写真の目標の四角
+    let finale = inp.full_finale.then(|| (blurred_bg(inp.photo, inp.w, inp.h, sw, sh), full_rect(w, h, sw as f64, sh as f64)));
+    let t_full = p.t_sc + SCATTER;
     let mut mov = MovWriter::new(out, sw, sh, total).map_err(|e| format!("部品箱: {e}"))?;
     let mut bytes = vec![0u8; sw * sh * 3];
     let mut buf = vec![0.0; sw * sh * 3];
@@ -757,6 +800,28 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
                 blit(&mut buf, dim, o, txw, tx, (((by0 + by1) / 2.0) as usize - BH / 2) as f64, fa);
             }
         }
+        // 完成形: 写真が絵の場所から画面いっぱいへ広がり、背景はぼかした写真へ移る（GDR-ANIM-011）
+        if let Some((bg, (fx, fy, fw, fh))) = &finale
+            && t > t_full
+        {
+            let u = ease(((t - t_full) / ZOOM).clamp(0.0, 1.0));
+            let (rx, ry) = (ox + (fx - ox) * u, oy + (fy - oy) * u);
+            let (rw, rh) = (pw + (fw - pw) * u, ph + (fh - ph) * u);
+            for y in 0..sh {
+                for x in 0..sw {
+                    let o = (y * sw + x) * 3;
+                    let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+                    if px >= rx && px < rx + rw && py >= ry && py < ry + rh {
+                        let c = crate::movie::bilinear(inp.photo, inp.w, inp.h, (px - rx) / rw * w - 0.5, (py - ry) / rh * h - 0.5);
+                        buf[o..o + 3].copy_from_slice(&c);
+                    } else {
+                        for k in 0..3 {
+                            buf[o + k] = buf[o + k] * (1.0 - u) + bg[o + k] * u;
+                        }
+                    }
+                }
+            }
+        }
         for (o, v) in bytes.iter_mut().zip(&buf) {
             *o = v.round().clamp(0.0, 255.0) as u8;
         }
@@ -817,6 +882,21 @@ mod tests {
         let s = scenes(&grp, PAUSE, true);
         assert!(s.iter().any(|x| x.name.starts_with("雪崩 3")) && s.iter().all(|x| x.start.is_finite() && x.end >= x.start));
         assert_eq!((s.last().unwrap().end * FPS).ceil() as usize, frames(&grp, PAUSE, true));
+    }
+
+    #[test]
+    fn full_rects() {
+        // 比が同じなら画面と一致、近ければ覆う（はみ出す）、遠ければ収まる（GDR-ANIM-011）
+        let r = full_rect(800.0, 450.0, 1280.0, 720.0);
+        assert!((r.0).abs() < 1e-9 && (r.2 - 1280.0).abs() < 1e-9 && (r.3 - 720.0).abs() < 1e-9);
+        let r = full_rect(800.0, 500.0, 1280.0, 720.0);
+        assert!(r.2 >= 1280.0 - 1e-9 && r.3 >= 720.0 - 1e-9);
+        // 遠い比は、幅で収める倍率の 1 / 0.75 まで広げ（左右を 12.5% ずつ切る）、上下はぼかしで埋める
+        let r = full_rect(800.0, 448.0, 720.0, 1280.0);
+        assert!((r.2 - 960.0).abs() < 1e-9 && r.3 < 1280.0 && r.1 > 0.0);
+        // 4:3 を 16:9 に: 境目で倍率が連続（1 画素違いで大きく変わらない）
+        let (a, b) = (full_rect(800.0, 599.0, 1280.0, 720.0), full_rect(800.0, 601.0, 1280.0, 720.0));
+        assert!((a.2 - b.2).abs() < 5.0);
     }
 
     #[test]

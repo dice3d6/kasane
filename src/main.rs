@@ -54,7 +54,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --anim FILE    層の動き（層の設定の move=blink・nod）の動画（6 秒。--layers と一緒に使う）
       --morph FILE --to B  入力の絵から B の絵へ、図形が動いて変わる動画（6 秒。B も同じ設定で描く）
       --parts FILE   部品箱から図形を運んで絵を完成させる動画（720×1280・75 秒ほど。図形 3000 枚まで）
-      --parts-texts 文言,…|quiz  部品箱の動画の文言（箱 1〜5・しめの間・完成形の 7 つ。quiz で基本の組・完成形は --answer）
+      --parts-texts 文言,…|quiz  部品箱の動画の文言（箱 1〜5・しめの間・完成形の 7 つ。quiz で基本の組。quiz の完成形は文字なしで写真を画面いっぱいに）
       --parts-pause 秒  部品箱の動画で場面ごとに止める長さ（既定 0.5）
       --parts-avalanche  部品箱の動画で、大の箱の後に残りの部品をまとめ、中・小・極小の 3 つの雪崩を重ねて運ぶ
                     （--parts-texts quiz のときは既定。--no-parts-avalanche で雪崩なし）
@@ -1204,6 +1204,9 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     }
     if let Some(mp4) = &o.parts {
         // 部品箱の動画（GDR-ANIM-005・006）
+        if o.answer.is_some() && o.quiz.is_none() && o.parts_texts.as_deref() == Some("quiz") {
+            eprintln!("--answer は部品箱の動画では使いません（最後は文字なしで写真を画面いっぱいに見せます。GDR-ANIM-011）");
+        }
         let texts = o.parts_texts.as_ref().map(|t| {
             let v: Vec<String> = if t == "quiz" {
                 parts::QUIZ_TEXTS.iter().map(|s| s.to_string()).chain(std::iter::once(o.answer.clone().unwrap_or_default())).collect()
@@ -1213,7 +1216,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             std::array::from_fn(|i| v[i].clone())
         });
         let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
-        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)) };
+        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_texts.as_deref() == Some("quiz") };
         let ptmp = movie::temp_path("parts");
         let scenes = std::fs::File::create(&ptmp.0)
             .map_err(|e| format!("{}: {e}", ptmp.0.display()))

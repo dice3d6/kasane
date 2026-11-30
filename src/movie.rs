@@ -254,7 +254,7 @@ impl Screen {
     }
 }
 
-fn box_blur(px: &[f64], w: usize, h: usize, r: i64) -> Vec<f64> {
+pub fn box_blur(px: &[f64], w: usize, h: usize, r: i64) -> Vec<f64> {
     let pass = |src: &[f64], horiz: bool| {
         let mut out = vec![0.0; src.len()];
         for y in 0..h {
