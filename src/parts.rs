@@ -58,6 +58,10 @@ const ZOOM: f64 = 0.8;
 const R_PHOTO: f64 = 1.5;
 const R_END: f64 = 1.0;
 const R_HOLD: f64 = 1.8;
+/// 題（GDR-ANIM-015）: 縦長で絵の上に空ける帯の高さ・文字の大きさの上限・出す余白の高さの下限
+const TITLE_BAND: f64 = 72.0;
+const TITLE_FS: f64 = 56.0;
+const TITLE_MIN: f64 = 40.0;
 const CROP_MAX: f64 = 0.25;
 /// 雪崩（GDR-ANIM-008）: 1 つの雪崩の長さ・位置に比例する部分・揺らし・次の雪崩までの間（長さに対する比）
 const AV_LEN: f64 = 8.0;
@@ -257,6 +261,8 @@ pub struct Input<'a> {
     pub hi: Option<(&'a [f64], usize, usize)>,
     /// 逆向きの型（GDR-ANIM-014）
     pub reverse: bool,
+    /// 題（上の行と下の行。GDR-ANIM-015）
+    pub title: Option<(String, Option<String>)>,
 }
 
 /// 場面の区切り（名前・始まり・終わり。止めた分を含む実際の時刻）
@@ -486,6 +492,38 @@ fn big_svg(text: &str, w: usize) -> String {
     )
 }
 
+/// 題の文字の絵（白の太字・影付き。幅 w × 高さ h の真ん中）
+fn title_svg(text: &str, w: usize, h: usize) -> String {
+    let units: f64 = text.chars().map(|c| if c.is_ascii() { 0.6 } else { 1.0 }).sum::<f64>().max(1.0);
+    let fs = TITLE_FS.min(h as f64 * 0.6).min(w as f64 * 0.9 / units);
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><text x="{}" y="{:.1}" font-family="Hiragino Sans" font-weight="700" font-size="{fs:.1}" fill="#000000" fill-opacity="0.5" text-anchor="middle">{}</text><text x="{}" y="{:.1}" font-family="Hiragino Sans" font-weight="700" font-size="{fs:.1}" fill="#ffffff" text-anchor="middle">{}</text></svg>"##,
+        w as f64 / 2.0 + 2.0,
+        h as f64 / 2.0 + fs * 0.35 + 2.0,
+        quiz::esc_text(text),
+        w as f64 / 2.0,
+        h as f64 / 2.0 + fs * 0.35,
+        quiz::esc_text(text)
+    )
+}
+
+/// 題の置き場所（左・上・幅・高さ）と文言: 横長は絵の上下の余白（狭い行は出さない）、縦長は絵の上の帯に 1 行（GDR-ANIM-015）
+fn title_places(l: &Layout, landscape: bool, t: &(String, Option<String>)) -> Vec<(usize, usize, usize, usize, String)> {
+    let (sw, sh) = l.dim;
+    if landscape {
+        // 上下の余白の小さいほうで 2 行まとめて決める（丸めで上下が 1 画素ずれても片方だけにならない。レビュー A-1）
+        if l.oy.min(sh as f64 - l.oy - l.ph) < TITLE_MIN {
+            return Vec::new();
+        }
+        let rows = [(0.0, l.oy, t.0.clone()), (l.oy + l.ph, sh as f64, t.1.clone().unwrap_or_default())];
+        rows.into_iter().filter(|r| !r.2.is_empty()).map(|(y0, y1, s)| (l.ox as usize, y0 as usize, l.pw as usize, (y1 - y0) as usize, s)).collect()
+    } else {
+        let s = [t.0.as_str(), t.1.as_deref().unwrap_or("")].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join("　");
+        let _ = sh;
+        vec![(0, 28, sw, TITLE_BAND as usize, s)]
+    }
+}
+
 /// 図形をグループに分ける（面積は評価の絵の面積に対する %）
 /// 置いた図形が FINE_FROM を超える数のときは、極小のうち面積 FINE_TH 未満を超極小（6 つ目）に分ける（GDR-ANIM-012）
 fn fine_group(pct: f64, fine: bool) -> usize {
@@ -525,7 +563,7 @@ struct Layout {
 const LAND_PIC_W: f64 = 800.0;
 
 /// 縦長（720×1280）: 絵は上の枠（672×850）、その下にラベルの帯と箱。横長（1280×720）: 絵は左の枠（最大 800×672）、絵の右の残りにラベルの帯と箱
-fn layout(iw: usize, ih: usize, landscape: bool) -> Layout {
+fn layout(iw: usize, ih: usize, landscape: bool, title: bool) -> Layout {
     let (w, h) = (iw as f64, ih as f64);
     if landscape {
         // 絵は左に寄せて最大 800×672、箱は絵の右の残り全部（レビュー A-1）
@@ -538,9 +576,11 @@ fn layout(iw: usize, ih: usize, landscape: bool) -> Layout {
         let ly = 24.0;
         Layout { dim: (sw, sh), sc, pw, ph, ox, oy, ly, bx0, by0: ly + LH as f64 + 6.0, bx1, by1: sh as f64 - 24.0, tx: bx0, tw: (bx1 - bx0) as usize }
     } else {
-        let sc = (672.0 / w).min(850.0 / h);
+        // 題があれば、絵の上に題の帯を空けて枠を下げる（GDR-ANIM-015）
+        let tb = if title { TITLE_BAND } else { 0.0 };
+        let sc = (672.0 / w).min((850.0 - tb) / h);
         let (pw, ph) = ((w * sc).round(), (h * sc).round());
-        let (ox, oy) = (((W as f64 - pw) / 2.0).round(), 28.0);
+        let (ox, oy) = (((W as f64 - pw) / 2.0).round(), 28.0 + tb);
         let ly = oy + ph + 10.0;
         Layout { dim: (W, H), sc, pw, ph, ox, oy, ly, bx0: 24.0, by0: ly + LH as f64 + 6.0, bx1: W as f64 - 24.0, by1: H as f64 - 24.0, tx: 0.0, tw: W }
     }
@@ -635,7 +675,7 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
     let pause = inp.pause;
     let total = if inp.reverse { frames_rev(&grp, pause, inp.avalanche) } else { frames(&grp, pause, inp.avalanche) };
     let rv = rev(&p);
-    let lay = layout(inp.w, inp.h, inp.landscape);
+    let lay = layout(inp.w, inp.h, inp.landscape, inp.title.is_some());
     let Layout { dim, sc, pw, ph, ox, oy, ly, bx0, by0, bx1, by1, tx, tw: txw } = lay;
     let (sw, sh) = dim;
     let clip = (ox, oy, ox + pw, oy + ph);
@@ -738,6 +778,17 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
             let s = &t[SEAT_GAP + k];
             // 全画面の完成形では答えの文字を出さない（GDR-ANIM-011）
             bigs.push(if s.is_empty() || (k == 1 && inp.full_finale) { None } else { Some(quiz::render_svg(&big_svg(s, txw), txw, BH)?) });
+        }
+    }
+    // 題の文字の絵（GDR-ANIM-015）
+    let mut titles: Vec<(Overlay, usize, usize, usize)> = Vec::new();
+    if let Some(tt) = &inp.title {
+        let places = title_places(&lay, inp.landscape, tt);
+        if places.is_empty() {
+            eprintln!("--title: 絵の上下の余白が狭いので、題は出しません（横長で、絵が縦に長いとき。GDR-ANIM-015）");
+        }
+        for (x, y, tw2, th2, s) in places {
+            titles.push((quiz::render_svg(&title_svg(&s, tw2, th2), tw2, th2)?, x, y, tw2));
         }
     }
     // 写真（評価の大きさ）を絵の場所の大きさに（双一次）
@@ -924,6 +975,15 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
             let ang = (1.0 - e) * (rnd(i, 3) - 0.5) * 2.0 * PI;
             fill(&mut buf, dim, &to_screen(i, px, py, ang, scale), col(i), 1.0 + (al - 1.0) * e, Some(clip), 1.0 - e);
         }
+        // 題: 0.3〜0.8 秒で現れ、しめの間の 0.5 秒前から消える（GDR-ANIM-015）
+        if !titles.is_empty() {
+            let fa = ((t - 0.3) / 0.5).clamp(0.0, 1.0).min(((p.t_gap - t) / 0.5).clamp(0.0, 1.0));
+            if fa > 0.0 {
+                for (o, x, y, tw2) in &titles {
+                    blit(&mut buf, dim, o, *tw2, *x as f64, *y as f64, fa);
+                }
+            }
+        }
         // 大きな文字（しめの間・完成形）
         let spans = [(p.t_gap, p.t_sc + 0.5), (p.t_sc + SCATTER * 0.6, p.end + 1.0)];
         for (k, &(a0, a1)) in spans.iter().enumerate() {
@@ -1089,11 +1149,31 @@ mod tests {
     }
 
     #[test]
+    fn title_layouts() {
+        // 題: 縦長は帯の分だけ絵が下がって画面に収まる・横長は配置が同じで上下の余白に置く（GDR-ANIM-015）
+        let (a, b) = (layout(445, 800, false, false), layout(445, 800, false, true));
+        assert!(b.oy >= a.oy + TITLE_BAND - 1e-9 && b.ly + LH as f64 <= b.by0 && b.ph < a.ph);
+        let (c, d) = (layout(800, 448, true, false), layout(800, 448, true, true));
+        assert_eq!((c.ox, c.oy, c.pw, c.ph), (d.ox, d.oy, d.pw, d.ph));
+        let t = ("何の絵でしょう？".to_string(), Some("当ててみて".to_string()));
+        let v = title_places(&d, true, &t);
+        assert_eq!(v.len(), 2);
+        assert!(v[0].1 + v[0].3 <= d.oy as usize && v[1].1 >= (d.oy + d.ph) as usize);
+        let v = title_places(&b, false, &t);
+        assert_eq!(v.len(), 1);
+        assert!(v[0].4.contains("　") && v[0].1 + v[0].3 <= b.oy as usize);
+        // 横長で縦に長い絵は余白が狭く、2 行とも出さない。片方が空の行は出さない
+        assert!(title_places(&layout(600, 600, true, true), true, &t).is_empty());
+        assert_eq!(title_places(&d, true, &(String::new(), Some("下".into()))).len(), 1);
+        assert_eq!(title_places(&b, false, &(String::new(), Some("下".into())))[0].4, "下");
+    }
+
+    #[test]
     fn layouts() {
         // 横長・縦長とも、絵・ラベル・箱が画面に収まり、横長の絵は左の枠・箱は右の列（GDR-ANIM-010）
         for &(w, h) in &[(800, 448), (448, 800), (600, 600)] {
             for land in [false, true] {
-                let l = layout(w, h, land);
+                let l = layout(w, h, land, false);
                 let (sw, sh) = (l.dim.0 as f64, l.dim.1 as f64);
                 assert!(l.ox >= 0.0 && l.oy >= 0.0 && l.ox + l.pw <= sw && l.oy + l.ph <= sh);
                 assert!(l.bx0 < l.bx1 && l.by0 < l.by1 && l.bx1 <= sw && l.by1 <= sh && l.ly >= 0.0);

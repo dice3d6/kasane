@@ -61,7 +61,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
                     （--parts-texts quiz のときは既定。--no-parts-avalanche で雪崩なし）
       --quiz-from lines|shapes  クイズの始まり方（lines: 線画が描かれてから色が重なる ／ shapes: 既定）
       --quiz-color-len 倍率     線画のクイズの、色が付いていく区間の長さ（0.5〜3。既定 1 = 6 秒）
-      --title 文字   クイズの題（既定「これは何でしょう？」）
+      --title 文字   クイズの題（既定「これは何でしょう？」）。部品箱の動画では絵のまわりの余白に出す（「上の行|下の行」で 2 行）
       --answer 文字  クイズの答え（最後に写真に重ねる）
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
       --colors N     絵から N 色（2〜64）を選び、図形の色をその中から選ぶ
@@ -625,8 +625,16 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     {
         return Err(format!("--parts-texts は {} 個の文言をカンマで並べます（箱 1〜5・しめの間・完成形。空なら出さない）か quiz です（今は {} 個）", parts::SEATS, t.split(',').count()));
     }
-    if o.title.is_some() && o.quiz.is_none() {
-        return Err("--title は --quiz と一緒に使います".into());
+    if o.title.is_some() && o.quiz.is_none() && o.parts.is_none() {
+        return Err("--title は --quiz か --parts と一緒に使います".into());
+    }
+    if let Some(t) = &o.title
+        && (t.split('|').all(|x| x.trim().is_empty()) || t.matches('|').count() > 1)
+    {
+        return Err("--title は空にできません。2 行にするときは「上の行|下の行」（| は 1 つ）です".into());
+    }
+    if o.title.is_some() && o.parts_reverse && o.quiz.is_none() {
+        return Err("--parts-reverse は文言なしです（--title とは一緒に使えません）".into());
     }
     if o.answer.is_some() && o.quiz.is_none() && o.parts_texts.as_deref() != Some("quiz") {
         return Err("--answer は --quiz か --parts-texts quiz と一緒に使います".into());
@@ -1112,7 +1120,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             if (quiz::total_frames(quiz::FLY_K, color) * screen.fw * screen.fh * 3) as u64 + 8 > u32::MAX as u64 {
                 return Err("--quiz: 動画が大きすぎます（-s を小さくするか、--quiz-color-len を下げてください）".into());
             }
-            Some(quiz::Texts::render(o.title.as_deref().unwrap_or(quiz::DEFAULT_TITLE), o.answer.as_deref(), &screen)?)
+            Some(quiz::Texts::render(&o.title.as_deref().unwrap_or(quiz::DEFAULT_TITLE).split('|').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>().join("　"), o.answer.as_deref(), &screen)?)
         }
     };
     let base = cur.clone();
@@ -1230,7 +1238,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             std::array::from_fn(|i| v[i].clone())
         });
         let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
-        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_texts.as_deref() == Some("quiz"), hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse };
+        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_texts.as_deref() == Some("quiz"), hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) } };
         let ptmp = movie::temp_path("parts");
         let scenes = std::fs::File::create(&ptmp.0)
             .map_err(|e| format!("{}: {e}", ptmp.0.display()))
@@ -1531,6 +1539,13 @@ mod tests {
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-reverse --parts-texts quiz").is_err());
         assert!(args("a b.svg -n 2000 --parts-reverse").is_err());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-reverse --aspect 16:9").is_ok());
+        // 題（GDR-ANIM-015）: --parts でも使える・逆向きとは誤り
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --title 上|下").is_ok());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-reverse --title 上").is_err());
+        assert!(args("a b.svg --title 上").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --title |").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --title 上|中|下").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --quiz q.mp4 --parts-reverse --title 上").is_ok());
         // 部品箱の画面の比（GDR-ANIM-010）
         assert!(args("a b.svg -n 2000 --parts p.mp4 --aspect 16:9").is_ok());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --aspect 9:16").is_ok());
