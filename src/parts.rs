@@ -54,6 +54,10 @@ const SCATTER: f64 = 2.4;
 const HOLD: f64 = 4.0;
 /// 完成形で写真が画面いっぱいに広がる時間・切り抜いてよい割合（GDR-ANIM-011）
 const ZOOM: f64 = 0.8;
+/// 逆向きの型（GDR-ANIM-014）: 始めに写真を見せる長さ・終わる所（今の型の時刻。下地が残っている）・終わりに止める長さ
+const R_PHOTO: f64 = 1.5;
+const R_END: f64 = 1.0;
+const R_HOLD: f64 = 1.8;
 const CROP_MAX: f64 = 0.25;
 /// 雪崩（GDR-ANIM-008）: 1 つの雪崩の長さ・位置に比例する部分・揺らし・次の雪崩までの間（長さに対する比）
 const AV_LEN: f64 = 8.0;
@@ -251,6 +255,8 @@ pub struct Input<'a> {
     pub full_finale: bool,
     /// 元の解像度の写真（RGB を並べたもの・幅・高さ）。あれば全画面の完成形に使う（GDR-ANIM-013）
     pub hi: Option<(&'a [f64], usize, usize)>,
+    /// 逆向きの型（GDR-ANIM-014）
+    pub reverse: bool,
 }
 
 /// 場面の区切り（名前・始まり・終わり。止めた分を含む実際の時刻）
@@ -368,6 +374,58 @@ pub fn frames(groups: &[usize], pause: f64, avalanche: bool) -> usize {
     let z = vec![0.0; groups.len()];
     let p = plan(groups, avalanche.then_some(&z[..]));
     ((p.end + pause * p.stops.len() as f64) * FPS).ceil() as usize
+}
+
+/// 逆向きの型（GDR-ANIM-014）: 今の型の時刻を後ろから辿る。A は始まり（今の型の時刻）、τ = A − t。止めるのは描いた絵になった所だけ
+struct Rev {
+    a: f64,
+    end: f64,
+    stops: Vec<(f64, usize)>,
+}
+
+fn rev(p: &Plan) -> Rev {
+    let a = p.t_sc + SCATTER + R_PHOTO;
+    Rev { a, end: a - R_END, stops: vec![(a - p.t_sc, 0)] }
+}
+
+/// 逆向きの型のコマの数
+pub fn frames_rev(groups: &[usize], pause: f64, avalanche: bool) -> usize {
+    let z = vec![0.0; groups.len()];
+    let p = plan(groups, avalanche.then_some(&z[..]));
+    let v = rev(&p);
+    ((v.end + pause * v.stops.len() as f64 + R_HOLD) * FPS).ceil() as usize
+}
+
+/// 逆向きの型の区切りの時刻の表
+pub fn scenes_rev(groups: &[usize], pause: f64, avalanche: bool) -> Vec<Scene> {
+    let z = vec![0.0; groups.len()];
+    let p = plan(groups, avalanche.then_some(&z[..]));
+    let v = rev(&p);
+    let a = v.a;
+    let r = |t: f64| real(a - t, &v.stops, pause);
+    let names = ["特大", "大", "中", "小", "極小", "超極小"];
+    let mut out = vec![
+        Scene { name: "完成形（写真）".into(), start: 0.0, end: r(p.t_sc + SCATTER) },
+        Scene { name: "集まる（描いた絵になって止める）".into(), start: r(p.t_sc + SCATTER), end: r(p.t_sc) },
+    ];
+    for g in (0..G).rev() {
+        if p.members[g].is_empty() || p.box_in[g].is_nan() {
+            continue;
+        }
+        if let Some(av) = p.av.as_ref().filter(|av| av.g == g) {
+            let n_all: usize = av.tiers.iter().map(|&(gg, _)| p.members[gg].len()).sum();
+            out.push(Scene { name: format!("まとめた箱に戻る（{}・{} 個）: 入る〜抜ける", av.tiers.iter().rev().map(|&(gg, _)| names[gg]).collect::<Vec<_>>().join("・"), n_all), start: r(p.box_out[g] + SLIDE), end: r(p.box_in[g]) });
+            for (k, &(gg, ws)) in av.tiers.iter().rev().enumerate() {
+                let last = p.members[gg].iter().map(|&i| p.launch[i] + p.dur[i]).fold(ws, f64::max);
+                out.push(Scene { name: format!("雪崩で戻る {}（{}・{} 個）: 最初が離れる〜最後が箱に着く", k + 1, names[gg], p.members[gg].len()), start: r(last), end: r(ws) });
+            }
+            continue;
+        }
+        out.push(Scene { name: format!("箱 {} に戻る（{}・{} 個）: 入る〜抜ける", g + 1, names[g], p.members[g].len()), start: r(p.box_out[g] + SLIDE), end: r(p.box_in[g]) });
+    }
+    let first = (0..G).find(|&g| !p.box_in[g].is_nan()).map_or(v.end, |g| p.box_in[g]);
+    out.push(Scene { name: "キャンバス".into(), start: r(first), end: real(v.end, &v.stops, pause) + R_HOLD });
+    out
 }
 
 /// 区切りの時刻の表（実際の時刻）
@@ -575,7 +633,8 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
     let diag: Vec<f64> = inp.shapes.iter().map(|s| { let (x, y) = s.e.center(); ((x / w + y / h) / 2.0).clamp(0.0, 1.0) }).collect();
     let p = plan(&grp, inp.avalanche.then_some(&diag[..]));
     let pause = inp.pause;
-    let total = frames(&grp, pause, inp.avalanche);
+    let total = if inp.reverse { frames_rev(&grp, pause, inp.avalanche) } else { frames(&grp, pause, inp.avalanche) };
+    let rv = rev(&p);
     let lay = layout(inp.w, inp.h, inp.landscape);
     let Layout { dim, sc, pw, ph, ox, oy, ly, bx0, by0, bx1, by1, tx, tw: txw } = lay;
     let (sw, sh) = dim;
@@ -725,7 +784,8 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
         geo[i].1.iter().map(|q| (px + (q.0 * ca - q.1 * sa) * scale, py + (q.0 * sa + q.1 * ca) * scale)).collect()
     };
     for f in 0..total {
-        let t = warp(f as f64 / FPS, &p.stops, pause);
+        // 逆向きの型は、今の型の時刻を後ろから辿る（終わりは止める。GDR-ANIM-014）
+        let t = if inp.reverse { rv.a - warp(f as f64 / FPS, &rv.stops, pause).min(rv.end) } else { warp(f as f64 / FPS, &p.stops, pause) };
         for q in buf.chunks_exact_mut(3) {
             q.copy_from_slice(&PAGE);
         }
@@ -846,7 +906,9 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
                 continue;
             }
             let (c, _, _) = &geo[i];
-            let e = ease((t - p.launch[i]) / p.dur[i]);
+            // 逆向きは、ゆっくり離れて加速して箱に飛び込む（逆の時刻で見て。GDR-ANIM-014）
+            let u = (t - p.launch[i]) / p.dur[i];
+            let e = if inp.reverse { 1.0 - (1.0 - u) * (1.0 - u) } else { ease(u) };
             let g = grp[i];
             let _ = g;
             let (sx, sy) = (bx0 + cell[i].0, by0 + cell[i].1);
@@ -908,7 +970,7 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
         mov.push(&bytes).map_err(|e| format!("部品箱: {e}"))?;
     }
     let out = mov.finish().map_err(|e| format!("部品箱: {e}"))?;
-    Ok((out, scenes(&grp, pause, inp.avalanche)))
+    Ok((out, if inp.reverse { scenes_rev(&grp, pause, inp.avalanche) } else { scenes(&grp, pause, inp.avalanche) }))
 }
 
 #[cfg(test)]
@@ -962,6 +1024,23 @@ mod tests {
         let s = scenes(&grp, PAUSE, true);
         assert!(s.iter().any(|x| x.name.starts_with("雪崩 3")) && s.iter().all(|x| x.start.is_finite() && x.end >= x.start));
         assert_eq!((s.last().unwrap().end * FPS).ceil() as usize, frames(&grp, PAUSE, true));
+    }
+
+    #[test]
+    fn reverse_plan() {
+        // 逆向きの型: 区切りの表はつながり、終わりがコマの数と合う。雪崩は極小 → 小 → 中の順に戻る（GDR-ANIM-014）
+        let grp = vec![0, 1, 2, 2, 3, 3, 4, 4];
+        for av in [false, true] {
+            let s = scenes_rev(&grp, PAUSE, av);
+            assert!(s.iter().all(|x| x.start.is_finite() && x.end >= x.start - 1e-9));
+            assert_eq!((s.last().unwrap().end * FPS).ceil() as usize, frames_rev(&grp, PAUSE, av));
+            assert_eq!(s[0].start, 0.0);
+        }
+        let s = scenes_rev(&grp, PAUSE, true);
+        let order: Vec<&str> = s.iter().filter(|x| x.name.starts_with("雪崩で戻る")).map(|x| x.name.as_str()).collect();
+        assert!(order[0].contains("極小") && order[1].contains("（小") && order[2].contains("（中"));
+        let st: Vec<f64> = s.iter().filter(|x| x.name.starts_with("雪崩で戻る")).map(|x| x.start).collect();
+        assert!(st.windows(2).all(|w| w[0] < w[1]));
     }
 
     #[test]
