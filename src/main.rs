@@ -53,7 +53,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --no-paper     地を透明にして線だけ残す（sketch・pencil・blueprint・chalk の作風）
       --anim FILE    層の動き（層の設定の move=blink・nod）の動画（6 秒。--layers と一緒に使う）
       --morph FILE --to B  入力の絵から B の絵へ、図形が動いて変わる動画（6 秒。B も同じ設定で描く）
-      --parts FILE   部品箱から図形を運んで絵を完成させる動画（720×1280・75 秒ほど。図形 3000 枚まで）
+      --parts FILE   部品箱から図形を運んで絵を完成させる動画（720×1280・75 秒ほど。図形 6000 枚まで。3000 枚を超えると超極小の箱が加わる）
       --parts-texts 文言,…|quiz  部品箱の動画の文言（箱 1〜5・しめの間・完成形の 7 つ。quiz で基本の組。quiz の完成形は文字なしで写真を画面いっぱいに）
       --parts-pause 秒  部品箱の動画で場面ごとに止める長さ（既定 0.5）
       --parts-avalanche  部品箱の動画で、大の箱の後に残りの部品をまとめ、中・小・極小の 3 つの雪崩を重ねて運ぶ
@@ -604,7 +604,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         let lv = &LEVELS[o.quality];
         let n = (o.shapes * lv.num / lv.den).max(1);
         if n > parts::MAX_SHAPES {
-            return Err(format!("--parts は図形 {} 枚までです（今は {n} 枚。--style mosaic や -n 2000 などで減らしてください。箱の中が読めなくなるため）", parts::MAX_SHAPES));
+            return Err(format!("--parts は図形 {} 枚までです（今は {n} 枚。--style mosaic -n 2000 などで描いてください。3000 枚を超えると超極小の部品の箱が加わります）", parts::MAX_SHAPES));
         }
     }
     if (o.parts_texts.is_some() || o.parts_pause != parts::PAUSE || o.parts_av.is_some()) && o.parts.is_none() {
@@ -1487,7 +1487,9 @@ mod tests {
         assert!(args("a b.svg --quiz q.mp4 --quiz-from lines --quiz-color-len 4").is_err());
         // 部品箱の動画（GDR-ANIM-005・006）
         assert!(args("a b.svg --style mosaic --parts p.mp4").is_ok());
-        assert!(args("a b.svg --parts p.mp4").unwrap_err().contains("3000"));
+        assert!(args("a b.svg --parts p.mp4").unwrap_err().contains("6000 枚まで"));
+        assert!(args("a b.svg --style mosaic -n 6000 --parts p.mp4").is_ok());
+        assert!(args("a b.svg --style mosaic -n 6001 --parts p.mp4").is_err());
         assert!(args("a b.svg -n 2000 --parts p.mov").is_err());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --layers l.txt").is_err());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-texts a,b,c").unwrap_err().contains("7"));

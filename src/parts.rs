@@ -14,11 +14,18 @@ pub const H: usize = 1280;
 const FPS: f64 = 30.0;
 /// 図形の面積（絵の面積に対する %）でグループに分ける境目と、グループの数
 const TH: [f64; 4] = [3.0, 0.6, 0.1, 0.03];
-pub const G: usize = 5;
-/// 文言の席の数（箱 1〜5・しめの間・完成形。GDR-ANIM-006）
-pub const SEATS: usize = G + 2;
-/// 図形の数の上限（箱の中が読めない。GDR-ANIM-005）
-pub const MAX_SHAPES: usize = 3000;
+pub const G: usize = 6;
+/// 6 つ目の大きさ「超極小」の境目（%）と、それを使う図形の数（これを超えるとき。GDR-ANIM-012）
+const FINE_TH: f64 = 0.01;
+const FINE_FROM: usize = 3000;
+/// 文言の席の数（箱 1〜5・しめの間・完成形。GDR-ANIM-006）。超極小の箱は極小の席（GDR-ANIM-012）
+pub const SEATS: usize = 7;
+const SEAT_GAP: usize = 5;
+fn seat(g: usize) -> usize {
+    g.min(4)
+}
+/// 図形の数の上限（箱の中が読めない。GDR-ANIM-005・012）
+pub const MAX_SHAPES: usize = 6000;
 /// 場面ごとに止める長さの既定（秒）
 pub const PAUSE: f64 = 0.5;
 /// 文言の基本の組（ユーザーの表。完成形は --answer。GDR-ANIM-006）
@@ -36,8 +43,8 @@ const BOXES: [(&str, [f64; 3]); 6] = [
 /// 画面の地の色
 const PAGE: [f64; 3] = [24.0, 26.0, 31.0];
 /// 箱ごとの、運ぶ長さ（秒）・飛ぶ時間（秒）
-const SPAN: [f64; G] = [7.0, 8.0, 8.0, 8.0, 10.0];
-const FLY: [f64; G] = [1.6, 1.3, 1.0, 0.8, 0.7];
+const SPAN: [f64; G] = [7.0, 8.0, 8.0, 8.0, 10.0, 10.0];
+const FLY: [f64; G] = [1.6, 1.3, 1.0, 0.8, 0.7, 0.6];
 /// 箱が滑る時間・入ってから運び始めるまでの間・最後が着いてから抜けるまで・最後の箱が抜けた後の間・はじける時間・写真で止める時間
 const SLIDE: f64 = 1.0;
 const WAIT: f64 = 1.2;
@@ -122,7 +129,7 @@ fn area(p: &[(f64, f64)]) -> f64 {
 
 /// 面積（絵の面積に対する %）からグループ
 pub fn group(pct: f64) -> usize {
-    TH.iter().position(|&t| pct >= t).unwrap_or(G - 1)
+    TH.iter().position(|&t| pct >= t).unwrap_or(4)
 }
 
 /// 凸多角形を塗る（縁は辺までの距離でぼかす）。clip: 塗る範囲。out_a: 範囲の外に掛ける濃さ
@@ -284,7 +291,7 @@ fn plan(groups: &[usize], diag: Option<&[f64]>) -> Plan {
     let aval = vec![false; n];
     let mut av = None;
     // 雪崩: 大の箱の後、中・小・極小をまとめた箱で 3 つの雪崩を重ねる（GDR-ANIM-008）。中・小・極小がすべて空なら雪崩なし
-    let gs = diag.and_then(|_| [2, 3, 4].into_iter().find(|&g| !members[g].is_empty()));
+    let gs = diag.and_then(|_| [2, 3, 4, 5].into_iter().find(|&g| !members[g].is_empty()));
     let mut t0 = 1.5;
     let mut stops = Vec::new();
     for g in 0..G {
@@ -328,8 +335,8 @@ fn plan(groups: &[usize], diag: Option<&[f64]>) -> Plan {
     let t_gap = t0 + SLIDE + 0.3;
     let t_sc = t_gap + GAP;
     let end = t_sc + SCATTER + HOLD;
-    stops.push((t_gap, G));
-    stops.push((t_sc + SCATTER, G + 1));
+    stops.push((t_gap, SEAT_GAP));
+    stops.push((t_sc + SCATTER, SEAT_GAP + 1));
     stops.sort_by(|a, b| a.0.total_cmp(&b.0));
     Plan { members, launch, dur, box_in, box_out, t_gap, t_sc, end, stops, aval, av }
 }
@@ -368,7 +375,7 @@ pub fn scenes(groups: &[usize], pause: f64, avalanche: bool) -> Vec<Scene> {
     let r = |t: f64| real(t, &p.stops, pause);
     // 止める所から始まる場面は、止める前の時刻から（止めている間はその場面）
     let rs = |t: f64| real(t, &p.stops, pause) - if p.stops.iter().any(|&(q, _)| q == t) { pause } else { 0.0 };
-    let names = ["特大", "大", "中", "小", "極小"];
+    let names = ["特大", "大", "中", "小", "極小", "超極小"];
     let mut out = Vec::new();
     for g in 0..G {
         if p.members[g].is_empty() || p.box_in[g].is_nan() {
@@ -381,7 +388,7 @@ pub fn scenes(groups: &[usize], pause: f64, avalanche: bool) -> Vec<Scene> {
             for (j, &(gg, ws)) in av.tiers.iter().enumerate() {
                 let last = p.members[gg].iter().map(|&i| p.launch[i] + p.dur[i]).fold(ws, f64::max);
                 let next = av.tiers.get(j + 1).map_or(last, |t| t.1);
-                out.push(Scene { name: format!("雪崩 {}（{}・{} 個。席 {}）: 始まり〜最後が着く {:.1}", j + 1, names[gg], p.members[gg].len(), gg + 1, r(last)), start: r(ws), end: r(next.max(ws)) });
+                out.push(Scene { name: format!("雪崩 {}（{}・{} 個。席 {}）: 始まり〜最後が着く {:.1}", j + 1, names[gg], p.members[gg].len(), seat(gg) + 1, r(last)), start: r(ws), end: r(next.max(ws)) });
             }
             let _ = av.land;
             continue;
@@ -420,8 +427,20 @@ fn big_svg(text: &str, w: usize) -> String {
 }
 
 /// 図形をグループに分ける（面積は評価の絵の面積に対する %）
+/// 置いた図形が FINE_FROM を超える数のときは、極小のうち面積 FINE_TH 未満を超極小（6 つ目）に分ける（GDR-ANIM-012）
+fn fine_group(pct: f64, fine: bool) -> usize {
+    let g = group(pct);
+    if fine && g == 4 && pct < FINE_TH { 5 } else { g }
+}
+
 pub fn groups(shapes: &[Shape], w: usize, h: usize) -> Vec<usize> {
-    shapes.iter().map(|s| group(area(&polygon(&s.e)) / (w * h) as f64 * 100.0)).collect()
+    let fine = shapes.len() > FINE_FROM;
+    shapes
+        .iter()
+        .map(|s| {
+            fine_group(area(&polygon(&s.e)) / (w * h) as f64 * 100.0, fine)
+        })
+        .collect()
 }
 
 /// 画面の配置（GDR-ANIM-010）: 画面の大きさ・絵の倍率と場所・ラベルの帯の上・箱・文字の絵を置く左と幅
@@ -602,16 +621,16 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
     if let Some(t) = &inp.texts {
         for g in 0..G {
             let dark = lum(BOXES[boxc[g]].1) > 128.0;
-            labels.push(if t[g].is_empty() || p.members[g].is_empty() { None } else { Some(quiz::render_svg(&label_svg(&t[g], dark, txw), txw, LH)?) });
+            labels.push(if t[seat(g)].is_empty() || p.members[g].is_empty() { None } else { Some(quiz::render_svg(&label_svg(&t[seat(g)], dark, txw), txw, LH)?) });
         }
         if let Some(av) = &p.av {
             let dark = lum(BOXES[boxc[av.g]].1) > 128.0;
             for &(sg, _) in &av.tiers {
-                av_labels.push(if t[sg].is_empty() { None } else { Some(quiz::render_svg(&label_svg(&t[sg], dark, txw), txw, LH)?) });
+                av_labels.push(if t[seat(sg)].is_empty() { None } else { Some(quiz::render_svg(&label_svg(&t[seat(sg)], dark, txw), txw, LH)?) });
             }
         }
         for k in 0..2 {
-            let s = &t[G + k];
+            let s = &t[SEAT_GAP + k];
             // 全画面の完成形では答えの文字を出さない（GDR-ANIM-011）
             bigs.push(if s.is_empty() || (k == 1 && inp.full_finale) { None } else { Some(quiz::render_svg(&big_svg(s, txw), txw, BH)?) });
         }
@@ -897,6 +916,24 @@ mod tests {
         // 4:3 を 16:9 に: 境目で倍率が連続（1 画素違いで大きく変わらない）
         let (a, b) = (full_rect(800.0, 599.0, 1280.0, 720.0), full_rect(800.0, 601.0, 1280.0, 720.0));
         assert!((a.2 - b.2).abs() < 5.0);
+    }
+
+    #[test]
+    fn finer_tier() {
+        // 6 つ目（超極小）の箱は時刻が延び、雪崩では 4 段目。席は極小と同じ（GDR-ANIM-012）
+        let grp = vec![0, 1, 2, 3, 4, 5, 5];
+        let p = plan(&grp, Some(&[0.5; 7]));
+        assert_eq!(p.av.as_ref().unwrap().tiers.iter().map(|t| t.0).collect::<Vec<_>>(), vec![2, 3, 4, 5]);
+        assert_eq!((seat(4), seat(5)), (4, 4));
+        let s = scenes(&grp, PAUSE, false);
+        assert!(s.iter().any(|x| x.name.starts_with("箱 6（超極小")));
+        assert_eq!((s.last().unwrap().end * FPS).ceil() as usize, frames(&grp, PAUSE, false));
+        assert!(frames(&grp, PAUSE, false) > frames(&grp[..5], PAUSE, false));
+        // 超極小は図形が 3000 を超えるときだけ。極小のうち 0.01% 未満だけが移る
+        assert_eq!([0.02, 0.005].map(|p| fine_group(p, false)), [4, 4]);
+        assert_eq!([0.02, 0.005, 0.05].map(|p| fine_group(p, true)), [4, 5, 3]);
+        // 超極小だけが残る絵でも雪崩になる
+        assert_eq!(plan(&[0, 5, 5], Some(&[0.5; 3])).av.unwrap().g, 5);
     }
 
     #[test]
