@@ -8,3 +8,7 @@ PATHS.local.md
 
 .env
 tmp/
+
+# エディタ・OS
+.idea/
+.DS_Store
