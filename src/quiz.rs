@@ -176,12 +176,41 @@ pub struct Input<'a> {
     pub h: usize,
     pub seed: u64,
     pub scr: Screen,
+    /// 線画から始めるとき（GDR-ANIM-003）: 線の図形を描いた探索の設定・置いた順の線の図形・白い紙
+    pub lines: Option<Lines<'a>>,
+}
+
+/// 線画から始めるクイズの線（`sketch` の組で描いたもの）
+pub struct Lines<'a> {
+    pub t: &'a Target,
+    pub shapes: &'a [Shape],
+    pub base: &'a [f64],
+}
+
+/// 線画から始めるときの、線を描く区間（だんだん鮮明にする区間 REVEAL の初めの 1/3。残りが色の区間）
+pub const LINES_PART: usize = REVEAL / 3;
+/// 色が紙の白から出てくる長さ（色の区間に対する割合）
+const COLOR_IN: f64 = 0.3;
+
+/// 線の色の図形か（明るさが半分より暗い）
+fn ink(s: &Shape) -> bool {
+    0.299 * s.color[0] + 0.587 * s.color[1] + 0.114 * s.color[2] < 128.0
 }
 
 /// クイズの動画のコマを .mov に書く
 pub fn write<W: Write>(inp: &Input, texts: &Texts, out: W) -> std::io::Result<W> {
     let (w, h, t) = (inp.w, inp.h, inp.t);
-    let k = FLY_K.min(inp.shapes.len());
+    // 飛んでくる図形: 線画から始めるときは、線の色の図形の初めの FLY_K 本（紙の色の図形は黙って重ねる）
+    let (ft, fshapes, fbase) = match &inp.lines {
+        None => (t, inp.shapes, inp.base),
+        Some(l) => (l.t, l.shapes, l.base),
+    };
+    let fly: Vec<usize> = match &inp.lines {
+        None => (0..FLY_K.min(inp.shapes.len())).collect(),
+        Some(l) => (0..l.shapes.len()).filter(|&i| ink(&l.shapes[i])).take(FLY_K).collect(),
+    };
+    let k = fly.len();
+    let last_fly = fly.last().map_or(0, |&i| i + 1);
     let scr = inp.scr;
     let mut mov = MovWriter::new(out, scr.fw, scr.fh, total_frames(k))?;
     let mut emit = |cur: &[f64], s: f64, text: Option<&Overlay>, times: usize| -> std::io::Result<()> {
@@ -198,43 +227,84 @@ pub fn write<W: Write>(inp: &Input, texts: &Texts, out: W) -> std::io::Result<W>
     let long = w.max(h) as f64;
 
     // 1. 題
-    emit(inp.base, 0.0, Some(&texts.title), TITLE)?;
+    emit(fbase, 0.0, Some(&texts.title), TITLE)?;
 
     // 2. 飛んできて収まる（最後のコマで全部が元の形）
     for f in 0..fly_frames(k) {
-        let mut c = inp.base.to_vec();
-        for (i, s) in inp.shapes[..k].iter().enumerate() {
+        let mut c = fbase.to_vec();
+        for (j, s) in fshapes[..last_fly].iter().enumerate() {
+            let Some(i) = fly.iter().position(|&q| q == j) else {
+                ft.apply(&mut c, s);
+                continue;
+            };
             let start = i * FLY_GAP;
             if f < start {
                 break;
             }
             let p = ((f - start) as f64 / FLY_MOVE as f64).min(1.0);
             if p >= 1.0 {
-                t.apply(&mut c, s);
+                ft.apply(&mut c, s);
             } else {
                 let e = 1.0 - (1.0 - p).powi(3);
                 let r = rand3(inp.seed, i, 1);
                 let (ang, dist) = (r[0] * std::f64::consts::TAU, FLY_OFFSET * long * (0.5 + 0.5 * r[1]));
                 let m = Shape { e: s.e.moved(dist * ang.cos() * (1.0 - e), dist * ang.sin() * (1.0 - e), FLY_ROT * (2.0 * r[2] - 1.0) * (1.0 - e)), ..*s };
-                t.apply(&mut c, &m);
+                ft.apply(&mut c, &m);
             }
         }
         emit(&c, 0.0, Some(&texts.title), 1)?;
     }
 
     // 3・4. だんだん鮮明に（白黒から色へ）・ヒントで止める
+    // 線画から始めるときは、色は下地から（線の区間の後に重ねる）。そうでなければ飛んできた分から
+    let k0 = if inp.lines.is_some() { 0 } else { k };
     let mut cur = inp.base.to_vec();
-    for s in &inp.shapes[..k] {
+    for s in &inp.shapes[..k0] {
         t.apply(&mut cur, s);
     }
+    let mut lcur = fbase.to_vec();
+    for s in &fshapes[..last_fly] {
+        ft.apply(&mut lcur, s);
+    }
+    let mut lnext = last_fly;
     let n3: f64 = 3.0 * t.mask.iter().filter(|&&m| m).count() as f64;
     let sse0: f64 = (0..t.w * t.h).filter(|&i| t.mask[i]).map(|i| (0..3).map(|q| (t.px[i * 3 + q] - inp.base[i * 3 + q]).powi(2)).sum::<f64>()).sum();
     let psnr = |sse: f64| 10.0 * (255.0 * 255.0 * n3 / sse.max(1e-9)).log10();
-    let mut sse = sse0 + inp.shapes[..k].iter().map(|s| s.delta).sum::<f64>();
+    let mut sse = sse0 + inp.shapes[..k0].iter().map(|s| s.delta).sum::<f64>();
     let (p_k, p_end) = (psnr(sse), psnr(sse0 + inp.shapes.iter().map(|s| s.delta).sum::<f64>()));
-    let mut next = k;
+    let mut next = k0;
     let hint_at: Vec<usize> = HINTS.iter().map(|&x| (x * REVEAL as f64).round() as usize).collect();
     for j in 1..=REVEAL {
+        if let Some(l) = &inp.lines {
+            // 線画から始める（GDR-ANIM-003）: 初めの 1/3 は残りの線を置いた順に描き、残りの 2/3 で色が紙から出てきて線が薄れる
+            let (fr, sv) = if j <= LINES_PART {
+                let upto = last_fly + (l.shapes.len() - last_fly) * j / LINES_PART;
+                while lnext < upto {
+                    l.t.apply(&mut lcur, &l.shapes[lnext]);
+                    lnext += 1;
+                }
+                (lcur.clone(), 0.0)
+            } else {
+                let u = (j - LINES_PART) as f64 / (REVEAL - LINES_PART) as f64;
+                let thr = p_k + (p_end - p_k) * u.powf(REVEAL_Q);
+                while next < inp.shapes.len() && (psnr(sse) < thr || j == REVEAL) {
+                    t.apply(&mut cur, &inp.shapes[next]);
+                    sse += inp.shapes[next].delta;
+                    next += 1;
+                }
+                // 色は白い紙から出てくる。線は掛け算で重ね、だんだん薄れる（最後のコマで消える）
+                let s = if j == REVEAL { 1.0 } else { u.powf(COLOR_EXP) };
+                let g = gray(&cur, s);
+                let a = (u / COLOR_IN).min(1.0);
+                let fade = 1.0 - u;
+                ((0..g.len()).map(|q| (255.0 * (1.0 - a) + g[q] * a) * (1.0 - fade * (1.0 - lcur[q] / 255.0))).collect(), 1.0)
+            };
+            emit(&fr, sv, Some(&texts.title), 1)?;
+            if let Some(h) = hint_at.iter().position(|&a| a == j) {
+                emit(&fr, sv, Some(&texts.hints[h]), HINT)?;
+            }
+            continue;
+        }
         let u = j as f64 / REVEAL as f64;
         let thr = p_k + (p_end - p_k) * u.powf(REVEAL_Q);
         while next < inp.shapes.len() && (psnr(sse) < thr || j == REVEAL) {

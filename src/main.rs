@@ -51,6 +51,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --no-paper     地を透明にして線だけ残す（sketch・pencil・blueprint・chalk の作風）
       --anim FILE    層の動き（層の設定の move=blink・nod）の動画（6 秒。--layers と一緒に使う）
       --morph FILE --to B  入力の絵から B の絵へ、図形が動いて変わる動画（6 秒。B も同じ設定で描く）
+      --quiz-from lines|shapes  クイズの始まり方（lines: 線画が描かれてから色が重なる ／ shapes: 既定）
       --title 文字   クイズの題（既定「これは何でしょう？」）
       --answer 文字  クイズの答え（最後に写真に重ねる）
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
@@ -95,6 +96,8 @@ struct Opt {
     anim: Option<String>,
     /// 地を透明にする（GDR-IO-010）: 指定と、決まった地の色・線の色
     no_paper: bool,
+    /// クイズを線画から始める（GDR-ANIM-003）
+    quiz_lines: bool,
     paper: Option<([f64; 3], [f64; 3])>,
     morph: Option<String>,
     to: Option<String>,
@@ -254,6 +257,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         camera: None,
         anim: None,
         no_paper: false,
+        quiz_lines: false,
         paper: None,
         morph: None,
         to: None,
@@ -324,6 +328,13 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             }
             "--movie" => o.movie = Some(it.next().ok_or("--movie に値がありません")?),
             "--quiz" => o.quiz = Some(it.next().ok_or("--quiz に値がありません")?),
+            "--quiz-from" => {
+                o.quiz_lines = match it.next().as_deref() {
+                    Some("lines") => true,
+                    Some("shapes") => false,
+                    v => return Err(format!("--quiz-from は lines か shapes です: {v:?}")),
+                }
+            }
             "--preview-mode" => {
                 o.scroll = match it.next().as_deref() {
                     Some("mouse") => false,
@@ -503,6 +514,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     }
     if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() && o.anim.is_none() && o.morph.is_none() {
         return Err("--aspect は動画（--movie・--quiz・--camera・--anim・--morph）と一緒に使います".into());
+    }
+    if o.quiz_lines && o.quiz.is_none() {
+        return Err("--quiz-from は --quiz と一緒に使います".into());
     }
     if (o.title.is_some() || o.answer.is_some()) && o.quiz.is_none() {
         return Err("--title・--answer は --quiz と一緒に使います".into());
@@ -1043,7 +1057,40 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
                 photo[i * 3..i * 3 + 3].copy_from_slice(&cur[i * 3..i * 3 + 3]);
             }
         }
-        let inp = quiz::Input { t: &t, shapes: &placed, base: &base, photo: &photo, w, h, seed: o.seed, scr: screen };
+        // 線画から始める（GDR-ANIM-003）: sketch の組で線の図形をもう 1 回描く（加工の前の写真から。範囲は同じ）
+        let lines = if o.quiz_lines {
+            let sk = STYLES.iter().find(|st| st.name == "sketch").unwrap();
+            let mut lp = work.orig.clone().unwrap_or_else(|| work.px.clone());
+            prep::apply(&mut lp, w, h, sk.prep);
+            let pal = palette::parse(sk.palette.unwrap())?;
+            let paper: Vec<f64> = (0..w * h * 3).map(|i| sk.base.unwrap()[i % 3] as f64).collect();
+            let lt = Target { w, h, px: lp, mask: t.mask.clone(), params: Params { alpha: sk.alpha, kinds: Kinds::parse(sk.kinds)?, min_r: sk.min_r.unwrap(), min_h: 2.0 * sk.min_r.unwrap(), elong: sk.elong.unwrap(), ..Params::default() }, palette: pal };
+            let lv = &LEVELS[o.quality];
+            let lplan = Plan { shapes: (sk.n * lv.num / lv.den).max(1), ..plan };
+            let mut lcur = paper.clone();
+            let mut lshapes: Vec<Shape> = Vec::new();
+            lt.run(&mut lcur, &lplan, |_, b, _| {
+                if let Some(b) = b {
+                    lshapes.push(*b);
+                }
+                Ok(())
+            })?;
+            say!("クイズの線: 図形 {}", lshapes.len());
+            Some((lt, lshapes, paper))
+        } else {
+            None
+        };
+        let inp = quiz::Input {
+            t: &t,
+            shapes: &placed,
+            base: &base,
+            photo: &photo,
+            w,
+            h,
+            seed: o.seed,
+            scr: screen,
+            lines: lines.as_ref().map(|(lt, ls, p)| quiz::Lines { t: lt, shapes: ls, base: p }),
+        };
         let res = std::fs::File::create(&qtmp.0)
             .map_err(|e| format!("{}: {e}", qtmp.0.display()))
             .and_then(|f| quiz::write(&inp, texts, std::io::BufWriter::new(f)).map(|_| ()).map_err(|e| format!("クイズ: {e}")))
@@ -1290,6 +1337,10 @@ mod tests {
         assert!(args("a b --no-paper").is_err());
         assert!(args("a b --style poster --no-paper").is_err());
         assert!(args("a b --style sketch --no-paper --colors 3").is_err());
+        // 線画から始めるクイズ（GDR-ANIM-003）
+        assert!(args("a b.svg --quiz q.mp4 --quiz-from lines").unwrap().quiz_lines);
+        assert!(args("a b.svg --quiz-from lines").is_err());
+        assert!(args("a b.svg --quiz q.mp4 --quiz-from dots").is_err());
         assert_eq!(args("a b").unwrap().elong, 1.0);
         assert!(args("a b.svg --quiz q.mov").unwrap_err().contains(".mp4"));
         assert!(args("a b.svg --aspect 9:16").unwrap_err().contains("動画"));
