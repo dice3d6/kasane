@@ -56,6 +56,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --parts-texts 文言,…|quiz  部品箱の動画の文言（箱 1〜5・しめの間・完成形の 7 つ。quiz で基本の組・完成形は --answer）
       --parts-pause 秒  部品箱の動画で場面ごとに止める長さ（既定 0.5）
       --parts-avalanche  部品箱の動画で、大の箱の後に残りの部品をまとめ、中・小・極小の 3 つの雪崩を重ねて運ぶ
+                    （--parts-texts quiz のときは既定。--no-parts-avalanche で雪崩なし）
       --quiz-from lines|shapes  クイズの始まり方（lines: 線画が描かれてから色が重なる ／ shapes: 既定）
       --quiz-color-len 倍率     線画のクイズの、色が付いていく区間の長さ（0.5〜3。既定 1 = 6 秒）
       --title 文字   クイズの題（既定「これは何でしょう？」）
@@ -112,6 +113,8 @@ struct Opt {
     parts_texts: Option<String>,
     parts_pause: f64,
     parts_avalanche: bool,
+    /// --parts-avalanche（Some(true)）・--no-parts-avalanche（Some(false)）の指定
+    parts_av: Option<bool>,
     paper: Option<([f64; 3], [f64; 3])>,
     morph: Option<String>,
     to: Option<String>,
@@ -287,6 +290,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         parts_texts: None,
         parts_pause: parts::PAUSE,
         parts_avalanche: false,
+        parts_av: None,
         paper: None,
         morph: None,
         to: None,
@@ -358,7 +362,13 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "--movie" => o.movie = Some(it.next().ok_or("--movie に値がありません")?),
             "--quiz" => o.quiz = Some(it.next().ok_or("--quiz に値がありません")?),
             "--parts" => o.parts = Some(it.next().ok_or("--parts に値がありません")?),
-            "--parts-avalanche" => o.parts_avalanche = true,
+            "--parts-avalanche" | "--no-parts-avalanche" => {
+                let v = a == "--parts-avalanche";
+                if o.parts_av == Some(!v) {
+                    return Err("--parts-avalanche と --no-parts-avalanche は一緒に使えません".into());
+                }
+                o.parts_av = Some(v);
+            }
             "--parts-texts" => o.parts_texts = Some(it.next().ok_or("--parts-texts に値がありません")?),
             "--parts-pause" => {
                 let v: f64 = num(&a, it.next())?;
@@ -583,9 +593,11 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             return Err(format!("--parts は図形 {} 枚までです（今は {n} 枚。--style mosaic や -n 2000 などで減らしてください。箱の中が読めなくなるため）", parts::MAX_SHAPES));
         }
     }
-    if (o.parts_texts.is_some() || o.parts_pause != parts::PAUSE || o.parts_avalanche) && o.parts.is_none() {
-        return Err("--parts-texts・--parts-pause・--parts-avalanche は --parts と一緒に使います".into());
+    if (o.parts_texts.is_some() || o.parts_pause != parts::PAUSE || o.parts_av.is_some()) && o.parts.is_none() {
+        return Err("--parts-texts・--parts-pause・--parts-avalanche・--no-parts-avalanche は --parts と一緒に使います".into());
     }
+    // 雪崩にするか: 指定があればそれ、なければ文言 quiz のときだけ（GDR-ANIM-009）
+    o.parts_avalanche = o.parts_av.unwrap_or(o.parts_texts.as_deref() == Some("quiz"));
     if let Some(t) = &o.parts_texts
         && t != "quiz"
         && t.split(',').count() != parts::SEATS
@@ -1469,6 +1481,17 @@ mod tests {
         assert!(args("a b.svg -n 2000 --answer X").is_err());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-avalanche").unwrap().parts_avalanche);
         assert!(args("a b.svg -n 2000 --parts-avalanche").is_err());
+        // 雪崩にするか（GDR-ANIM-009）: 文言なし・自分の文言はいいえ、quiz ははい。指定が勝つ。順によらない
+        let av = |s: &str| args(s).unwrap().parts_avalanche;
+        assert!(!av("a b.svg -n 2000 --parts p.mp4"));
+        assert!(av("a b.svg -n 2000 --parts p.mp4 --parts-texts quiz"));
+        assert!(!av("a b.svg -n 2000 --parts p.mp4 --parts-texts a,b,c,d,e,f,g"));
+        assert!(av("a b.svg -n 2000 --parts p.mp4 --parts-texts a,b,c,d,e,f,g --parts-avalanche"));
+        assert!(!av("a b.svg -n 2000 --parts p.mp4 --parts-texts quiz --no-parts-avalanche"));
+        assert!(!av("a b.svg -n 2000 --no-parts-avalanche --parts p.mp4 --parts-texts quiz"));
+        assert!(!av("a b.svg -n 2000 --parts p.mp4 --no-parts-avalanche"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-avalanche --no-parts-avalanche").is_err());
+        assert!(args("a b.svg -n 2000 --no-parts-avalanche").is_err());
         assert_eq!(args("a b").unwrap().elong, 1.0);
         assert!(args("a b.svg --quiz q.mov").unwrap_err().contains(".mp4"));
         assert!(args("a b.svg --aspect 9:16").unwrap_err().contains("動画"));
