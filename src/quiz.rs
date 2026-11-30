@@ -27,6 +27,8 @@ pub const SCATTER: usize = 45;
 pub const SCATTER_DIST: f64 = 0.6;
 pub const ANSWER: usize = 45;
 pub const DEFAULT_TITLE: &str = "これは何でしょう？";
+/// 3 つの席（ヒント 1・ヒント 2・正解は…）の既定の文言（GDR-IO-015。`--quiz-texts` で変えられる）
+pub const DEFAULT_WORDS: [&str; 3] = ["ヒント 1", "ヒント 2", "正解は…"];
 
 /// 飛んできて収まる区間のコマの数（最後のコマで全部が収まる）
 pub fn fly_frames(k: usize) -> usize {
@@ -115,17 +117,19 @@ pub fn render_text(text: &str, scr: &Screen) -> Result<Overlay, String> {
 /// クイズの文字の絵（題・ヒント 1・ヒント 2・正解は…・答え）。描く前に作る（失敗を早く知る）
 pub struct Texts {
     title: Overlay,
-    hints: Vec<Overlay>,
-    seikai: Overlay,
+    hints: Vec<Option<Overlay>>,
+    seikai: Option<Overlay>,
     answer: Option<Overlay>,
 }
 
 impl Texts {
-    pub fn render(title: &str, answer: Option<&str>, scr: &Screen) -> Result<Texts, String> {
+    /// words は 3 つの席（ヒント 1・ヒント 2・正解は…）の文言。空の席は文字も帯も出さない（GDR-IO-015）
+    pub fn render(title: &str, answer: Option<&str>, words: &[String; 3], scr: &Screen) -> Result<Texts, String> {
+        let one = |w: &str| if w.is_empty() { Ok(None) } else { render_text(w, scr).map(Some) };
         Ok(Texts {
             title: render_text(title, scr)?,
-            hints: (1..=HINTS.len()).map(|i| render_text(&format!("ヒント {i}"), scr)).collect::<Result<_, _>>()?,
-            seikai: render_text("正解は…", scr)?,
+            hints: words[..HINTS.len()].iter().map(|w| one(w)).collect::<Result<_, _>>()?,
+            seikai: one(&words[2])?,
             answer: answer.map(|a| render_text(a, scr)).transpose()?,
         })
     }
@@ -310,7 +314,7 @@ pub fn write<S: Sink>(inp: &Input, texts: &Texts, open: impl Open<S>) -> std::io
             };
             emit(&fr, sv, Some(&texts.title), 1)?;
             if let Some(h) = hint_at.iter().position(|&a| a == j) {
-                emit(&fr, sv, Some(&texts.hints[h]), HINT)?;
+                emit(&fr, sv, texts.hints[h].as_ref(), HINT)?;
             }
             continue;
         }
@@ -324,12 +328,12 @@ pub fn write<S: Sink>(inp: &Input, texts: &Texts, open: impl Open<S>) -> std::io
         let s = if j == REVEAL { 1.0 } else { u.powf(COLOR_EXP) };
         emit(&cur, s, Some(&texts.title), 1)?;
         if let Some(h) = hint_at.iter().position(|&a| a == j) {
-            emit(&cur, s, Some(&texts.hints[h]), HINT)?;
+            emit(&cur, s, texts.hints[h].as_ref(), HINT)?;
         }
     }
 
     // 5. 正解は…
-    emit(&cur, 1.0, Some(&texts.seikai), SEIKAI)?;
+    emit(&cur, 1.0, texts.seikai.as_ref(), SEIKAI)?;
 
     // 6. はじけて飛び散る: 下の絵を下地から写真へ混ぜ、図形を外へずらしながら薄くする
     let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
@@ -382,6 +386,21 @@ mod tests {
         assert_eq!(s.lines().count(), 2);
         assert!(s.starts_with("R 0.0 ") && s.contains(" 0 0 0 0.55\n"), "{s}");
         assert!(s.lines().nth(1).unwrap().starts_with("T 40.0 ") && s.ends_with(" 600 255 255 255 1 A&B C\n"), "{s}");
+    }
+
+    #[test]
+    fn default_words_are_the_old_ones() {
+        // 既定の文言は、以前の format!("ヒント {i}") と「正解は…」と文字まで同じ（GDR-IO-015）
+        let old: Vec<String> = (1..=HINTS.len()).map(|i| format!("ヒント {i}")).chain(std::iter::once("正解は…".to_string())).collect();
+        assert_eq!(DEFAULT_WORDS.to_vec(), old);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn empty_words_have_no_overlay() {
+        let w = ["".to_string(), "青い空".to_string(), "".to_string()];
+        let t = Texts::render("題", None, &w, &Screen::new(80, 40, None)).unwrap();
+        assert!(t.hints[0].is_none() && t.hints[1].is_some() && t.seikai.is_none());
     }
 
     #[test]

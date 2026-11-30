@@ -47,6 +47,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --quiz-color-len 倍率     線画のクイズの、色が付いていく区間の長さ（0.5〜3。既定 1 = 6 秒）
       --title 文字   クイズの題（既定「これは何でしょう？」）。部品箱の動画では絵のまわりの余白に出す（「上の行|下の行」で 2 行）
       --answer 文字  クイズの答え（最後に写真に重ねる）
+      --quiz-texts 文言,文言,文言  クイズの 3 つの席（ヒント 1・ヒント 2・正解は…）の文言（既定「ヒント 1,ヒント 2,正解は…」。空なら文字なしで止める）
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
       --colors N     絵から N 色（2〜64）を選び、図形の色をその中から選ぶ
       --palette 色   図形の色を指定の色から選ぶ（rrggbb をカンマで並べる。# は付けなくてよい）
@@ -97,6 +98,8 @@ struct Opt {
     /// 部品箱の動画（GDR-ANIM-005・006）: 出力・文言（7 つの席）・場面ごとに止める長さ
     parts: Option<String>,
     parts_texts: Option<String>,
+    /// クイズの 3 つの席の文言（GDR-IO-015）
+    quiz_words: Option<[String; 3]>,
     parts_pause: f64,
     parts_avalanche: bool,
     /// --parts-avalanche（Some(true)）・--no-parts-avalanche（Some(false)）の指定
@@ -271,6 +274,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         quiz_color_len: None,
         parts: None,
         parts_texts: None,
+        quiz_words: None,
         parts_pause: parts::PAUSE,
         parts_avalanche: false,
         parts_av: None,
@@ -355,6 +359,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
                 o.parts_av = Some(v);
             }
             "--parts-texts" => o.parts_texts = Some(it.next().ok_or("--parts-texts に値がありません")?),
+            "--quiz-texts" => o.quiz_words = Some(quiz_words(&it.next().ok_or("--quiz-texts に値がありません")?)?),
             "--parts-pause" => {
                 let v: f64 = num(&a, it.next())?;
                 if !(v.is_finite() && (0.0..=5.0).contains(&v)) {
@@ -616,6 +621,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     if o.title.is_some() && o.parts_reverse && o.quiz.is_none() {
         return Err("--parts-reverse は文言なしです（--title とは一緒に使えません）".into());
     }
+    if o.quiz_words.is_some() && o.quiz.is_none() {
+        return Err("--quiz-texts は --quiz と一緒に使います".into());
+    }
     if o.answer.is_some() && o.quiz.is_none() && o.parts_texts.as_deref() != Some("quiz") {
         return Err("--answer は --quiz か --parts-texts quiz と一緒に使います".into());
     }
@@ -644,6 +652,12 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     o.output = pos.pop().unwrap();
     o.input = pos.pop().unwrap();
     Ok(o)
+}
+
+/// `--quiz-texts` の値を 3 つの席に分ける（半角のカンマ区切り・前後の空白を削る。GDR-IO-015）
+fn quiz_words(v: &str) -> Result<[String; 3], String> {
+    let w: Vec<String> = v.split(',').map(|x| x.trim().to_string()).collect();
+    <[String; 3]>::try_from(w).map_err(|w| format!("--quiz-texts は 3 つの文言をカンマで並べます（ヒント 1・ヒント 2・正解は…。空なら文字なしで止める。今は {} 個）", w.len()))
 }
 
 /// 引数（コマンドの名前を除く）で kasane を走らせる。戻り値は終了コード（0 成功・1 失敗・2 使い方の誤り）と、
@@ -1075,7 +1089,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     let quiz_texts = match &o.quiz {
         None => None,
         Some(_) => {
-            Some(quiz::Texts::render(&o.title.as_deref().unwrap_or(quiz::DEFAULT_TITLE).split('|').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>().join("　"), o.answer.as_deref(), &screen)?)
+            Some(quiz::Texts::render(&o.title.as_deref().unwrap_or(quiz::DEFAULT_TITLE).split('|').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>().join("　"), o.answer.as_deref(), o.quiz_words.as_ref().unwrap_or(&quiz::DEFAULT_WORDS.map(String::from)), &screen)?)
         }
     };
     let base = cur.clone();
@@ -1462,6 +1476,12 @@ mod tests {
         assert!(args("a b.svg -n 2000 --parts p.mov").is_err());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --layers l.txt").is_err());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-texts a,b,c").unwrap_err().contains("7"));
+        // クイズの文言（GDR-IO-015）: 3 つ・空の席は空・前後の空白を削る・--quiz が要る
+        assert_eq!(quiz_words(" 青い空 ,, 正解は？").unwrap(), ["青い空".to_string(), String::new(), "正解は？".to_string()]);
+        assert!(quiz_words("a,b").unwrap_err().contains("今は 2 個"));
+        assert!(quiz_words("a,b,c,d").is_err());
+        assert!(args("a b.svg --quiz q.mp4 --quiz-texts a,,c").is_ok());
+        assert!(args("a b.svg --quiz-texts a,b,c").unwrap_err().contains("--quiz と一緒"));
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-texts a,b,,,,c,d").is_ok());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-texts quiz --answer X").is_ok());
         assert!(args("a b.svg -n 2000 --parts-texts quiz").is_err());
