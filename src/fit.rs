@@ -73,11 +73,14 @@ pub struct Params {
     pub min_h: f64,
     /// 楕円・長方形の細長さ（長い半径 ÷ 短い半径）の下限。1 なら縛らない（筆のストローク風。GDR-FIT-008）
     pub elong: f64,
+    /// 楕円・長方形の半径の上限（評価の画素。無限なら縛らない）と、円に縛るか（作風の組。GDR-FIT-013）
+    pub cap: f64,
+    pub circle: bool,
 }
 
 impl Default for Params {
     fn default() -> Self {
-        Params { alpha: 0.5, tries: 60, patience: 120, kinds: Kinds::default(), min_r: MIN_R, min_h: MIN_H, elong: 1.0 }
+        Params { alpha: 0.5, tries: 60, patience: 120, kinds: Kinds::default(), min_r: MIN_R, min_h: MIN_H, elong: 1.0, cap: f64::INFINITY, circle: false }
     }
 }
 
@@ -492,6 +495,8 @@ impl Target {
             Some((px, py)) => (px as f64 + r.f(), py as f64 + r.f()),
             None => (r.f() * self.w as f64, r.f() * self.h as f64),
         };
+        // 半径の上限があれば、乱択の大きさもその内に（GDR-FIT-013。上限がなければ変わらない）
+        let max_r = if self.params.cap.is_finite() { max_r.min((self.params.cap - 1.0).max(0.0)) } else { max_r };
         match kind {
             Kind::Ellipse => Geom::Ellipse(self.elongate(Ellipse { x, y, rx: (1.0 + r.f() * max_r).max(self.params.min_r), ry: (1.0 + r.f() * max_r).max(self.params.min_r), a: r.f() * PI })),
             Kind::Rect => Geom::Rect(self.elongate(Ellipse { x, y, rx: (1.0 + r.f() * max_r).max(self.params.min_r), ry: (1.0 + r.f() * max_r).max(self.params.min_r), a: r.f() * PI })),
@@ -499,8 +504,19 @@ impl Target {
         }
     }
 
-    /// 細長さの下限を守る: rx を長い軸にそろえ（向きを 90 度回す）、短いほうの elong 倍まで伸ばす（GDR-FIT-008）
-    fn elongate(&self, mut e: Ellipse) -> Ellipse {
+    /// 細長さの下限を守る: rx を長い軸にそろえ（向きを 90 度回す）、短いほうの elong 倍まで伸ばす（GDR-FIT-008）。
+    /// あわせて半径の上限と円の縛りを守る（GDR-FIT-013。上限が勝つ）
+    fn elongate(&self, e: Ellipse) -> Ellipse {
+        let mut e = self.elongate0(e);
+        if self.params.circle {
+            e.ry = e.rx;
+        }
+        e.rx = e.rx.min(self.params.cap);
+        e.ry = e.ry.min(self.params.cap);
+        e
+    }
+
+    fn elongate0(&self, mut e: Ellipse) -> Ellipse {
         if self.params.elong <= 1.0 {
             return e;
         }
@@ -686,6 +702,13 @@ impl Target {
                     // 丸めで細長さが割れたら、長いほうを 0.1 単位で切り上げる（向きはそろえてある）
                     q.rx = (q.ry * self.params.elong * 10.0).ceil() / 10.0;
                 }
+                if self.params.circle {
+                    q.ry = q.rx;
+                }
+                // 上限は 0.1 単位で切り下げる（GDR-FIT-013）
+                let cap = (self.params.cap * 10.0).floor() / 10.0;
+                q.rx = q.rx.min(cap);
+                q.ry = q.ry.min(cap);
                 if matches!(s.e, Geom::Ellipse(_)) { Geom::Ellipse(q) } else { Geom::Rect(q) }
             }
             Geom::Tri(p) => Geom::Tri(p.map(|(x, y)| (r1(x), r1(y)))),
@@ -1018,6 +1041,23 @@ mod tests {
                 assert_eq!(one, run_all(&t, &plan(43, batch, j)), "batch {batch} threads {j}");
             }
         }
+    }
+
+    #[test]
+    fn cap_and_circle_are_kept() {
+        // 半径の上限と円の縛り（GDR-FIT-013）: 乱択・山登り・丸めの後も守られる
+        let mut t = stripes();
+        t.params.cap = 4.0;
+        t.params.circle = true;
+        let (shapes, _, _) = run_all(&t, &plan(40, 4, 2));
+        let mut n = 0;
+        for s in shapes.iter().flatten() {
+            if let Geom::Ellipse(e) = s.e {
+                assert!(e.rx <= 4.0 && e.ry <= 4.0 && e.rx == e.ry, "{e:?}");
+                n += 1;
+            }
+        }
+        assert!(n > 5);
     }
 
     #[test]

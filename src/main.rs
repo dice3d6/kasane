@@ -13,6 +13,7 @@ mod mask;
 mod morph;
 mod movie;
 mod palette;
+mod prep;
 mod quiz;
 
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
@@ -142,17 +143,42 @@ struct Style {
     min_r: Option<f64>,
     /// 細長さの下限（GDR-FIT-008）
     elong: Option<f64>,
+    /// 下ごしらえ・固定のパレット（rrggbb,…）・下地の色・半径の上限（評価の大きさに対する比）・円に縛る（GDR-FIT-013）
+    prep: &'static [prep::Step],
+    palette: Option<&'static str>,
+    base: Option<[u8; 3]>,
+    cap: Option<f64>,
+    circle: bool,
 }
 
-const STYLES: [Style; 8] = [
-    Style { name: "poster", kinds: "ellipse", n: 4500, alpha: 1.0, colors: Some(6), batch: None, size: None, pow: None, min_r: Some(3.0), elong: None },
-    Style { name: "woodcut", kinds: "triangle", n: 4500, alpha: 1.0, colors: Some(3), batch: None, size: None, pow: None, min_r: Some(1.0), elong: None },
-    Style { name: "lowpoly", kinds: "triangle", n: 600, alpha: 1.0, colors: None, batch: None, size: None, pow: Some(3.0), min_r: None, elong: None },
-    Style { name: "mosaic", kinds: "rect", n: 800, alpha: 1.0, colors: None, batch: None, size: None, pow: Some(3.0), min_r: None, elong: None },
-    Style { name: "abstract", kinds: "ellipse", n: 225, alpha: 0.5, colors: None, batch: Some(1), size: None, pow: Some(2.0), min_r: None, elong: None },
-    Style { name: "icon", kinds: "ellipse,triangle", n: 900, alpha: 1.0, colors: Some(4), batch: None, size: None, pow: None, min_r: Some(3.0), elong: None },
-    Style { name: "brush", kinds: "ellipse", n: 1500, alpha: 0.8, colors: None, batch: None, size: None, pow: None, min_r: Some(2.5), elong: Some(6.0) },
-    Style { name: "placeholder", kinds: "ellipse", n: 60, alpha: 0.5, colors: None, batch: Some(1), size: Some(64.0), pow: None, min_r: None, elong: None },
+/// 作風の組の、足した値の既定（使わない）
+const PLAIN: Style = Style { name: "", kinds: "ellipse", n: 45000, alpha: 0.5, colors: None, batch: None, size: None, pow: None, min_r: None, elong: None, prep: &[], palette: None, base: None, cap: None, circle: false };
+const WHITE: [u8; 3] = [255, 255, 255];
+const INK: [u8; 3] = [32, 32, 32];
+const BLUE: [u8; 3] = [31, 78, 140];
+const BOARD: [u8; 3] = [47, 74, 58];
+const CHALK: [u8; 3] = [238, 238, 230];
+
+const STYLES: [Style; 18] = [
+    Style { name: "poster", kinds: "ellipse", n: 4500, alpha: 1.0, colors: Some(6), batch: None, size: None, pow: None, min_r: Some(3.0), elong: None, ..PLAIN },
+    Style { name: "woodcut", kinds: "triangle", n: 4500, alpha: 1.0, colors: Some(3), batch: None, size: None, pow: None, min_r: Some(1.0), elong: None, ..PLAIN },
+    Style { name: "lowpoly", kinds: "triangle", n: 600, alpha: 1.0, colors: None, batch: None, size: None, pow: Some(3.0), min_r: None, elong: None, ..PLAIN },
+    Style { name: "mosaic", kinds: "rect", n: 800, alpha: 1.0, colors: None, batch: None, size: None, pow: Some(3.0), min_r: None, elong: None, ..PLAIN },
+    Style { name: "abstract", kinds: "ellipse", n: 225, alpha: 0.5, colors: None, batch: Some(1), size: None, pow: Some(2.0), min_r: None, elong: None, ..PLAIN },
+    Style { name: "icon", kinds: "ellipse,triangle", n: 900, alpha: 1.0, colors: Some(4), batch: None, size: None, pow: None, min_r: Some(3.0), elong: None, ..PLAIN },
+    Style { name: "brush", kinds: "ellipse", n: 1500, alpha: 0.8, colors: None, batch: None, size: None, pow: None, min_r: Some(2.5), elong: Some(6.0), ..PLAIN },
+    // GDR-CLI-003（スプリント 16）。値はたたき台で、描いて見て決める
+    Style { name: "sketch", n: 3000, alpha: 0.9, min_r: Some(1.0), elong: Some(6.0), prep: &[prep::Step::Lines { fg: INK, bg: WHITE }], palette: Some("ffffff,202020"), base: Some(WHITE), ..PLAIN },
+    Style { name: "pencil", n: 6000, alpha: 0.35, min_r: Some(0.8), elong: Some(8.0), prep: &[prep::Step::Paper], palette: Some("ffffff,303030"), base: Some(WHITE), cap: Some(0.04), ..PLAIN },
+    Style { name: "pointillism", n: 6000, alpha: 1.0, prep: &[prep::Step::Vivid(1.8)], cap: Some(0.012), circle: true, ..PLAIN },
+    Style { name: "watercolor", n: 1500, alpha: 0.25, min_r: Some(3.0), prep: &[prep::Step::Vivid(1.4), prep::Step::Blur], base: Some(WHITE), ..PLAIN },
+    Style { name: "mono", prep: &[prep::Step::Gray], ..PLAIN },
+    Style { name: "sepia", prep: &[prep::Step::Sepia], ..PLAIN },
+    Style { name: "blueprint", n: 3000, alpha: 0.9, min_r: Some(1.0), elong: Some(6.0), prep: &[prep::Step::Lines { fg: WHITE, bg: BLUE }], palette: Some("1f4e8c,ffffff"), base: Some(BLUE), ..PLAIN },
+    Style { name: "chalk", n: 3000, alpha: 0.6, min_r: Some(1.2), elong: Some(4.0), prep: &[prep::Step::Lines { fg: CHALK, bg: BOARD }], palette: Some("2f4a3a,eeeee6"), base: Some(BOARD), ..PLAIN },
+    Style { name: "popart", n: 4500, alpha: 1.0, min_r: Some(3.0), prep: &[prep::Step::Vivid(2.5)], palette: Some("ff2d6f,ffd400,00b4ff,1b1b1b,ffffff"), ..PLAIN },
+    Style { name: "comic", n: 4500, alpha: 1.0, colors: Some(7), min_r: Some(1.0), prep: &[prep::Step::Ink], ..PLAIN },
+    Style { name: "placeholder", kinds: "ellipse", n: 60, alpha: 0.5, colors: None, batch: Some(1), size: Some(64.0), pow: None, min_r: None, elong: None, ..PLAIN },
 ];
 
 /// パレットのときの細さの下限の既定（スタイルがなければ。GDR-FIT-007）
@@ -376,6 +402,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         o.size = o.size.or(st.size);
         o.min_r = st.min_r;
         o.elong = st.elong.unwrap_or(1.0);
+        if o.colors.is_none() && o.palette.is_none() && let Some(p) = st.palette {
+            o.palette = Some(palette::parse(p)?);
+        }
     }
     if !(o.alpha > 0.0 && o.alpha <= 1.0) {
         return Err("--alpha は 0 より大きく 1 以下です".into());
@@ -512,6 +541,8 @@ struct Work {
     px: Vec<f64>,
     /// 透明のある絵のとき、評価の画素ごとの不透明（中心の元の画素が不透明。GDR-IO-008）
     opaque: Option<Vec<bool>>,
+    /// 下ごしらえの前の絵（作風の下ごしらえがあるとき。クイズの「写真へ」に使う。GDR-FIT-013）
+    orig: Option<Vec<f64>>,
 }
 
 /// 絵を、縦横比 w:h に真ん中で切り抜き、w×h に縮める（面積平均。--morph の B。GDR-ANIM-002）
@@ -597,7 +628,7 @@ fn shrink(src: &bmp::Image, size: f64) -> Work {
             })
             .collect()
     });
-    Work { ow: src.w, oh: src.h, w, h, k, px, opaque }
+    Work { ow: src.w, oh: src.h, w, h, k, px, opaque, orig: None }
 }
 
 /// 描いた層 1 つ
@@ -654,7 +685,18 @@ fn run(o: &Opt) -> Result<(), String> {
     let size = o.size.unwrap_or(lv.size.unwrap_or((src.w.max(src.h) as f64).min(800.0)));
     let batch = o.batch.unwrap_or(lv.batch);
     let searches = o.searches.unwrap_or(lv.k);
-    let work = shrink(&src, size);
+    let mut work = shrink(&src, size);
+    if let Some(st) = o.style
+        && !st.prep.is_empty()
+    {
+        // 下ごしらえ（GDR-FIT-013）: 透明な所は先にまわりの不透明な色で埋め、加工の前の絵を残す
+        if let Some(op) = &work.opaque {
+            let hole: Vec<bool> = op.iter().map(|v| !v).collect();
+            mask::fill_holes(&mut work.px, &hole, &vec![true; work.w * work.h], work.w, work.h, Fill::Smooth, [255.0; 3]);
+        }
+        work.orig = Some(work.px.clone());
+        prep::apply(&mut work.px, work.w, work.h, st.prep);
+    }
     let cm = Common { o, size, batch, searches };
     let scale = |n: usize| (n * lv.num / lv.den).max(1);
 
@@ -708,7 +750,10 @@ fn run(o: &Opt) -> Result<(), String> {
         say!("→ {}（描いた結果の画質は scripts/quality.sh で測る）", o.output);
         if let (Some(mp4), Some(to)) = (&o.morph, &o.to) {
             // モーフィング: B を A と同じ大きさ・設定で描き、図形どうしを補間する（GDR-ANIM-002）
-            let wb = Work { px: fit_to(&bmp::load(to)?, work.w, work.h), ow: work.ow, oh: work.oh, w: work.w, h: work.h, k: work.k, opaque: None };
+            let mut wb = Work { px: fit_to(&bmp::load(to)?, work.w, work.h), ow: work.ow, oh: work.oh, w: work.w, h: work.h, k: work.k, opaque: None, orig: None };
+            if let Some(st) = o.style {
+                prep::apply(&mut wb.px, wb.w, wb.h, st.prep);
+            }
             let db = draw(&cm, &wb, ly, started)?;
             say!("変わった先 {to}: 図形 {}（重なりで捨てた {}）", db.count, db.discarded);
             let scr = movie::Screen::new(work.w, work.h, o.aspect);
@@ -870,12 +915,19 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     };
     if !pal.is_empty() {
         avg = palette::nearest(&pal, &avg);
+    }
+    // 作風の下地の色（GDR-FIT-013。白い紙など）
+    if let Some(b) = o.style.and_then(|st| st.base) {
+        avg = b.map(|v| v as f64);
+    }
+    if !pal.is_empty() {
         say!("{}パレット: {}", if ly.name.is_empty() { String::new() } else { format!("層 {}: ", ly.name) }, palette::label(&pal));
         d_palette = palette::label(&pal);
     }
     let min_r = o.min_r.unwrap_or(if pal.is_empty() { fit::MIN_R } else { PALETTE_MIN_R });
     let min_h = if o.min_r.is_none() && pal.is_empty() { fit::MIN_H } else { 2.0 * min_r };
-    let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, min_r, min_h, elong: o.elong, ..Params::default() }, palette: pal };
+    let (cap, circle) = o.style.map(|st| (st.cap.map(|c| c * cm.size).unwrap_or(f64::INFINITY), st.circle)).unwrap_or((f64::INFINITY, false));
+    let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, min_r, min_h, elong: o.elong, cap, circle, ..Params::default() }, palette: pal };
     let mut cur: Vec<f64> = (0..w * h * 3).map(|i| avg[i % 3]).collect();
     // 透明のある絵: 動画のコマでは透明を表せないので、透明な所は白にする（図形は不透明な所だけに置く。GDR-IO-008）
     if let Some(op) = &work.opaque {
@@ -962,7 +1014,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     if let (Some(texts), Some(mp4)) = (&quiz_texts, &o.quiz) {
         let qtmp = movie::temp_path("quiz");
         // 透明のある絵: 透明な所は写真の代わりに描き終えた絵の色にする（切り替えで色が飛ばない。GDR-IO-008）
-        let mut photo = work.px.clone();
+        let mut photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
         if let Some(op) = &work.opaque {
             for i in (0..w * h).filter(|&i| !op[i]) {
                 photo[i * 3..i * 3 + 3].copy_from_slice(&cur[i * 3..i * 3 + 3]);
