@@ -123,7 +123,7 @@ pub fn group(pct: f64) -> usize {
 }
 
 /// 凸多角形を塗る（縁は辺までの距離でぼかす）。clip: 塗る範囲。out_a: 範囲の外に掛ける濃さ
-fn fill(buf: &mut [f64], p: &[(f64, f64)], col: [f64; 3], alpha: f64, clip: Option<(f64, f64, f64, f64)>, out_a: f64) {
+fn fill(buf: &mut [f64], (sw, sh): (usize, usize), p: &[(f64, f64)], col: [f64; 3], alpha: f64, clip: Option<(f64, f64, f64, f64)>, out_a: f64) {
     let n = p.len();
     if n < 3 || alpha <= 0.0 {
         return;
@@ -150,12 +150,12 @@ fn fill(buf: &mut [f64], p: &[(f64, f64)], col: [f64; 3], alpha: f64, clip: Opti
         x1 = x1.max(x);
         y1 = y1.max(y);
     }
-    if x1 < 0.0 || y1 < 0.0 || x0 > W as f64 || y0 > H as f64 {
+    if x1 < 0.0 || y1 < 0.0 || x0 > sw as f64 || y0 > sh as f64 {
         return;
     }
     let (xa, ya) = (x0.floor().max(0.0) as usize, y0.floor().max(0.0) as usize);
-    let xb = x1.ceil().min(W as f64 - 1.0).max(0.0) as usize;
-    let yb = y1.ceil().min(H as f64 - 1.0).max(0.0) as usize;
+    let xb = x1.ceil().min(sw as f64 - 1.0).max(0.0) as usize;
+    let yb = y1.ceil().min(sh as f64 - 1.0).max(0.0) as usize;
     for y in ya..=yb {
         let py = y as f64 + 0.5;
         for x in xa..=xb {
@@ -177,7 +177,7 @@ fn fill(buf: &mut [f64], p: &[(f64, f64)], col: [f64; 3], alpha: f64, clip: Opti
             if a <= 0.0 {
                 continue;
             }
-            let o = (y * W + x) * 3;
+            let o = (y * sw + x) * 3;
             for c in 0..3 {
                 buf[o + c] = buf[o + c] * (1.0 - a) + col[c] * a;
             }
@@ -185,21 +185,25 @@ fn fill(buf: &mut [f64], p: &[(f64, f64)], col: [f64; 3], alpha: f64, clip: Opti
     }
 }
 
-fn rect(buf: &mut [f64], x0: f64, y0: f64, x1: f64, y1: f64, col: [f64; 3], a: f64) {
-    fill(buf, &[(x0, y0), (x1, y0), (x1, y1), (x0, y1)], col, a, None, 1.0);
+fn rect(buf: &mut [f64], d: (usize, usize), x0: f64, y0: f64, x1: f64, y1: f64, col: [f64; 3], a: f64) {
+    fill(buf, d, &[(x0, y0), (x1, y0), (x1, y1), (x0, y1)], col, a, None, 1.0);
 }
 
-/// RGBA の絵を、左上 (x0, y0)・横のずれ dx で重ねる（濃さ k）
-fn blit(buf: &mut [f64], o: &Overlay, ow: usize, x0: f64, y0: usize, k: f64) {
+/// RGBA の絵を、左上 (x0, y0) で重ねる（濃さ k）。画面の外の画素は飛ばす
+fn blit(buf: &mut [f64], (sw, sh): (usize, usize), o: &Overlay, ow: usize, x0: f64, y0: f64, k: f64) {
     let oh = o.px.len() / ow;
     for y in 0..oh {
-        let yy = y0 + y;
-        if yy >= H {
+        let yf = y as f64 + y0;
+        if yf < 0.0 {
+            continue;
+        }
+        let yy = yf as usize;
+        if yy >= sh {
             break;
         }
         for x in 0..ow {
             let xx = x as f64 + x0;
-            if xx < 0.0 || xx >= W as f64 {
+            if xx < 0.0 || xx >= sw as f64 {
                 continue;
             }
             let p = o.px[y * ow + x];
@@ -207,7 +211,7 @@ fn blit(buf: &mut [f64], o: &Overlay, ow: usize, x0: f64, y0: usize, k: f64) {
             if a <= 0.0 {
                 continue;
             }
-            let i = (yy * W + xx as usize) * 3;
+            let i = (yy * sw + xx as usize) * 3;
             for c in 0..3 {
                 buf[i + c] = buf[i + c] * (1.0 - a) + p[c] as f64 * a;
             }
@@ -231,6 +235,8 @@ pub struct Input<'a> {
     pub pause: f64,
     /// 雪崩の演出（GDR-ANIM-008）
     pub avalanche: bool,
+    /// 横長（1280×720。GDR-ANIM-010）
+    pub landscape: bool,
 }
 
 /// 場面の区切り（名前・始まり・終わり。止めた分を含む実際の時刻）
@@ -385,24 +391,24 @@ pub fn scenes(groups: &[usize], pause: f64, avalanche: bool) -> Vec<Scene> {
 }
 
 /// 文言の絵（ラベルの帯・大きな文字）。SVG を sips で絵にする
-fn label_svg(text: &str, dark: bool) -> String {
+fn label_svg(text: &str, dark: bool, w: usize) -> String {
     let units: f64 = text.chars().map(|c| if c.is_ascii() { 0.6 } else { 1.0 }).sum::<f64>().max(1.0);
-    let fs = 30.0f64.min(W as f64 * 0.85 / units);
+    let fs = 30.0f64.min(w as f64 * 0.85 / units);
     let col = if dark { "#202024" } else { "#f4f4f4" };
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{LH}" viewBox="0 0 {W} {LH}"><text x="{}" y="{:.1}" font-family="Hiragino Sans" font-weight="600" font-size="{fs:.1}" fill="{col}" text-anchor="middle">{}</text></svg>"##,
-        W / 2,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{LH}" viewBox="0 0 {w} {LH}"><text x="{}" y="{:.1}" font-family="Hiragino Sans" font-weight="600" font-size="{fs:.1}" fill="{col}" text-anchor="middle">{}</text></svg>"##,
+        w / 2,
         LH as f64 / 2.0 + fs * 0.35,
         quiz::esc_text(text)
     )
 }
 
-fn big_svg(text: &str) -> String {
+fn big_svg(text: &str, w: usize) -> String {
     let units: f64 = text.chars().map(|c| if c.is_ascii() { 0.6 } else { 1.0 }).sum::<f64>().max(1.0);
-    let fs = 64.0f64.min(W as f64 * 0.85 / units);
+    let fs = 64.0f64.min(w as f64 * 0.85 / units);
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{BH}" viewBox="0 0 {W} {BH}"><rect x="0" y="0" width="{W}" height="{BH}" fill="rgb(0,0,0)" fill-opacity="0.55"/><text x="{}" y="{:.1}" font-family="Hiragino Sans" font-weight="600" font-size="{fs:.1}" fill="#ffffff" text-anchor="middle">{}</text></svg>"##,
-        W / 2,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{BH}" viewBox="0 0 {w} {BH}"><rect x="0" y="0" width="{w}" height="{BH}" fill="rgb(0,0,0)" fill-opacity="0.55"/><text x="{}" y="{:.1}" font-family="Hiragino Sans" font-weight="600" font-size="{fs:.1}" fill="#ffffff" text-anchor="middle">{}</text></svg>"##,
+        w / 2,
         BH as f64 / 2.0 + fs * 0.35,
         quiz::esc_text(text)
     )
@@ -411,6 +417,49 @@ fn big_svg(text: &str) -> String {
 /// 図形をグループに分ける（面積は評価の絵の面積に対する %）
 pub fn groups(shapes: &[Shape], w: usize, h: usize) -> Vec<usize> {
     shapes.iter().map(|s| group(area(&polygon(&s.e)) / (w * h) as f64 * 100.0)).collect()
+}
+
+/// 画面の配置（GDR-ANIM-010）: 画面の大きさ・絵の倍率と場所・ラベルの帯の上・箱・文字の絵を置く左と幅
+#[derive(Clone, Copy, Debug)]
+struct Layout {
+    dim: (usize, usize),
+    sc: f64,
+    pw: f64,
+    ph: f64,
+    ox: f64,
+    oy: f64,
+    ly: f64,
+    bx0: f64,
+    by0: f64,
+    bx1: f64,
+    by1: f64,
+    tx: f64,
+    tw: usize,
+}
+
+/// 横長の絵の枠の最大の幅
+const LAND_PIC_W: f64 = 800.0;
+
+/// 縦長（720×1280）: 絵は上の枠（672×850）、その下にラベルの帯と箱。横長（1280×720）: 絵は左の枠（最大 800×672）、絵の右の残りにラベルの帯と箱
+fn layout(iw: usize, ih: usize, landscape: bool) -> Layout {
+    let (w, h) = (iw as f64, ih as f64);
+    if landscape {
+        // 絵は左に寄せて最大 800×672、箱は絵の右の残り全部（レビュー A-1）
+        let (sw, sh) = (H, W);
+        let (aw, ah) = (LAND_PIC_W, sh as f64 - 48.0);
+        let sc = (aw / w).min(ah / h);
+        let (pw, ph) = ((w * sc).round(), (h * sc).round());
+        let (ox, oy) = (24.0, (24.0 + (ah - ph) / 2.0).round());
+        let (bx0, bx1) = (ox + pw + 24.0, sw as f64 - 24.0);
+        let ly = 24.0;
+        Layout { dim: (sw, sh), sc, pw, ph, ox, oy, ly, bx0, by0: ly + LH as f64 + 6.0, bx1, by1: sh as f64 - 24.0, tx: bx0, tw: (bx1 - bx0) as usize }
+    } else {
+        let sc = (672.0 / w).min(850.0 / h);
+        let (pw, ph) = ((w * sc).round(), (h * sc).round());
+        let (ox, oy) = (((W as f64 - pw) / 2.0).round(), 28.0);
+        let ly = oy + ph + 10.0;
+        Layout { dim: (W, H), sc, pw, ph, ox, oy, ly, bx0: 24.0, by0: ly + LH as f64 + 6.0, bx1: W as f64 - 24.0, by1: H as f64 - 24.0, tx: 0.0, tw: W }
+    }
 }
 
 /// 部品箱の動画のコマを .mov に書く。区切りの時刻の表を返す
@@ -423,13 +472,10 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
     let p = plan(&grp, inp.avalanche.then_some(&diag[..]));
     let pause = inp.pause;
     let total = frames(&grp, pause, inp.avalanche);
-    // 絵の場所: 上の枠（672×850）に縦横比を保って収める
-    let sc = (672.0 / w).min(850.0 / h);
-    let (pw, ph) = ((w * sc).round(), (h * sc).round());
-    let (ox, oy) = (((W as f64 - pw) / 2.0).round(), 28.0);
+    let lay = layout(inp.w, inp.h, inp.landscape);
+    let Layout { dim, sc, pw, ph, ox, oy, ly, bx0, by0, bx1, by1, tx, tw: txw } = lay;
+    let (sw, sh) = dim;
     let clip = (ox, oy, ox + pw, oy + ph);
-    let ly = oy + ph + 10.0;
-    let (bx0, by0, bx1, by1) = (24.0, ly + LH as f64 + 6.0, W as f64 - 24.0, H as f64 - 24.0);
     let (tw, th) = (bx1 - bx0 - 16.0, by1 - by0 - 16.0);
 
     // 図形ごとの色・中心・相対の頂点・半径（評価の座標）
@@ -517,17 +563,17 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
     if let Some(t) = &inp.texts {
         for g in 0..G {
             let dark = lum(BOXES[boxc[g]].1) > 128.0;
-            labels.push(if t[g].is_empty() || p.members[g].is_empty() { None } else { Some(quiz::render_svg(&label_svg(&t[g], dark), W, LH)?) });
+            labels.push(if t[g].is_empty() || p.members[g].is_empty() { None } else { Some(quiz::render_svg(&label_svg(&t[g], dark, txw), txw, LH)?) });
         }
         if let Some(av) = &p.av {
             let dark = lum(BOXES[boxc[av.g]].1) > 128.0;
             for &(sg, _) in &av.tiers {
-                av_labels.push(if t[sg].is_empty() { None } else { Some(quiz::render_svg(&label_svg(&t[sg], dark), W, LH)?) });
+                av_labels.push(if t[sg].is_empty() { None } else { Some(quiz::render_svg(&label_svg(&t[sg], dark, txw), txw, LH)?) });
             }
         }
         for k in 0..2 {
             let s = &t[G + k];
-            bigs.push(if s.is_empty() { None } else { Some(quiz::render_svg(&big_svg(s), W, BH)?) });
+            bigs.push(if s.is_empty() { None } else { Some(quiz::render_svg(&big_svg(s, txw), txw, BH)?) });
         }
     }
     // 写真（評価の大きさ）を絵の場所の大きさに（双一次）
@@ -554,9 +600,9 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
             .collect()
     });
 
-    let mut mov = MovWriter::new(out, W, H, total).map_err(|e| format!("部品箱: {e}"))?;
-    let mut bytes = vec![0u8; W * H * 3];
-    let mut buf = vec![0.0; W * H * 3];
+    let mut mov = MovWriter::new(out, sw, sh, total).map_err(|e| format!("部品箱: {e}"))?;
+    let mut bytes = vec![0u8; sw * sh * 3];
+    let mut buf = vec![0.0; sw * sh * 3];
     let al = inp.alpha;
     let to_screen = |i: usize, px: f64, py: f64, ang: f64, scale: f64| -> Vec<(f64, f64)> {
         let (ca, sa) = (ang.cos(), ang.sin());
@@ -570,12 +616,12 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
         // 絵: 下地と、着いた図形を描いた順に重ねる
         let ba = ((t - 0.2) / 0.7).clamp(0.0, 1.0);
         let su = ((t - p.t_sc) / SCATTER).clamp(0.0, 1.0);
-        rect(&mut buf, clip.0, clip.1, clip.2, clip.3, inp.base, ba);
+        rect(&mut buf, dim, clip.0, clip.1, clip.2, clip.3, inp.base, ba);
         if su > 0.0 {
             // はじける: 下は下地から写真へ混ぜ、図形を外へずらしながら薄くする
             for y in 0..phi {
                 for x in 0..pwi {
-                    let o = ((oy as usize + y) * W + ox as usize + x) * 3;
+                    let o = ((oy as usize + y) * sw + ox as usize + x) * 3;
                     for c in 0..3 {
                         buf[o + c] = inp.base[c] * (1.0 - su) + photo[(y * pwi + x) * 3 + c] * su;
                     }
@@ -593,7 +639,7 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
                     let dist = 0.6 * h * (0.4 + 0.6 * rnd(i, 7)) * e;
                     let ang = 0.6 * (rnd(i, 8) - 0.5) * 2.0 * e;
                     let pts = to_screen(i, ox + (c.0 + ddx * dist) * sc, oy + (c.1 + ddy * dist) * sc, ang, sc);
-                    fill(&mut buf, &pts, col(i), al * (1.0 - su), Some(clip), 0.0);
+                    fill(&mut buf, dim, &pts, col(i), al * (1.0 - su), Some(clip), 0.0);
                 }
             }
         } else {
@@ -605,11 +651,11 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
                         let u = ((t - p.launch[i]) / p.dur[i]).clamp(0.0, 1.0);
                         let e = ease_out(u);
                         let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc * (1.25 - 0.25 * e));
-                        fill(&mut buf, &pts, col(i), al * e, Some(clip), 0.0);
+                        fill(&mut buf, dim, &pts, col(i), al * e, Some(clip), 0.0);
                     }
                 } else if t >= p.launch[i] + p.dur[i] {
                     let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc);
-                    fill(&mut buf, &pts, col(i), al, Some(clip), 0.0);
+                    fill(&mut buf, dim, &pts, col(i), al, Some(clip), 0.0);
                 }
             }
         }
@@ -617,7 +663,7 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
         if let Some(hd) = &hide {
             for (q, &hh) in hd.iter().enumerate() {
                 if hh && su < 1.0 {
-                    let o = ((oy as usize + q / pwi) * W + ox as usize + q % pwi) * 3;
+                    let o = ((oy as usize + q / pwi) * sw + ox as usize + q % pwi) * 3;
                     buf[o..o + 3].copy_from_slice(&PAGE);
                 }
             }
@@ -627,19 +673,22 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
             if p.members[g].is_empty() || p.box_in[g].is_nan() {
                 continue;
             }
-            let dx = if t < p.box_in[g] {
+            // 縦長は右から入って左へ、横長は下から入って上へ抜ける（GDR-ANIM-010）
+            let span = if inp.landscape { sh } else { sw } as f64;
+            let d = if t < p.box_in[g] {
                 continue;
             } else if t < p.box_in[g] + SLIDE {
-                W as f64 * (1.0 - ease_out((t - p.box_in[g]) / SLIDE))
+                span * (1.0 - ease_out((t - p.box_in[g]) / SLIDE))
             } else if t < p.box_out[g] {
                 0.0
             } else if t < p.box_out[g] + SLIDE {
-                -(W as f64) * ease((t - p.box_out[g]) / SLIDE)
+                -span * ease((t - p.box_out[g]) / SLIDE)
             } else {
                 continue;
             };
+            let (dx, dy) = if inp.landscape { (0.0, d) } else { (d, 0.0) };
             let bcol = BOXES[boxc[g]].1;
-            rect(&mut buf, bx0 + dx, by0, bx1 + dx, by1, bcol, 1.0);
+            rect(&mut buf, dim, bx0 + dx, by0 + dy, bx1 + dx, by1 + dy, bcol, 1.0);
             // ラベル: 雪崩の間は、後ろの箱の席の文言を区間を等分して順に（GDR-ANIM-008）
             // ラベル: まとめた箱は、始まった雪崩のうち最後の段の席（入りのときは最初の段の席。GDR-ANIM-008）
             let lab = match &p.av {
@@ -650,14 +699,14 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
                 _ => labels.get(g).and_then(|o| o.as_ref()),
             };
             if let Some(lab) = lab {
-                rect(&mut buf, bx0 + dx, ly, bx1 + dx, ly + LH as f64, bcol, 1.0);
-                blit(&mut buf, lab, W, dx, ly as usize, 1.0);
+                rect(&mut buf, dim, bx0 + dx, ly + dy, bx1 + dx, ly + LH as f64 + dy, bcol, 1.0);
+                blit(&mut buf, dim, lab, txw, tx + dx, (ly as usize) as f64 + dy, 1.0);
             }
             // 段の区切りの細い線（まとめた箱）
             if let Some(av) = p.av.as_ref().filter(|av| av.g == g) {
                 for j in 1..av.tiers.len() {
-                    let y = by0 + 8.0 + th * j as f64 / av.tiers.len() as f64;
-                    rect(&mut buf, bx0 + dx + 8.0, y - 0.75, bx1 + dx - 8.0, y + 0.75, if lum(bcol) > 128.0 { [120.0; 3] } else { [150.0; 3] }, 0.6);
+                    let y = by0 + dy + 8.0 + th * j as f64 / av.tiers.len() as f64;
+                    rect(&mut buf, dim, bx0 + dx + 8.0, y - 0.75, bx1 + dx - 8.0, y + 0.75, if lum(bcol) > 128.0 { [120.0; 3] } else { [150.0; 3] }, 0.6);
                 }
             }
             for &i in &in_box(g) {
@@ -665,14 +714,14 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
                     continue;
                 }
                 let pop = 1.0 + 0.3 * (1.0 - ((p.launch[i] - t) / 0.4).clamp(0.0, 1.0));
-                let (cx, cy) = (bx0 + cell[i].0 + dx, by0 + cell[i].1);
+                let (cx, cy) = (bx0 + cell[i].0 + dx, by0 + cell[i].1 + dy);
                 // 箱の色に近い部品には、明るさの逆のふちを付ける
                 if cdist(col(i), bcol) < 120.0 {
                     let k = 1.0 + 2.0 / (geo[i].2 * fitk[i] * pop).max(1.0);
                     let edge = if lum(col(i)) < 128.0 { [245.0, 245.0, 245.0] } else { [20.0, 20.0, 24.0] };
-                    fill(&mut buf, &to_screen(i, cx, cy, 0.0, fitk[i] * pop * k), edge, 1.0, None, 1.0);
+                    fill(&mut buf, dim, &to_screen(i, cx, cy, 0.0, fitk[i] * pop * k), edge, 1.0, None, 1.0);
                 }
-                fill(&mut buf, &to_screen(i, cx, cy, 0.0, fitk[i] * pop), col(i), 1.0, None, 1.0);
+                fill(&mut buf, dim, &to_screen(i, cx, cy, 0.0, fitk[i] * pop), col(i), 1.0, None, 1.0);
             }
         }
         // 飛んでいる図形（描いた順）。箱と飛び始めは不透明、着くにつれて作風の不透明度へ
@@ -686,12 +735,16 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
             let _ = g;
             let (sx, sy) = (bx0 + cell[i].0, by0 + cell[i].1);
             let (ex, ey) = (ox + c.0 * sc, oy + c.1 * sc);
-            let (mx, my) = ((sx + ex) / 2.0 + (rnd(i, 1) - 0.5) * 200.0, sy.min(ey) - 100.0 - rnd(i, 2) * 120.0);
+            let (mx, mut my) = ((sx + ex) / 2.0 + (rnd(i, 1) - 0.5) * 200.0, sy.min(ey) - 100.0 - rnd(i, 2) * 120.0);
+            if inp.landscape {
+                // 横長は画面の上の外を通らないように（レビュー A-3）
+                my = my.max(10.0);
+            }
             let u = 1.0 - e;
             let (px, py) = (u * u * sx + 2.0 * u * e * mx + e * e * ex, u * u * sy + 2.0 * u * e * my + e * e * ey);
             let scale = fitk[i] + (sc - fitk[i]) * e;
             let ang = (1.0 - e) * (rnd(i, 3) - 0.5) * 2.0 * PI;
-            fill(&mut buf, &to_screen(i, px, py, ang, scale), col(i), 1.0 + (al - 1.0) * e, Some(clip), 1.0 - e);
+            fill(&mut buf, dim, &to_screen(i, px, py, ang, scale), col(i), 1.0 + (al - 1.0) * e, Some(clip), 1.0 - e);
         }
         // 大きな文字（しめの間・完成形）
         let spans = [(p.t_gap, p.t_sc + 0.5), (p.t_sc + SCATTER * 0.6, p.end + 1.0)];
@@ -701,7 +754,7 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
                 && t <= a1
             {
                 let fa = ((t - a0) / 0.25).min((a1 - t) / 0.25).clamp(0.0, 1.0);
-                blit(&mut buf, o, W, 0.0, ((by0 + by1) / 2.0) as usize - BH / 2, fa);
+                blit(&mut buf, dim, o, txw, tx, (((by0 + by1) / 2.0) as usize - BH / 2) as f64, fa);
             }
         }
         for (o, v) in bytes.iter_mut().zip(&buf) {
@@ -764,6 +817,27 @@ mod tests {
         let s = scenes(&grp, PAUSE, true);
         assert!(s.iter().any(|x| x.name.starts_with("雪崩 3")) && s.iter().all(|x| x.start.is_finite() && x.end >= x.start));
         assert_eq!((s.last().unwrap().end * FPS).ceil() as usize, frames(&grp, PAUSE, true));
+    }
+
+    #[test]
+    fn layouts() {
+        // 横長・縦長とも、絵・ラベル・箱が画面に収まり、横長の絵は左の枠・箱は右の列（GDR-ANIM-010）
+        for &(w, h) in &[(800, 448), (448, 800), (600, 600)] {
+            for land in [false, true] {
+                let l = layout(w, h, land);
+                let (sw, sh) = (l.dim.0 as f64, l.dim.1 as f64);
+                assert!(l.ox >= 0.0 && l.oy >= 0.0 && l.ox + l.pw <= sw && l.oy + l.ph <= sh);
+                assert!(l.bx0 < l.bx1 && l.by0 < l.by1 && l.bx1 <= sw && l.by1 <= sh && l.ly >= 0.0);
+                assert!(l.tx + l.tw as f64 <= sw);
+                if land {
+                    assert_eq!(l.dim, (1280, 720));
+                    assert!(l.ox + l.pw <= l.bx0);
+                } else {
+                    assert_eq!(l.dim, (W, H));
+                    assert!(l.oy + l.ph <= l.ly);
+                }
+            }
+        }
     }
 
     #[test]

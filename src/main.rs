@@ -48,6 +48,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --movie FILE   制作の過程を MP4 の動画（10 秒ほど）に書く（macOS の avconvert を使う。1 枚で描くときだけ）
       --quiz FILE    クイズの演出の動画（21 秒ほど。題 → 図形が飛んできて収まる → 白黒から色へ鮮明に → ヒント → 正解は… → 写真へ）
       --aspect 幅:高さ 動画の画面の比（例 9:16・1:1・4:5。余白はぼかした絵で埋める。既定は絵の形）
+                    （--parts は 9:16（縦長。既定）か 16:9（横長 1280×720）だけ）
       --camera FILE  層の奥行きで横に流れ、ゆっくり寄るカメラの動画（8 秒ほど。--layers と一緒に使う）
       --no-paper     地を透明にして線だけ残す（sketch・pencil・blueprint・chalk の作風）
       --anim FILE    層の動き（層の設定の move=blink・nod）の動画（6 秒。--layers と一緒に使う）
@@ -568,8 +569,21 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             return Err("--morph と出力の SVG が同じ名前です".into());
         }
     }
-    if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() && o.anim.is_none() && o.morph.is_none() {
-        return Err("--aspect は動画（--movie・--quiz・--camera・--anim・--morph）と一緒に使います".into());
+    if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() && o.anim.is_none() && o.morph.is_none() && o.parts.is_none() {
+        return Err("--aspect は動画（--movie・--quiz・--camera・--anim・--morph・--parts）と一緒に使います".into());
+    }
+    // 部品箱の動画は縦長（9:16）と横長（16:9）だけ（GDR-ANIM-010）。ほかの動画と一緒のときは、16:9 なら横長、ほかの比は部品箱では効かない
+    if o.parts.is_some()
+        && o.movie.is_none()
+        && o.quiz.is_none()
+        && o.camera.is_none()
+        && o.anim.is_none()
+        && o.morph.is_none()
+        && let Some(a) = o.aspect
+        && a != (9, 16)
+        && a != (16, 9)
+    {
+        return Err(format!("--parts の --aspect は 9:16（縦長 720×1280。既定）か 16:9（横長 1280×720）です: {}:{}", a.0, a.1));
     }
     if o.quiz_color_len.is_some() && !o.quiz_lines {
         return Err("--quiz-color-len は --quiz-from lines と一緒に使います".into());
@@ -1199,7 +1213,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             std::array::from_fn(|i| v[i].clone())
         });
         let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
-        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche };
+        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)) };
         let ptmp = movie::temp_path("parts");
         let scenes = std::fs::File::create(&ptmp.0)
             .map_err(|e| format!("{}: {e}", ptmp.0.display()))
@@ -1492,6 +1506,11 @@ mod tests {
         assert!(!av("a b.svg -n 2000 --parts p.mp4 --no-parts-avalanche"));
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-avalanche --no-parts-avalanche").is_err());
         assert!(args("a b.svg -n 2000 --no-parts-avalanche").is_err());
+        // 部品箱の画面の比（GDR-ANIM-010）
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --aspect 16:9").is_ok());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --aspect 9:16").is_ok());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --aspect 1:1").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --quiz q.mp4 --aspect 1:1").is_ok());
         assert_eq!(args("a b").unwrap().elong, 1.0);
         assert!(args("a b.svg --quiz q.mov").unwrap_err().contains(".mp4"));
         assert!(args("a b.svg --aspect 9:16").unwrap_err().contains("動画"));
