@@ -77,16 +77,27 @@ pub fn lines(px: &[f64], w: usize, h: usize) -> Vec<f64> {
 /// σ を k 倍した線の絵（k が大きいほど太く少ない線）
 pub fn lines_k(px: &[f64], w: usize, h: usize, k: f64) -> Vec<f64> {
     let sigma = (w.max(h) as f64 / 800.0).max(0.6) * k;
-    let y: Vec<f64> = (0..w * h).map(|i| luma(px, i)).collect();
-    let (g1, g2) = (blur1(&y, w, h, sigma), blur1(&y, w, h, sigma * 1.6));
     // 明るさが 0〜255 のときの値（τ 0.98・ε −1・φ 0.5）
     let (tau, eps, phi) = (0.98, -1.0, 0.5);
-    (0..w * h)
-        .map(|i| {
-            let d = g1[i] - tau * g2[i];
-            if d >= eps { 255.0 } else { (255.0 * (1.0 + (phi * (d - eps)).tanh())).clamp(0.0, 255.0) }
-        })
-        .collect()
+    let xdog = |y: &[f64]| -> Vec<f64> {
+        let (g1, g2) = (blur1(y, w, h, sigma), blur1(y, w, h, sigma * 1.6));
+        (0..w * h)
+            .map(|i| {
+                let d = g1[i] - tau * g2[i];
+                if d >= eps { 255.0 } else { (255.0 * (1.0 + (phi * (d - eps)).tanh())).clamp(0.0, 255.0) }
+            })
+            .collect()
+    };
+    // 明るさと、赤・緑・青のそれぞれで線を取り、いちばん濃い線を使う（明るさの近い色の境も線にする。GDR-FIT-013 の追記）
+    let y: Vec<f64> = (0..w * h).map(|i| luma(px, i)).collect();
+    let mut l = xdog(&y);
+    for c in 0..3 {
+        let ch: Vec<f64> = (0..w * h).map(|i| px[i * 3 + c]).collect();
+        for (a, b) in l.iter_mut().zip(xdog(&ch)) {
+            *a = a.min(b);
+        }
+    }
+    l
 }
 
 /// 下ごしらえを順にかける
@@ -222,6 +233,16 @@ mod tests {
         // 平らな絵には線が出ない
         let flat = vec![90.0; w * h * 3];
         assert!(lines(&flat, w, h).iter().all(|&v| v == 255.0));
+    }
+
+    #[test]
+    fn lines_on_color_edges() {
+        // 明るさが同じで色の違う境（赤と緑）にも線が出る
+        let (w, h) = (40, 10);
+        let (r, g) = ([200.0, 60.0, 60.0], [60.0, 128.0, 60.0]);
+        let px: Vec<f64> = (0..w * h).flat_map(|i| if i % w < 20 { r } else { g }).collect();
+        let l = lines(&px, w, h);
+        assert!((0..h).all(|y| (17..23).any(|x| l[y * w + x] < 128.0)));
     }
 
     #[test]
