@@ -22,6 +22,13 @@ pub enum Step {
     CPaper,
     /// 光る線（ネオン。暗い地に明るい色の線とにじみ。GDR-FIT-014）
     Neon,
+    /// 升目ごとの平均の色で塗る（長い辺の升の数。ピクセルアート。GDR-FIT-015）
+    Pixelate(usize),
+}
+
+/// 長い辺を cells 升に分けたときの升目の画素（整数。GDR-FIT-015）
+pub fn cell(w: usize, h: usize, cells: usize) -> usize {
+    ((w.max(h) as f64 / cells as f64).round() as usize).max(1)
 }
 
 /// ネオンの暗い地の色
@@ -158,6 +165,30 @@ pub fn apply(px: &mut [f64], w: usize, h: usize, steps: &[Step]) {
                     }
                 }
             }
+            Step::Pixelate(cells) => {
+                let g = cell(w, h, cells);
+                for by in (0..h).step_by(g) {
+                    for bx in (0..w).step_by(g) {
+                        let (x1, y1) = ((bx + g).min(w), (by + g).min(h));
+                        let mut s = [0.0; 3];
+                        for y in by..y1 {
+                            for x in bx..x1 {
+                                for c in 0..3 {
+                                    s[c] += px[(y * w + x) * 3 + c];
+                                }
+                            }
+                        }
+                        let n = ((x1 - bx) * (y1 - by)) as f64;
+                        for y in by..y1 {
+                            for x in bx..x1 {
+                                for c in 0..3 {
+                                    px[(y * w + x) * 3 + c] = s[c] / n;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             Step::Vivid(k) => {
                 for i in 0..w * h {
                     let v = luma(px, i);
@@ -201,6 +232,18 @@ mod tests {
         let mut d = vec![40.0, 60.0, 160.0].repeat(20 * 20);
         apply(&mut d, 20, 20, &[Step::CPaper]);
         assert!(d[0] < 200.0 && d[2] > d[0]);
+    }
+
+    #[test]
+    fn pixelate() {
+        // 平らな絵は変わらない。升目の中は平均
+        let mut f = vec![77.0; 10 * 6 * 3];
+        apply(&mut f, 10, 6, &[Step::Pixelate(5)]);
+        assert!(f.iter().all(|&v| v == 77.0));
+        let mut p: Vec<f64> = (0..4 * 2).flat_map(|i| [(i % 4) as f64 * 10.0; 3]).collect();
+        apply(&mut p, 4, 2, &[Step::Pixelate(2)]);
+        assert_eq!(p[0], 5.0);
+        assert_eq!(p[3 * 3], 25.0);
     }
 
     #[test]

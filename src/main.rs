@@ -171,17 +171,19 @@ struct Style {
     circle: bool,
     /// 図形の縁の線（色と太さ。太さは評価の大きさに対する比。SVG だけの飾り。GDR-IO-011）
     stroke: Option<([u8; 3], f64)>,
+    /// 長方形を升目にそろえる格子（長い辺の升の数。GDR-FIT-015）
+    grid: Option<usize>,
 }
 
 /// 作風の組の、足した値の既定（使わない）
-const PLAIN: Style = Style { name: "", kinds: "ellipse", n: 45000, alpha: 0.5, colors: None, batch: None, size: None, pow: None, min_r: None, elong: None, prep: &[], palette: None, base: None, cap: None, circle: false, stroke: None };
+const PLAIN: Style = Style { name: "", kinds: "ellipse", n: 45000, alpha: 0.5, colors: None, batch: None, size: None, pow: None, min_r: None, elong: None, prep: &[], palette: None, base: None, cap: None, circle: false, stroke: None, grid: None };
 const WHITE: [u8; 3] = [255, 255, 255];
 const INK: [u8; 3] = [32, 32, 32];
 const BLUE: [u8; 3] = [31, 78, 140];
 const BOARD: [u8; 3] = [47, 74, 58];
 const CHALK: [u8; 3] = [238, 238, 230];
 
-const STYLES: [Style; 21] = [
+const STYLES: [Style; 22] = [
     Style { name: "poster", kinds: "ellipse", n: 4500, alpha: 1.0, colors: Some(6), batch: None, size: None, pow: None, min_r: Some(3.0), elong: None, ..PLAIN },
     Style { name: "woodcut", kinds: "triangle", n: 4500, alpha: 1.0, colors: Some(3), batch: None, size: None, pow: None, min_r: Some(1.0), elong: None, ..PLAIN },
     Style { name: "lowpoly", kinds: "triangle", n: 600, alpha: 1.0, colors: None, batch: None, size: None, pow: Some(3.0), min_r: None, elong: None, ..PLAIN },
@@ -204,6 +206,8 @@ const STYLES: [Style; 21] = [
     Style { name: "stainedglass", kinds: "triangle", n: 800, alpha: 1.0, colors: Some(10), pow: Some(5.0), min_r: Some(5.5), prep: &[prep::Step::Vivid(2.2)], stroke: Some(([40, 36, 32], 0.0025)), ..PLAIN },
     Style { name: "colorpencil", n: 3500, alpha: 0.35, min_r: Some(0.8), elong: Some(8.0), prep: &[prep::Step::CPaper], base: Some(WHITE), cap: Some(0.04), ..PLAIN },
     Style { name: "neon", n: 3000, alpha: 0.8, min_r: Some(1.0), elong: Some(6.0), prep: &[prep::Step::Neon], base: Some([12, 12, 20]), ..PLAIN },
+    // GDR-CLI-005（スプリント 21）
+    Style { name: "pixelart", kinds: "rect", n: 3000, alpha: 1.0, colors: Some(16), size: Some(768.0), min_r: Some(0.5), prep: &[prep::Step::Pixelate(64)], grid: Some(64), ..PLAIN },
     Style { name: "placeholder", kinds: "ellipse", n: 60, alpha: 0.5, colors: None, batch: Some(1), size: Some(64.0), pow: None, min_r: None, elong: None, ..PLAIN },
 ];
 
@@ -1033,7 +1037,8 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     let min_r = o.min_r.unwrap_or(if pal.is_empty() { fit::MIN_R } else { PALETTE_MIN_R });
     let min_h = if o.min_r.is_none() && pal.is_empty() { fit::MIN_H } else { 2.0 * min_r };
     let (cap, circle) = o.style.map(|st| (st.cap.map(|c| c * cm.size).unwrap_or(f64::INFINITY), st.circle)).unwrap_or((f64::INFINITY, false));
-    let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, min_r, min_h, elong: o.elong, cap, circle, ..Params::default() }, palette: pal };
+    let grid = o.style.and_then(|st| st.grid).map_or(0.0, |c| prep::cell(w, h, c) as f64);
+    let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, min_r, min_h, elong: o.elong, cap, circle, grid, ..Params::default() }, palette: pal };
     let mut cur: Vec<f64> = (0..w * h * 3).map(|i| avg[i % 3]).collect();
     // 透明のある絵: 動画のコマでは透明を表せないので、透明な所は白にする（図形は不透明な所だけに置く。GDR-IO-008）
     if let Some(op) = &work.opaque {
@@ -1309,8 +1314,10 @@ fn svg(cm: &Common, work: &Work, layers: &[(&Layer, &Drawn)]) -> String {
         body = format!(r#"<g clip-path="url(#alpha)">{body}</g>"#);
     }
     let defs = if defs.is_empty() { defs } else { format!("<defs>{defs}</defs>") };
+    // 格子の作風は縁をぼかさない（升目の境に下の層の色の細い線を出さない。GDR-FIT-015）
+    let crisp = if cm.o.style.is_some_and(|st| st.grid.is_some()) { r#" shape-rendering="crispEdges""# } else { "" };
     format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw} {vh}" width="{}" height="{}">{}{defs}{body}</svg>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw} {vh}" width="{}" height="{}"{crisp}>{}{defs}{body}</svg>"#,
         work.ow,
         work.oh,
         metadata(cm, layers)
@@ -1434,7 +1441,7 @@ mod tests {
         assert!(args("a b --no-paper").is_err());
         assert!(args("a b --style poster --no-paper").is_err());
         assert!(args("a b --style sketch --no-paper --colors 3").is_err());
-        for st in ["stainedglass", "colorpencil", "neon"] {
+        for st in ["stainedglass", "colorpencil", "neon", "pixelart"] {
             assert!(args(&format!("a b --style {st} --no-paper")).is_err(), "{st}");
         }
         // 線画から始めるクイズ（GDR-ANIM-003）

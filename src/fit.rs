@@ -76,11 +76,13 @@ pub struct Params {
     /// 楕円・長方形の半径の上限（評価の画素。無限なら縛らない）と、円に縛るか（作風の組。GDR-FIT-013）
     pub cap: f64,
     pub circle: bool,
+    /// 長方形を升目にそろえる格子（升目の画素。0 ならそろえない。GDR-FIT-015）
+    pub grid: f64,
 }
 
 impl Default for Params {
     fn default() -> Self {
-        Params { alpha: 0.5, tries: 60, patience: 120, kinds: Kinds::default(), min_r: MIN_R, min_h: MIN_H, elong: 1.0, cap: f64::INFINITY, circle: false }
+        Params { alpha: 0.5, tries: 60, patience: 120, kinds: Kinds::default(), min_r: MIN_R, min_h: MIN_H, elong: 1.0, cap: f64::INFINITY, circle: false, grid: 0.0 }
     }
 }
 
@@ -499,7 +501,10 @@ impl Target {
         let max_r = if self.params.cap.is_finite() { max_r.min((self.params.cap - 1.0).max(0.0)) } else { max_r };
         match kind {
             Kind::Ellipse => Geom::Ellipse(self.elongate(Ellipse { x, y, rx: (1.0 + r.f() * max_r).max(self.params.min_r), ry: (1.0 + r.f() * max_r).max(self.params.min_r), a: r.f() * PI })),
-            Kind::Rect => Geom::Rect(self.elongate(Ellipse { x, y, rx: (1.0 + r.f() * max_r).max(self.params.min_r), ry: (1.0 + r.f() * max_r).max(self.params.min_r), a: r.f() * PI })),
+            Kind::Rect => {
+                let e = self.elongate(Ellipse { x, y, rx: (1.0 + r.f() * max_r).max(self.params.min_r), ry: (1.0 + r.f() * max_r).max(self.params.min_r), a: r.f() * PI });
+                Geom::Rect(if self.params.grid > 0.0 { self.snap(e) } else { e })
+            }
             Kind::Triangle => Geom::Tri(random_tri(r, x, y, max_r, self.params.min_h)),
         }
     }
@@ -532,6 +537,17 @@ impl Target {
         e
     }
 
+    /// 長方形を升目にそろえる（向き 0・左上と大きさを升目の倍数に・最小は 1 升。GDR-FIT-015）
+    fn snap(&self, mut e: Ellipse) -> Ellipse {
+        let g = self.params.grid;
+        e.a = 0.0;
+        e.rx = (2.0 * e.rx / g).round().max(1.0) * g / 2.0;
+        e.ry = (2.0 * e.ry / g).round().max(1.0) * g / 2.0;
+        e.x = ((e.x - e.rx) / g).round() * g + e.rx;
+        e.y = ((e.y - e.ry) / g).round() * g + e.ry;
+        e
+    }
+
     /// 山登りの 1 手。下限を満たさない手は None（GDR-FIT-003・GDR-FIT-006）
     fn mutate(&self, g: Geom, r: &mut Rng) -> Option<Geom> {
         let step = |mut e: Ellipse, r: &mut Rng| {
@@ -552,6 +568,25 @@ impl Target {
         };
         match g {
             Geom::Ellipse(e) => Some(Geom::Ellipse(step(e, r))),
+            Geom::Rect(e) if self.params.grid > 0.0 => {
+                // 格子: 升目の単位の手（位置 ±1〜2 升・大きさ ±1〜2 升。向きの手は引かない。GDR-FIT-015）
+                let (g, k) = (self.params.grid, 1.0 + r.n(2) as f64);
+                let sg = if r.n(2) == 0 { -1.0 } else { 1.0 };
+                let mut e = e;
+                match r.n(4) {
+                    0 => e.x += sg * k * g,
+                    1 => e.y += sg * k * g,
+                    2 => {
+                        e.rx += sg * k * g / 2.0;
+                        e.x += sg * k * g / 2.0 * if r.n(2) == 0 { -1.0 } else { 1.0 };
+                    }
+                    _ => {
+                        e.ry += sg * k * g / 2.0;
+                        e.y += sg * k * g / 2.0 * if r.n(2) == 0 { -1.0 } else { 1.0 };
+                    }
+                }
+                (e.rx >= g / 2.0 && e.ry >= g / 2.0).then(|| Geom::Rect(self.snap(e)))
+            }
             Geom::Rect(e) => Some(Geom::Rect(step(e, r))),
             Geom::Tri(mut p) => {
                 let c = centroid(&p);
@@ -713,7 +748,15 @@ impl Target {
                 let cap = (self.params.cap * 10.0).floor() / 10.0;
                 q.rx = q.rx.min(cap);
                 q.ry = q.ry.min(cap);
-                if matches!(s.e, Geom::Ellipse(_)) { Geom::Ellipse(q) } else { Geom::Rect(q) }
+                if matches!(s.e, Geom::Ellipse(_)) {
+                    Geom::Ellipse(q)
+                } else if self.params.grid > 0.0 {
+                    // 格子: 最後に升目にそろえる（丸めや太さの下限で崩さない）
+                    let Geom::Rect(e0) = s.e else { unreachable!() };
+                    Geom::Rect(self.snap(e0))
+                } else {
+                    Geom::Rect(q)
+                }
             }
             Geom::Tri(p) => Geom::Tri(p.map(|(x, y)| (r1(x), r1(y)))),
         };
@@ -1045,6 +1088,26 @@ mod tests {
                 assert_eq!(one, run_all(&t, &plan(43, batch, j)), "batch {batch} threads {j}");
             }
         }
+    }
+
+    #[test]
+    fn grid_is_kept() {
+        // 格子（GDR-FIT-015）: 置いた長方形は向き 0・左上と大きさが升目の倍数。升目の市松の絵は差 0 まで描けて止まる
+        let g = 4usize;
+        let mut t = target(32, 24, |x, y, c| if (x / g + y / g) % 2 == 0 { [220.0, 40.0, 40.0][c] } else { [30.0, 60.0, 200.0][c] }, 1.0);
+        t.params.kinds = Kinds::parse("rect").unwrap();
+        t.params.grid = g as f64;
+        let mut cur = vec![128.0; 32 * 24 * 3];
+        let mut shapes = Vec::new();
+        let st = t.run(&mut cur, &plan(400, 4, 2), |_, b, _| { if let Some(b) = b { shapes.push(*b); } Ok(()) }).unwrap();
+        for s in &shapes {
+            let Geom::Rect(e) = s.e else { panic!() };
+            let (l, tp, w, h) = (e.x - e.rx, e.y - e.ry, 2.0 * e.rx, 2.0 * e.ry);
+            for v in [l, tp, w, h] {
+                assert!((v / g as f64 - (v / g as f64).round()).abs() < 1e-9 && e.a == 0.0, "{e:?}");
+            }
+        }
+        assert!(st.stopped.is_some() && t.max_diff(&cur) < 1.0, "{:?} {}", st.stopped, t.max_diff(&cur));
     }
 
     #[test]
