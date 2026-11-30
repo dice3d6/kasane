@@ -1,4 +1,4 @@
-//! 24 / 32 bit の非圧縮 BMP を読む。BMP でない絵は macOS の sips に BMP への変換を任せる（GDR-IO-001）。
+//! 24 / 32 bit の非圧縮 BMP を読む。BMP でない絵は Swift の層（ImageIO）で読む（GDR-IO-012）。
 
 /// 読んだ画像。px は RGB（0〜255）。opaque は透明のある絵のときだけ、画素ごとの不透明（α ≥ 128。GDR-IO-008）
 pub struct Image {
@@ -8,44 +8,29 @@ pub struct Image {
     pub opaque: Option<Vec<bool>>,
 }
 
-/// 絵を読む。BMP でなければ sips で BMP にしてから読む（向きは sips が直す）
+/// 絵を読む。BMP でなければ Swift の層で読む（向きを直し、sRGB に直す）
 pub fn load(path: &str) -> Result<Image, String> {
     let b = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     if b.starts_with(b"BM") {
         return parse(&b).map_err(|e| format!("{path}: {e}"));
     }
-    convert(path).map_err(|e| {
-        format!("{path}: {e}\nBMP に変換してから渡してください（例: sips -s format bmp 入力.jpg --out 入力.bmp）")
+    decode(&b).ok_or_else(|| {
+        let why = if crate::platform::AVAILABLE { "絵として読めません" } else { "BMP ではありません（この OS では BMP だけ読めます）" };
+        format!("{path}: {why}\nBMP に変換してから渡してください（例: macOS なら sips -s format bmp 入力.jpg --out 入力.bmp）")
     })
 }
 
-/// sips で BMP に変換して読む。成功は「終了コード 0・出力がある・BMP として読める」の 3 つで見る
-fn convert(path: &str) -> Result<Image, String> {
-    const SIPS: &str = "/usr/bin/sips";
-    if !std::path::Path::new(SIPS).exists() {
-        return Err("BMP ではありません（変換に使う sips がありません）".into());
-    }
-    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = std::env::temp_dir().join(format!("kasane-{}-{n}.bmp", std::process::id()));
-    let out = std::process::Command::new(SIPS)
-        .args(["-s", "format", "bmp"])
-        .arg(path)
-        .arg("--out")
-        .arg(&tmp)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .output();
-    let res = match out {
-        Err(e) => Err(format!("sips を呼べません: {e}")),
-        Ok(o) if !o.status.success() => Err(format!("sips が失敗しました: {}", String::from_utf8_lossy(&o.stderr).trim())),
-        Ok(_) => match std::fs::read(&tmp) {
-            Err(_) => Err("sips が絵を書き出しませんでした（絵として読めないファイルかもしれません）".into()),
-            Ok(b) => parse(&b).map_err(|e| format!("sips の出力が読めません: {e}")),
-        },
-    };
-    let _ = std::fs::remove_file(&tmp);
-    res
+/// BMP でない絵のバイト列を Swift の層で読む
+fn decode(b: &[u8]) -> Option<Image> {
+    let (w, h, px) = crate::platform::image_load(b)?;
+    Some(from_rgba(w, h, &px))
+}
+
+/// RGBA から Image を作る。α は、255 未満と 0 でない値の両方があるときだけ見る（BMP の読み方と同じ）
+fn from_rgba(w: usize, h: usize, px: &[[u8; 4]]) -> Image {
+    let al = || px.iter().map(|p| p[3]);
+    let opaque = (al().any(|a| a < 255) && al().any(|a| a > 0)).then(|| al().map(|a| a >= 128).collect());
+    Image { w, h, px: px.iter().map(|p| [p[0] as f64, p[1] as f64, p[2] as f64]).collect(), opaque }
 }
 
 pub fn parse(b: &[u8]) -> Result<Image, String> {
@@ -178,20 +163,35 @@ mod tests {
 
     use super::*;
 
+    /// sips で BMP にした絵（答え）
+    #[cfg(target_os = "macos")]
+    fn sips_bmp(src: &std::path::Path, dir: &std::path::Path) -> Image {
+        let out = dir.join(format!("{}.bmp", src.file_name().unwrap().to_string_lossy()));
+        let ok = std::process::Command::new("/usr/bin/sips").args(["-s", "format", "bmp"]).arg(src).arg("--out").arg(&out).output().unwrap();
+        assert!(ok.status.success());
+        parse(&std::fs::read(&out).unwrap()).unwrap()
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
-    fn converts_with_sips() {
-        // BMP を sips で PNG にし、それを load で読み戻す
-        let dir = std::env::temp_dir().join(format!("kasane-test-{}", std::process::id()));
+    fn reads_like_sips() {
+        // PNG（透明あり）と、向き 1〜8 の JPEG を Swift の層で読み、sips で BMP にした絵と画素が同じ（GDR-IO-012）
+        let dir = std::env::temp_dir().join(format!("kasane-test-img-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (b, p) = (dir.join("a.bmp"), dir.join("a.png"));
-        let px: Vec<[u8; 3]> = (0..12).map(|i| [i * 20, 255 - i * 20, 7]).collect();
-        std::fs::write(&b, encode(4, 3, &px)).unwrap();
-        let ok = std::process::Command::new("/usr/bin/sips").args(["-s", "format", "png"]).arg(&b).arg("--out").arg(&p).output().unwrap();
-        assert!(ok.status.success());
-        let im = load(p.to_str().unwrap()).unwrap();
-        assert_eq!((im.w, im.h), (4, 3));
-        assert_eq!(im.px[5], [100.0, 155.0, 7.0]);
+        let fx = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let mut names: Vec<String> = (1..=8).map(|o| format!("orient{o}.jpg")).collect();
+        names.push("alpha.png".into());
+        for name in names {
+            let p = fx.join(&name);
+            let im = load(p.to_str().unwrap()).unwrap();
+            let want = sips_bmp(&p, &dir);
+            assert_eq!((im.w, im.h), (want.w, want.h), "{name}");
+            assert!(im.px == want.px, "{name}: 色が sips と違う");
+            assert_eq!(im.opaque, want.opaque, "{name}: 不透明が sips と違う");
+        }
+        // 向き 6 は横長の元を回して縦長に
+        let o6 = load(fx.join("orient6.jpg").to_str().unwrap()).unwrap();
+        assert!(o6.h > o6.w);
         // 絵でないファイルは案内つきで止める
         std::fs::write(dir.join("x.txt"), "not an image").unwrap();
         let e = load(dir.join("x.txt").to_str().unwrap()).err().unwrap();

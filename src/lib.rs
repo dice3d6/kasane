@@ -16,6 +16,7 @@ mod morph;
 mod movie;
 mod palette;
 mod parts;
+mod platform;
 mod prep;
 mod quiz;
 
