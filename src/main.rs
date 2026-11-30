@@ -52,7 +52,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --no-paper     地を透明にして線だけ残す（sketch・pencil・blueprint・chalk の作風）
       --anim FILE    層の動き（層の設定の move=blink・nod）の動画（6 秒。--layers と一緒に使う）
       --morph FILE --to B  入力の絵から B の絵へ、図形が動いて変わる動画（6 秒。B も同じ設定で描く）
-      --parts FILE   部品箱から図形を運んで絵を完成させる動画（720×1280・70 秒ほど。図形 3000 枚まで）
+      --parts FILE   部品箱から図形を運んで絵を完成させる動画（720×1280・75 秒ほど。図形 3000 枚まで）
       --parts-texts 文言,…|quiz  部品箱の動画の文言（箱 1〜5・しめの間・完成形の 7 つ。quiz で基本の組・完成形は --answer）
       --parts-pause 秒  部品箱の動画で場面ごとに止める長さ（既定 0.5）
       --parts-avalanche  部品箱の動画で、大の箱の後に残りの部品をまとめ、中・小・極小の 3 つの雪崩を重ねて運ぶ
