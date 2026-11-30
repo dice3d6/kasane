@@ -52,12 +52,18 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --quiz-texts 文言,文言,文言  クイズの 3 つの席（ヒント 1・ヒント 2・正解は…）の文言（既定「ヒント 1,ヒント 2,正解は…」。空なら文字なしで止める）
   エフェクト（描いた図形と元の写真から作るループの動画。GDR-ANIM-017）:
       --effect FILE  エフェクトの動画（MP4。画面の長い辺は 1920 まで。元の写真の上で図形の写しが動く）
-      --effect-type 名前  種類（sakura: 花びらが風で舞い散る。既定 sakura）
-      --effect-region FILE  写しにする図形を選ぶ範囲（--region と同じ形。既定は絵全体）
-      --effect-color 色  写しにする図形の色（rrggbb をカンマで。塗りの色との差 48 以内。既定は種類の色。sakura は淡い桃と白）
-      --effect-wind 度  風の向き（0 右へ・90 上へ・180 左へ・270 下へ。既定 180）
+      --effect-type 名前  種類（既定 sakura。散る: sakura 桜・petals 花びら・leaves 落ち葉・embers 火の粉・tornado 竜巻 ／
+                    降る: snow 雪・rain 雨・confetti 紙吹雪・sakura-storm 桜吹雪・bubbles シャボン玉 ／
+                    光る: fireworks 花火・fireflies 蛍・aurora オーロラ・rainbow 虹・meteor 流れ星・meteor-shower 流星群・
+                    lightning 雷・sparkle 光の粒・stars 星空・moon 月・sun 太陽・butterflies 蝶 ／ 揺らす: mirage 蜃気楼・ripple 波紋）
+      --effect-region FILE  範囲（--region と同じ形）。散る: 写しにする図形を選ぶ範囲 ／ 光る・揺らす: 出る所（既定は種類ごと。空は絵の上半分など）
+                    （降る族は使わない）
+      --effect-color 色  色（rrggbb をカンマで）。散る: 写しにする図形の色（塗りの色との差 48 以内。既定は種類の色）／
+                    光る: 光の色 ／ 紙吹雪・蝶: 紙と羽の色（既定は写真から取る）
+      --effect-wind 度  風の向き（0 右へ・90 上へ・180 左へ・270 下へ。既定は種類ごと。sakura 180）
       --effect-amount 倍率  量（0.1〜5。既定 1）
       --effect-len 秒  長さ（10〜60。既定 15。頭と終わりがつながる）。散り方は --seed で変わる
+      --effect-dim 割合  背景を暗くする（0〜1。既定 0。光る族を明るい写真で見せるとき）
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
       --colors N     絵から N 色（2〜64）を選び、図形の色をその中から選ぶ
       --palette 色   図形の色を指定の色から選ぶ（rrggbb をカンマで並べる。# は付けなくてよい）
@@ -125,6 +131,7 @@ struct Opt {
     effect_wind: Option<f64>,
     effect_amount: Option<f64>,
     effect_len: Option<f64>,
+    effect_dim: Option<f64>,
     paper: Option<([f64; 3], [f64; 3])>,
     morph: Option<String>,
     to: Option<String>,
@@ -307,6 +314,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         effect_wind: None,
         effect_amount: None,
         effect_len: None,
+        effect_dim: None,
         paper: None,
         morph: None,
         to: None,
@@ -387,6 +395,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "--effect-wind" => o.effect_wind = Some(num(&a, it.next())?),
             "--effect-amount" => o.effect_amount = Some(num(&a, it.next())?),
             "--effect-len" => o.effect_len = Some(num(&a, it.next())?),
+            "--effect-dim" => o.effect_dim = Some(num(&a, it.next())?),
             "--parts-avalanche" | "--no-parts-avalanche" => {
                 let v = a == "--parts-avalanche";
                 if o.parts_av == Some(!v) {
@@ -612,8 +621,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         return Err(format!("--parts の --aspect は 9:16（縦長 720×1280。既定）か 16:9（横長 1280×720）です: {}:{}", a.0, a.1));
     }
     // エフェクト（GDR-ANIM-017）
-    if (o.effect_type.is_some() || o.effect_region.is_some() || o.effect_color.is_some() || o.effect_wind.is_some() || o.effect_amount.is_some() || o.effect_len.is_some()) && o.effect.is_none() {
-        return Err("--effect-type・--effect-region・--effect-color・--effect-wind・--effect-amount・--effect-len は --effect と一緒に使います".into());
+    if (o.effect_type.is_some() || o.effect_region.is_some() || o.effect_color.is_some() || o.effect_wind.is_some() || o.effect_amount.is_some() || o.effect_len.is_some() || o.effect_dim.is_some()) && o.effect.is_none() {
+        return Err("--effect-type・--effect-region・--effect-color・--effect-wind・--effect-amount・--effect-len・--effect-dim は --effect と一緒に使います".into());
     }
     if let Some(c) = &o.effect {
         if !c.to_ascii_lowercase().ends_with(".mp4") {
@@ -625,10 +634,19 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         if pos.last().is_some_and(|out| out == c) || [&o.movie, &o.quiz, &o.parts].iter().any(|v| v.as_ref() == Some(c)) {
             return Err("--effect と出力の SVG・--movie・--quiz・--parts が同じ名前です".into());
         }
-        if let Some(t) = &o.effect_type
-            && !effect::TYPES.contains(&t.as_str())
-        {
-            return Err(format!("--effect-type は {} です: {t}", effect::TYPES.join("・")));
+        let name = o.effect_type.as_deref().unwrap_or("sakura");
+        let Some(inf) = effect::info(name) else {
+            return Err(format!("--effect-type は {} です: {name}", effect::names()));
+        };
+        // 種類が使わない範囲・色は誤り（GDR-ANIM-018）
+        if o.effect_region.is_some() && !inf.region {
+            return Err(format!("{name} は --effect-region を使いません"));
+        }
+        if o.effect_color.is_some() && !inf.color {
+            return Err(format!("{name} は --effect-color を使いません"));
+        }
+        if o.effect_dim.is_some_and(|v| !(0.0..=1.0).contains(&v)) {
+            return Err("--effect-dim は 0〜1 です".into());
         }
         if o.effect_amount.is_some_and(|v| !(0.1..=5.0).contains(&v)) {
             return Err("--effect-amount は 0.1〜5 です".into());
@@ -1299,28 +1317,36 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
 /// エフェクトの動画を書く（GDR-ANIM-017）。種を選び、背景の写真を画面の長い辺 1920 までの大きさにして、写しを動かす
 fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape]) -> Result<(), String> {
     let (w, h, k) = (work.w, work.h, work.k);
-    let region = o.effect_region.as_ref().map(|p| mask::Area::read(p, work.ow, work.oh)).transpose()?;
-    let seeds = effect::pick(placed, |x, y| region.as_ref().is_none_or(|a| a.contains(x / k, y / k)), o.effect_color.as_deref(), w.max(h) as f64, o.seed);
+    let name = o.effect_type.as_deref().unwrap_or("sakura");
+    let inf = effect::info(name).ok_or("--effect-type が分かりません")?;
+    let area = o.effect_region.as_ref().map(|p| mask::Area::read(p, work.ow, work.oh)).transpose()?;
+    // 散る族と竜巻は種を選ぶ（GDR-ANIM-017・018）
+    let seeds = if inf.family == effect::Family::Scatter {
+        effect::pick(placed, |x, y| area.as_ref().is_none_or(|a| a.contains(x / k, y / k)), o.effect_color.as_deref(), effect::seed_rule(name), w.max(h) as f64, o.seed)
+    } else {
+        Vec::new()
+    };
     let cond = match &o.effect_color {
         Some(cs) => format!("色 {}（差 {} 以内）", palette::label(cs), effect::COLOR_DIST),
-        None => "sakura の色（淡い桃と白）".to_string(),
+        None => format!("{name} の色"),
     };
-    if seeds.is_empty() {
+    if inf.family == effect::Family::Scatter && seeds.is_empty() && name != "embers" {
         say!("エフェクト: 写しにする図形がないので、動画は書きません（{cond}。--effect-region・--effect-color を見直してください）");
         return Ok(());
     }
     // 背景: 元の写真（下ごしらえの前。透明な所は白）。元の解像度があればそこから
-    let (sw, sh, src): (usize, usize, std::borrow::Cow<[f64]>) = match &work.hi {
-        Some((hw, hh, px)) => (*hw, *hh, std::borrow::Cow::Borrowed(&px[..])),
-        None => {
-            let mut p = work.orig.clone().unwrap_or_else(|| work.px.clone());
-            if let Some(op) = &work.opaque {
-                for i in (0..w * h).filter(|&i| !op[i]) {
-                    p[i * 3..i * 3 + 3].copy_from_slice(&[255.0; 3]);
-                }
+    let photo = {
+        let mut p = work.orig.clone().unwrap_or_else(|| work.px.clone());
+        if let Some(op) = &work.opaque {
+            for i in (0..w * h).filter(|&i| !op[i]) {
+                p[i * 3..i * 3 + 3].copy_from_slice(&[255.0; 3]);
             }
-            (w, h, std::borrow::Cow::Owned(p))
         }
+        p
+    };
+    let (sw, sh, src): (usize, usize, &[f64]) = match &work.hi {
+        Some((hw, hh, px)) => (*hw, *hh, &px[..]),
+        None => (w, h, &photo[..]),
     };
     let long = |iw: usize, ih: usize| {
         let s = movie::Screen::new(iw, ih, o.aspect);
@@ -1334,15 +1360,36 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape]) -> Result<(),
         }
         f *= 0.995;
     };
-    let img = if (iw, ih) == (sw, sh) { src.into_owned() } else { movie::resample(&src, sw, sh, iw, ih) };
+    let img = if (iw, ih) == (sw, sh) { src.to_vec() } else { movie::resample(src, sw, sh, iw, ih) };
     let scr = movie::Screen::new(iw, ih, o.aspect);
-    let base = scr.render(&img);
-    let pl = effect::Place { ox: scr.ox as f64, oy: scr.oy as f64, scale: iw as f64 / w as f64, fw: scr.fw, fh: scr.fh };
-    let opts = effect::Opts { wind: o.effect_wind.unwrap_or(180.0), amount: o.effect_amount.unwrap_or(1.0), len: o.effect_len.unwrap_or(15.0), seed: o.seed };
-    let petals = effect::sakura(&seeds, &pl, &opts);
-    say!("エフェクト sakura: 写しにする図形 {}（{cond}）・舞う花びら {}", seeds.len(), petals.len());
-    effect::write(&base, &pl, &petals, &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
-    say!("→ {mp4}（エフェクト sakura。{:.1} 秒のループ・{}×{}）", opts.frames().1, scr.fw, scr.fh);
+    let mut base = scr.render(&img);
+    let opts = effect::Opts { wind: o.effect_wind.unwrap_or(inf.wind.unwrap_or(180.0)), amount: o.effect_amount.unwrap_or(1.0), len: o.effect_len.unwrap_or(15.0), seed: o.seed, dim: o.effect_dim.unwrap_or(0.0) };
+    effect::dim(&mut base, opts.dim);
+    let pl = effect::Place { ox: scr.ox as f64, oy: scr.oy as f64, scale: iw as f64 / w as f64, fw: scr.fw, fh: scr.fh, iw, ih };
+    let region = match &area {
+        Some(a) => effect::Region::new(&pl, |x, y| a.contains(x * work.ow as f64 / iw as f64, y * work.oh as f64 / ih as f64)),
+        None => effect::Region::rect(&pl, inf.rect),
+    };
+    // 色: 指定・写真から（紙吹雪・蝶）・種類の既定（GDR-ANIM-018）
+    let colors = match &o.effect_color {
+        Some(cs) => cs.clone(),
+        None if matches!(name, "confetti" | "butterflies") => effect::photo_palette(&photo, work.opaque.as_deref(), &effect::default_colors(name)),
+        None => effect::default_colors(name),
+    };
+    let fx = effect::build(&effect::Ctx { name, seeds: &seeds, pl, o: opts.clone(), region, colors: colors.clone(), base: &base });
+    let mut unused = Vec::new();
+    if o.effect_wind.is_some() && inf.wind.is_none() {
+        unused.push("--effect-wind");
+    }
+    if o.effect_amount.is_some() && !inf.amount {
+        unused.push("--effect-amount");
+    }
+    let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
+    let cols = if matches!(name, "confetti" | "butterflies") && o.effect_color.is_none() { format!("・写真から取った色 {}", palette::label(&colors)) } else { String::new() };
+    let picked = if inf.family == effect::Family::Scatter { format!("（{cond}）") } else { String::new() };
+    say!("エフェクト {name}（{}）: {}{picked}{cols}{extra}", inf.ja, fx.note());
+    effect::write(&base, &pl, fx.as_ref(), &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+    say!("→ {mp4}（エフェクト {name}。{:.1} 秒のループ・{}×{}）", opts.frames().1, scr.fw, scr.fh);
     Ok(())
 }
 
@@ -1659,7 +1706,15 @@ mod tests {
         assert!(args("a b.svg --effect e.mp4").is_ok());
         assert!(args("a b.svg --effect e.mov").is_err());
         assert!(args("a b.svg --effect-wind 90").unwrap_err().contains("--effect と一緒"));
-        assert!(args("a b.svg --effect e.mp4 --effect-type snow").unwrap_err().contains("sakura"));
+        assert!(args("a b.svg --effect e.mp4 --effect-type hail").unwrap_err().contains("sakura"));
+        // 族で使わない範囲・色は誤り。風・量は通す（GDR-ANIM-018）
+        assert!(args("a b.svg --effect e.mp4 --effect-type snow --effect-region r.txt").unwrap_err().contains("snow は --effect-region"));
+        assert!(args("a b.svg --effect e.mp4 --effect-type snow --effect-color ffffff").unwrap_err().contains("--effect-color"));
+        assert!(args("a b.svg --effect e.mp4 --effect-type mirage --effect-color ffffff").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type confetti --effect-color ff0000,00ff00").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-type stars --effect-region r.txt --effect-wind 90 --effect-dim 0.5").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-dim 1.5").is_err());
+        assert!(args("a b.svg --effect-dim 0.5").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type sakura --effect-wind 45 --effect-amount 2 --effect-len 20 --effect-color f4c6d4").is_ok());
         assert!(args("a b.svg --effect e.mp4 --effect-amount 6").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-len 9").is_err());
