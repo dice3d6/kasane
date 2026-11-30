@@ -45,7 +45,7 @@ pub fn mem(w: usize, h: usize, total: usize) -> std::io::Result<MovWriter<Vec<u8
 }
 
 /// ビットレート（ビット毎秒。GDR-IO-013）: 画素あたり 0.3 ビット・30 コマ毎秒（1280×720 で 8.3Mbps）。
-/// 今までの avconvert の MP4 と大きさがほぼ同じ（0.8〜1.0 倍）で、圧縮の前のコマとの PSNR は 50dB ほど以上
+/// 以前の avconvert の MP4 と大きさがほぼ同じ（0.8〜1.0 倍）で、圧縮の前のコマとの PSNR は 50dB ほど以上
 pub fn bitrate(w: usize, h: usize) -> usize {
     w * h * 30 * 3 / 10
 }
@@ -220,7 +220,7 @@ impl<W: Write> MovWriter<W> {
     }
 }
 
-/// 評価の絵（RGB の小数、w × h）を 8 bit のコマにする。avconvert は幅が 8 の倍数・高さが偶数でないと失敗する
+/// 評価の絵（RGB の小数、w × h）を 8 bit のコマにする。幅は 8 の倍数・高さは偶数にそろえる（H.264 の都合。そろえ方は以前の avconvert のときのまま、コマを変えない）
 /// （実測: 216・224・800 は通り、220・222・798 は失敗）ので、端の列・行を写してそろえる
 pub fn frame(cur: &[f64], w: usize, h: usize) -> (Vec<u8>, usize, usize) {
     let (fw, fh) = (w.div_ceil(8) * 8, h + h % 2);

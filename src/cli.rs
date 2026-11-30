@@ -29,7 +29,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --pow P        図形の大きさの移り方（大きいほど早く細かくなる。既定 12）
   -j, --threads N    スレッドの数（既定 CPU の数。結果は変わらず、速さだけが変わる）
       --draft        -q draft の別名（速く粗く試す）
-      --movie FILE   制作の過程を MP4 の動画（10 秒ほど）に書く（macOS の avconvert を使う。1 枚で描くときだけ）
+      --movie FILE   制作の過程を MP4 の動画（10 秒ほど）に書く（macOS・iOS だけ。1 枚で描くときだけ）
       --quiz FILE    クイズの演出の動画（21 秒ほど。題 → 図形が飛んできて収まる → 白黒から色へ鮮明に → ヒント → 正解は… → 写真へ）
       --aspect 幅:高さ 動画の画面の比（例 9:16・1:1・4:5。余白はぼかした絵で埋める。既定は絵の形）
                     （--parts は 9:16（縦長。既定）か 16:9（横長 1280×720）だけ）
@@ -61,7 +61,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --preview FILE 層を重ねて動かして見る HTML を書く（--layers と一緒に使う）
       --preview-mode mouse|scroll  プレビューの動かし方（scroll はスクロールで動き、ページに貼れる形。層の SVG を img で読む）
 
-入力は BMP。ほかの形式（JPEG・PNG・HEIC など）は macOS の sips で変換して読む。
+入力は BMP。ほかの形式（JPEG・PNG・HEIC など）は macOS・iOS の ImageIO で読む（向きを直し、色は sRGB に）。
 多角形のファイルは 1 行に 1 つ、元の絵の座標で x y x y …
 絵の範囲・穴は元の絵と同じ大きさで、明るい所（明るさが半分以上）が内側。
 層の設定は 1 行に 1 層「名前 キー=値 …」（キー: n region holes fill grow depth shape colors palette）。上の行が奥。";
