@@ -161,6 +161,20 @@
   --effect in_00/effect_tornado.mp4 --effect-type tornado</pre>
         <p class="meta">15 秒のループ・渦を回し、小さな図形を巻き上げる</p></div>
     </div>
+    <div class="card wide">
+      <video src="in_00/effect_tornado-away.mp4" controls muted playsinline preload="metadata"></video>
+      <div class="body"><h3>エフェクト・竜巻で崩れる（<code>--effect-type tornado-away</code>）</h3>
+        <pre>kasane in_00.jpg in_00/effect.svg -q low \
+  --effect in_00/effect_tornado-away.mp4 --effect-type tornado-away --effect-at 300,700</pre>
+        <p class="meta">15 秒・写真 → 描いた絵 → 左下に竜巻が立ち、近い細かい図形から剥がれて吸い込まれる → キャンバス（一度きり）。<code>--effect-at</code> で竜巻の足元を選ぶ</p></div>
+    </div>
+    <div class="card wide">
+      <video src="in_00/effect_tornado-build.mp4" controls muted playsinline preload="metadata"></video>
+      <div class="body"><h3>エフェクト・竜巻が組み上げる（<code>--effect-type tornado-build</code>）</h3>
+        <pre>kasane in_00.jpg in_00/effect.svg -q low \
+  --effect in_00/effect_tornado-build.mp4 --effect-type tornado-build --effect-at 300,700</pre>
+        <p class="meta">15 秒・竜巻で崩れるの逆再生。竜巻が図形を吐き出して絵を組み上げ、最後に写真になる。<code>--effect-at</code> で竜巻の足元を選ぶ</p></div>
+    </div>
   </div>
 
   <footer>動画は見本の大きさを抑えるため、kasane の出力を H.264（CRF 28）で圧縮し直しています。</footer>
