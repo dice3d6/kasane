@@ -11,6 +11,7 @@ mod sys {
         pub fn kp_video_push(e: *mut c_void, rgb: *const u8) -> i32;
         pub fn kp_video_close(e: *mut c_void, cancel: i32, err: *mut *mut std::ffi::c_char) -> i32;
         pub fn kp_video_error(e: *mut c_void) -> *mut std::ffi::c_char;
+        pub fn kp_text_render(spec: *const std::ffi::c_char, w: usize, h: usize, out: *mut u8, err: *mut *mut std::ffi::c_char) -> i32;
     }
 
     /// malloc の C の文字列を String にして放す
@@ -46,6 +47,23 @@ pub fn image_load(bytes: &[u8]) -> Option<(usize, usize, Vec<[u8; 4]>)> {
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn image_load(_bytes: &[u8]) -> Option<(usize, usize, Vec<[u8; 4]>)> {
     None
+}
+
+/// 描く指示の列（GDR-IO-014）を w×h の RGBA（α を掛けない・上の行から）にする
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub fn text_render(spec: &str, w: usize, h: usize) -> Result<Vec<[u8; 4]>, String> {
+    let c = std::ffi::CString::new(spec).map_err(|_| "文字の指示に NUL があります".to_string())?;
+    let mut out = vec![[0u8; 4]; w * h];
+    let mut err = std::ptr::null_mut();
+    // SAFETY: out は w*h*4 バイト。誤りの文は malloc で返り、ここで放す
+    let ok = unsafe { sys::kp_text_render(c.as_ptr(), w, h, out.as_mut_ptr().cast(), &mut err) } == 1;
+    let e = unsafe { sys::take(err) };
+    if ok { Ok(out) } else { Err(e.unwrap_or_else(|| "文字の絵を作れません".into())) }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub fn text_render(_spec: &str, _w: usize, _h: usize) -> Result<Vec<[u8; 4]>, String> {
+    Err("文字の絵はこの OS では作れません（macOS か iOS が要ります）".into())
 }
 
 /// MP4 の書き手（GDR-IO-013）。finish せずに放すと書くのをやめる

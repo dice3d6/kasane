@@ -1,9 +1,9 @@
 //! クイズの演出の動画（GDR-IO-005）。題 → 図形が飛んできて収まる → 白黒から色へ・だんだん鮮明に → ヒントで止める →
 //! 「正解は…」→ 図形がはじけて飛び散り元の写真が現れて答え。置いた図形の並びを、描き終えた後に下地から重ね直して作る。
-//! 文字は SVG を macOS の sips で背景が透明な BMP にして重ねる。
+//! 文字は描く指示の列を Swift の層で背景が透明な絵にして重ねる（GDR-IO-014）。
 
 use crate::fit::{Shape, Target, mix, seed_for};
-use crate::movie::{Open, Sink, Screen, TempFile};
+use crate::movie::{Open, Screen, Sink};
 
 /// 流れの値（コマの数は 30 コマ毎秒）。出来た動画を見て決める（起票の文書 §4.1・§7）
 pub const TITLE: usize = 45;
@@ -53,18 +53,34 @@ pub struct Overlay {
     pub px: Vec<[u8; 4]>,
 }
 
-/// 文字の中の XML の文字を置き換え、制御文字は空白にする
-pub fn esc_text(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            '&' => "&amp;".to_string(),
-            '<' => "&lt;".to_string(),
-            '>' => "&gt;".to_string(),
-            '"' => "&quot;".to_string(),
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => " ".to_string(),
-            c => c.to_string(),
+/// 文字の絵の描く指示（GDR-IO-014）。座標は左上が原点で下向き、色は 0〜255、a は不透明度（0〜1）
+pub enum Item {
+    /// 四角を塗る
+    Rect { x: f64, y: f64, w: f64, h: f64, rgb: [u8; 3], a: f64 },
+    /// x を真ん中・y を基準線にして文字を書く（weight は 600 か 700）
+    Text { x: f64, y: f64, size: f64, weight: u32, rgb: [u8; 3], a: f64, text: String },
+}
+
+/// 文言の制御文字（改行を含む）を空白にする
+pub fn clean_text(s: &str) -> String {
+    s.chars().map(|c| if (c as u32) < 0x20 || c as u32 == 0x7f { ' ' } else { c }).collect()
+}
+
+/// 描く指示の列を Swift の層に渡す文字列にする（数は小数 1 桁。文言は行の最後）
+pub fn spec(items: &[Item]) -> String {
+    items
+        .iter()
+        .map(|it| match it {
+            Item::Rect { x, y, w, h, rgb: [r, g, b], a } => format!("R {x:.1} {y:.1} {w:.1} {h:.1} {r} {g} {b} {a}\n"),
+            Item::Text { x, y, size, weight, rgb: [r, g, b], a, text } => format!("T {x:.1} {y:.1} {size:.1} {weight} {r} {g} {b} {a} {}\n", clean_text(text)),
         })
         .collect()
+}
+
+/// 描く指示の列を fw×fh の文字の絵にする（Swift の層）
+pub fn render(items: &[Item], fw: usize, fh: usize) -> Result<Overlay, String> {
+    let px = crate::platform::text_render(&spec(items), fw, fh).map_err(|e| format!("文字の絵: {e}"))?;
+    Ok(Overlay { px })
 }
 
 /// 文字の大きさ: 高さ × 0.1 と、幅 × 0.9 ÷ 文字の幅の合計（全角 1・半角 0.6）の小さいほう
@@ -79,52 +95,24 @@ pub fn band_top(scr: &Screen, band: f64) -> f64 {
     if scr.fh as f64 - bottom >= band { bottom } else { bottom - band }
 }
 
-/// 文字と半透明の黒の帯の SVG。文字の大きさは絵の大きさで決める
-pub fn text_svg(text: &str, scr: &Screen) -> String {
-    let (fw, fh) = (scr.fw, scr.fh);
+/// 文字と半透明の黒の帯。文字の大きさは絵の大きさで決める
+pub fn text_items(text: &str, scr: &Screen) -> Vec<Item> {
+    let fw = scr.fw;
     let fs = font_size(text, scr.w, scr.h);
     let band = fs * 1.8;
     let top = band_top(scr, band);
-    format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{fw}" height="{fh}" viewBox="0 0 {fw} {fh}"><rect x="0" y="{:.1}" width="{fw}" height="{band:.1}" fill="rgb(0,0,0)" fill-opacity="0.55"/><text x="{:.1}" y="{:.1}" font-family="Hiragino Sans" font-weight="600" font-size="{fs:.1}" fill="rgb(255,255,255)" text-anchor="middle">{}</text></svg>"#,
-        top,
-        fw as f64 / 2.0,
-        top + band / 2.0 + fs * 0.35,
-        esc_text(text)
-    )
+    vec![
+        Item::Rect { x: 0.0, y: top, w: fw as f64, h: band, rgb: [0, 0, 0], a: 0.55 },
+        Item::Text { x: fw as f64 / 2.0, y: top + band / 2.0 + fs * 0.35, size: fs, weight: 600, rgb: [255, 255, 255], a: 1.0, text: text.to_string() },
+    ]
 }
 
-/// 文字の絵を sips で作る
+/// 文字の絵を作る
 pub fn render_text(text: &str, scr: &Screen) -> Result<Overlay, String> {
-    render_svg(&text_svg(text, scr), scr.fw, scr.fh)
+    render(&text_items(text, scr), scr.fw, scr.fh)
 }
 
-/// SVG を sips で fw×fh の RGBA の絵にする（文字の絵。部品箱の動画でも使う）
-pub fn render_svg(svg_text: &str, fw: usize, fh: usize) -> Result<Overlay, String> {
-    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir();
-    let svg = TempFile(dir.join(format!("kasane-text-{}-{n}.svg", std::process::id())));
-    let bmp = TempFile(dir.join(format!("kasane-text-{}-{n}.bmp", std::process::id())));
-    std::fs::write(&svg.0, svg_text).map_err(|e| format!("{}: {e}", svg.0.display()))?;
-    let out = std::process::Command::new("/usr/bin/sips")
-        .args(["-s", "format", "bmp"])
-        .arg(&svg.0)
-        .arg("--out")
-        .arg(&bmp.0)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .output()
-        .map_err(|e| format!("文字の絵: sips を呼べません: {e}"))?;
-    let b = std::fs::read(&bmp.0).map_err(|_| format!("文字の絵を作れませんでした（sips の終了コード {:?}）", out.status.code()))?;
-    let (w, h, px) = crate::bmp::parse_rgba(&b).map_err(|e| format!("文字の絵: {e}"))?;
-    if (w, h) != (fw, fh) {
-        return Err(format!("文字の絵の大きさが違います: {w}×{h}（コマは {fw}×{fh}）"));
-    }
-    Ok(Overlay { px })
-}
-
-/// クイズの文字の絵（題・ヒント 1・ヒント 2・正解は…・答え）。描く前に作る（sips の失敗を早く知る）
+/// クイズの文字の絵（題・ヒント 1・ヒント 2・正解は…・答え）。描く前に作る（失敗を早く知る）
 pub struct Texts {
     title: Overlay,
     hints: Vec<Overlay>,
@@ -382,7 +370,7 @@ mod tests {
 
     #[test]
     fn escapes_and_sizes_text() {
-        assert_eq!(esc_text("a&b<c>\u{1}d"), "a&amp;b&lt;c&gt; d");
+        assert_eq!(clean_text("a&b<c>\u{1}d\ne"), "a&b<c> d e");
         // 縦長・長い題でも、見積もりの幅は絵の幅を超えない
         for (t, w, h) in [("これは何でしょう？", 450, 800), ("この人は誰でしょう？とても長い題名のクイズ", 800, 450), ("abc", 224, 124)] {
             let fs = font_size(t, w, h);
@@ -390,8 +378,10 @@ mod tests {
             assert!(fs * units <= w as f64 * 0.9 + 1e-9, "{t}");
             assert!(fs <= h as f64 * 0.1 + 1e-9);
         }
-        let s = text_svg("A&B", &Screen::new(80, 40, None));
-        assert!(s.contains("A&amp;B") && s.contains(r#"font-weight="600""#) && s.contains(r#"fill="rgb(0,0,0)""#));
+        let s = spec(&text_items("A&B\nC", &Screen::new(80, 40, None)));
+        assert_eq!(s.lines().count(), 2);
+        assert!(s.starts_with("R 0.0 ") && s.contains(" 0 0 0 0.55\n"), "{s}");
+        assert!(s.lines().nth(1).unwrap().starts_with("T 40.0 ") && s.ends_with(" 600 255 255 255 1 A&B C\n"), "{s}");
     }
 
     #[test]

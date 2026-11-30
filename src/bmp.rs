@@ -76,28 +76,6 @@ pub fn parse(b: &[u8]) -> Result<Image, String> {
     Ok(Image { w, h, px, opaque })
 }
 
-/// 32 bit の BMP を RGBA で読む（文字の絵。GDR-IO-005）。α は「圧縮 3 で α のマスクが 0xff000000」のときだけ読み、
-/// それ以外は不透明とする。並びは B・G・R・A（sips の書く形）。α は掛けていない形として扱う
-pub fn parse_rgba(b: &[u8]) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
-    let im = parse(b)?;
-    let u32le = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
-    let bpp = u16::from_le_bytes([b[28], b[29]]) as usize / 8;
-    let has_alpha = bpp == 4 && u32le(30) == 3 && u32le(14) >= 56 && b.len() >= 70 && u32le(66) == 0xff00_0000;
-    let off = u32le(10) as usize;
-    let h = u32le(22) as i32 as i64;
-    let (top_down, stride) = (h < 0, (im.w * bpp + 3) / 4 * 4);
-    let mut out = Vec::with_capacity(im.w * im.h);
-    for y in 0..im.h {
-        let row = if top_down { y } else { im.h - 1 - y };
-        for x in 0..im.w {
-            let p = im.px[y * im.w + x];
-            let a = if has_alpha { b[off + row * stride + x * bpp + 3] } else { 255 };
-            out.push([p[0] as u8, p[1] as u8, p[2] as u8, a]);
-        }
-    }
-    Ok((im.w, im.h, out))
-}
-
 /// 32 bit（B・G・R・A。圧縮なし）の BMP を書く（テスト用）
 #[cfg(test)]
 pub fn encode32(w: usize, h: usize, px: &[[u8; 4]]) -> Vec<u8> {

@@ -4,7 +4,7 @@
 
 use crate::fit::{Geom, Shape};
 use crate::movie::{Open, Sink};
-use crate::quiz::{self, Overlay};
+use crate::quiz::{self, Item, Overlay};
 use std::f64::consts::PI;
 
 /// 画面（縦長に固定）と 1 秒のコマの数
@@ -467,43 +467,32 @@ pub fn scenes(groups: &[usize], pause: f64, avalanche: bool) -> Vec<Scene> {
     out
 }
 
-/// 文言の絵（ラベルの帯・大きな文字）。SVG を sips で絵にする
-fn label_svg(text: &str, dark: bool, w: usize) -> String {
+/// 文言の絵（ラベルの帯・大きな文字）。描く指示の列を Swift の層で絵にする（GDR-IO-014）
+fn label_items(text: &str, dark: bool, w: usize) -> Vec<Item> {
     let units: f64 = text.chars().map(|c| if c.is_ascii() { 0.6 } else { 1.0 }).sum::<f64>().max(1.0);
     let fs = 30.0f64.min(w as f64 * 0.85 / units);
-    let col = if dark { "#202024" } else { "#f4f4f4" };
-    format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{LH}" viewBox="0 0 {w} {LH}"><text x="{}" y="{:.1}" font-family="Hiragino Sans" font-weight="600" font-size="{fs:.1}" fill="{col}" text-anchor="middle">{}</text></svg>"##,
-        w / 2,
-        LH as f64 / 2.0 + fs * 0.35,
-        quiz::esc_text(text)
-    )
+    let rgb = if dark { [0x20, 0x20, 0x24] } else { [0xf4, 0xf4, 0xf4] };
+    vec![Item::Text { x: (w / 2) as f64, y: LH as f64 / 2.0 + fs * 0.35, size: fs, weight: 600, rgb, a: 1.0, text: text.to_string() }]
 }
 
-fn big_svg(text: &str, w: usize) -> String {
+fn big_items(text: &str, w: usize) -> Vec<Item> {
     let units: f64 = text.chars().map(|c| if c.is_ascii() { 0.6 } else { 1.0 }).sum::<f64>().max(1.0);
     let fs = 64.0f64.min(w as f64 * 0.85 / units);
-    format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{BH}" viewBox="0 0 {w} {BH}"><rect x="0" y="0" width="{w}" height="{BH}" fill="rgb(0,0,0)" fill-opacity="0.55"/><text x="{}" y="{:.1}" font-family="Hiragino Sans" font-weight="600" font-size="{fs:.1}" fill="#ffffff" text-anchor="middle">{}</text></svg>"##,
-        w / 2,
-        BH as f64 / 2.0 + fs * 0.35,
-        quiz::esc_text(text)
-    )
+    vec![
+        Item::Rect { x: 0.0, y: 0.0, w: w as f64, h: BH as f64, rgb: [0, 0, 0], a: 0.55 },
+        Item::Text { x: (w / 2) as f64, y: BH as f64 / 2.0 + fs * 0.35, size: fs, weight: 600, rgb: [255, 255, 255], a: 1.0, text: text.to_string() },
+    ]
 }
 
 /// 題の文字の絵（白の太字・影付き。幅 w × 高さ h の真ん中）
-fn title_svg(text: &str, w: usize, h: usize) -> String {
+fn title_items(text: &str, w: usize, h: usize) -> Vec<Item> {
     let units: f64 = text.chars().map(|c| if c.is_ascii() { 0.6 } else { 1.0 }).sum::<f64>().max(1.0);
     let fs = TITLE_FS.min(h as f64 * 0.6).min(w as f64 * 0.9 / units);
-    format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><text x="{}" y="{:.1}" font-family="Hiragino Sans" font-weight="700" font-size="{fs:.1}" fill="#000000" fill-opacity="0.5" text-anchor="middle">{}</text><text x="{}" y="{:.1}" font-family="Hiragino Sans" font-weight="700" font-size="{fs:.1}" fill="#ffffff" text-anchor="middle">{}</text></svg>"##,
-        w as f64 / 2.0 + 2.0,
-        h as f64 / 2.0 + fs * 0.35 + 2.0,
-        quiz::esc_text(text),
-        w as f64 / 2.0,
-        h as f64 / 2.0 + fs * 0.35,
-        quiz::esc_text(text)
-    )
+    let (x, y) = (w as f64 / 2.0, h as f64 / 2.0 + fs * 0.35);
+    vec![
+        Item::Text { x: x + 2.0, y: y + 2.0, size: fs, weight: 700, rgb: [0, 0, 0], a: 0.5, text: text.to_string() },
+        Item::Text { x, y, size: fs, weight: 700, rgb: [255, 255, 255], a: 1.0, text: text.to_string() },
+    ]
 }
 
 /// 題の置き場所（左・上・幅・高さ）と文言: 横長は絵の上下の余白（狭い行は出さない）、縦長は絵の上の帯に 1 行（GDR-ANIM-015）
@@ -765,18 +754,18 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     if let Some(t) = &inp.texts {
         for g in 0..G {
             let dark = lum(BOXES[boxc[g]].1) > 128.0;
-            labels.push(if t[seat(g)].is_empty() || p.members[g].is_empty() { None } else { Some(quiz::render_svg(&label_svg(&t[seat(g)], dark, txw), txw, LH)?) });
+            labels.push(if t[seat(g)].is_empty() || p.members[g].is_empty() { None } else { Some(quiz::render(&label_items(&t[seat(g)], dark, txw), txw, LH)?) });
         }
         if let Some(av) = &p.av {
             let dark = lum(BOXES[boxc[av.g]].1) > 128.0;
             for &(sg, _) in &av.tiers {
-                av_labels.push(if t[seat(sg)].is_empty() { None } else { Some(quiz::render_svg(&label_svg(&t[seat(sg)], dark, txw), txw, LH)?) });
+                av_labels.push(if t[seat(sg)].is_empty() { None } else { Some(quiz::render(&label_items(&t[seat(sg)], dark, txw), txw, LH)?) });
             }
         }
         for k in 0..2 {
             let s = &t[SEAT_GAP + k];
             // 全画面の完成形では答えの文字を出さない（GDR-ANIM-011）
-            bigs.push(if s.is_empty() || (k == 1 && inp.full_finale) { None } else { Some(quiz::render_svg(&big_svg(s, txw), txw, BH)?) });
+            bigs.push(if s.is_empty() || (k == 1 && inp.full_finale) { None } else { Some(quiz::render(&big_items(s, txw), txw, BH)?) });
         }
     }
     // 題の文字の絵（GDR-ANIM-015）
@@ -787,7 +776,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
             eprintln!("--title: 絵の上下の余白が狭いので、題は出しません（横長で、絵が縦に長いとき。GDR-ANIM-015）");
         }
         for (x, y, tw2, th2, s) in places {
-            titles.push((quiz::render_svg(&title_svg(&s, tw2, th2), tw2, th2)?, x, y, tw2));
+            titles.push((quiz::render(&title_items(&s, tw2, th2), tw2, th2)?, x, y, tw2));
         }
     }
     // 写真（評価の大きさ）を絵の場所の大きさに（双一次）
