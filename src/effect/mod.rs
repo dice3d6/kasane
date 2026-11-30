@@ -5,6 +5,7 @@
 mod fall;
 mod light;
 mod scatter;
+mod sweep;
 mod warp;
 
 use crate::fit::Shape;
@@ -12,6 +13,7 @@ use crate::geom::Geom;
 use crate::movie::{Open, Sink};
 
 pub use scatter::{leaf_color, sakura_color, vivid_color};
+pub use sweep::{place as sweep_place, Sweep};
 
 /// コマの数（毎秒）
 pub const FPS: f64 = 30.0;
@@ -30,6 +32,8 @@ pub enum Family {
     Fall,
     Light,
     Warp,
+    /// 崩す（一度きり。描いた図形を全部使う。GDR-ANIM-020）
+    Sweep,
 }
 
 /// 種類の表の 1 行（GDR-ANIM-019）
@@ -54,7 +58,7 @@ const ALL: (f64, f64, f64, f64) = (0.0, 0.0, 1.0, 1.0);
 const TOP: (f64, f64, f64, f64) = (0.0, 0.0, 1.0, 0.5);
 
 /// 種類の表（GDR-ANIM-019）
-pub const INFOS: [Info; 24] = [
+pub const INFOS: [Info; 26] = [
     Info { name: "sakura", ja: "桜", family: Family::Scatter, region: true, color: true, wind: Some(180.0), amount: true, rect: ALL },
     Info { name: "petals", ja: "花びら", family: Family::Scatter, region: true, color: true, wind: Some(180.0), amount: true, rect: ALL },
     Info { name: "leaves", ja: "落ち葉", family: Family::Scatter, region: true, color: true, wind: Some(200.0), amount: true, rect: ALL },
@@ -79,7 +83,14 @@ pub const INFOS: [Info; 24] = [
     Info { name: "butterflies", ja: "蝶", family: Family::Light, region: true, color: true, wind: None, amount: true, rect: ALL },
     Info { name: "mirage", ja: "蜃気楼", family: Family::Warp, region: true, color: false, wind: None, amount: true, rect: (0.0, 2.0 / 3.0, 1.0, 1.0) },
     Info { name: "ripple", ja: "波紋", family: Family::Warp, region: true, color: false, wind: None, amount: true, rect: (0.0, 0.5, 1.0, 1.0) },
+    Info { name: "tornado-away", ja: "竜巻で崩れる", family: Family::Sweep, region: false, color: false, wind: None, amount: false, rect: ALL },
+    Info { name: "tornado-build", ja: "竜巻が組み上げる", family: Family::Sweep, region: false, color: false, wind: None, amount: false, rect: ALL },
 ];
+
+/// `--effect-at` を使う種類（竜巻の足元。GDR-ANIM-020）
+pub fn uses_at(name: &str) -> bool {
+    matches!(name, "tornado" | "tornado-away" | "tornado-build")
+}
 
 /// 名前から種類の表の行を引く
 pub fn info(name: &str) -> Option<&'static Info> {
@@ -564,6 +575,8 @@ pub struct Ctx<'a> {
     pub colors: Vec<[f64; 3]>,
     /// 背景（暗くした後）。揺らす族が使う
     pub base: &'a [u8],
+    /// 竜巻の足元（画面の座標。`--effect-at`）
+    pub at: Option<(f64, f64)>,
 }
 
 /// 種類のエフェクトを作る
@@ -654,7 +667,7 @@ pub(crate) mod tests {
         for len in [10.0, 15.0, 23.4] {
             let o = Opts { len, wind: inf.wind.unwrap_or(180.0), ..Opts::default() };
             let (n, _) = o.frames();
-            let c = Ctx { name, seeds, pl, o, region: Region::rect(&pl, inf.rect), colors: default_colors(name), base: &base };
+            let c = Ctx { name, seeds, pl, o, region: Region::rect(&pl, inf.rect), colors: default_colors(name), base: &base, at: None };
             let fx = build(&c);
             let a = frame(&base, fx.as_ref(), 0);
             assert!(a == frame(&base, fx.as_ref(), n), "{name} len {len} does not loop");
@@ -703,7 +716,7 @@ pub(crate) mod tests {
     #[test]
     fn table() {
         // 24 種類・名前は重ならない・降る族と揺らす族は範囲を使わない／揺らす族は色を使わない
-        assert_eq!(INFOS.len(), 24);
+        assert_eq!(INFOS.len(), 26);
         for (i, a) in INFOS.iter().enumerate() {
             assert!(INFOS[i + 1..].iter().all(|b| b.name != a.name));
             assert!(!(a.family == Family::Fall && a.region));
@@ -748,7 +761,7 @@ pub(crate) mod tests {
         let pl = place(16, 8);
         let o = Opts { len: 10.0, ..Opts::default() };
         let base = vec![0u8; 16 * 8 * 3];
-        let c = Ctx { name: "sakura", seeds: &[], pl, o: o.clone(), region: Region::rect(&pl, ALL), colors: vec![], base: &base };
+        let c = Ctx { name: "sakura", seeds: &[], pl, o: o.clone(), region: Region::rect(&pl, ALL), colors: vec![], base: &base, at: None };
         let fx = build(&c);
         let out = write(&base, &pl, fx.as_ref(), &o, 2, crate::movie::mem).unwrap();
         let mdat = u32::from_be_bytes(out[20..24].try_into().unwrap()) as usize;

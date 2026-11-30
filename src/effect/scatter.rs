@@ -425,9 +425,11 @@ impl Tornado {
             }
         }
         Tornado {
-            cx: (x0 + x1) / 2.0,
-            top: y0,
-            bot: y1,
+            // 足元（`--effect-at`）があればそこ。なければ範囲の外接の四角の横の中心・下の端（GDR-ANIM-020）
+            // 漏斗の高さは「足元から絵の上の端まで」と「絵の高さの 35%」の大きいほう（上の端は絵の外へ出てよい）
+            cx: c.at.map_or((x0 + x1) / 2.0, |a| a.0),
+            top: c.at.map_or(y0, |a| pl.oy.min(a.1 - 0.35 * pl.ih as f64)),
+            bot: c.at.map_or(y1, |a| a.1),
             rt: 0.28 * w.min(0.8 * h),
             rb: 0.03 * w.min(h),
             w,
@@ -443,8 +445,16 @@ impl Tornado {
         }
     }
 
+    pub(crate) fn top_y(&self) -> f64 {
+        self.top
+    }
+
+    pub(crate) fn bot_y(&self) -> f64 {
+        self.bot
+    }
+
     /// 高さ y の渦の半径と軸の横の位置
-    fn at(&self, y: f64, t: f64) -> (f64, f64) {
+    pub(crate) fn at(&self, y: f64, t: f64) -> (f64, f64) {
         let f = ((self.bot - y) / (self.bot - self.top).max(1.0)).clamp(0.0, 1.0);
         let r = self.rb + (self.rt - self.rb) * f.powf(1.3);
         let ax = self.cx + 0.05 * self.w * f * (self.sway_w * t + 3.0 * f).sin();
@@ -452,8 +462,9 @@ impl Tornado {
     }
 }
 
-impl Fx for Tornado {
-    fn draw(&self, buf: &mut [u8], t: f64) {
+impl Tornado {
+    /// 漏斗の渦を濃さ k で描く（後ろ → 前）
+    pub(crate) fn funnel(&self, buf: &mut [u8], t: f64, k: f64) {
         let gray = [105.0, 100.0, 95.0];
         // 漏斗の筋（後ろ → 前）
         for back in [true, false] {
@@ -467,9 +478,15 @@ impl Fx for Tornado {
                 let x = ax + r * a.cos();
                 let yy = y + 0.12 * r * a.sin();
                 let depth = if back { 0.55 } else { 1.0 };
-                draw::ellipse(buf, self.fw, self.fh, (x, yy, (len * r).max(5.0 * self.u), (0.09 * r).max(2.0 * self.u), 8.0 * a.cos(), al * depth), gray);
+                draw::ellipse(buf, self.fw, self.fh, (x, yy, (len * r).max(5.0 * self.u), (0.09 * r).max(2.0 * self.u), 8.0 * a.cos(), al * depth * k), gray);
             }
         }
+    }
+}
+
+impl Fx for Tornado {
+    fn draw(&self, buf: &mut [u8], t: f64) {
+        self.funnel(buf, t, 1.0);
         // 巻き上げられる写し
         for d in &self.debris {
             let a = (t - d.t0).rem_euclid(self.period);
@@ -508,7 +525,7 @@ mod tests {
         let seeds: Vec<Seed> = (0..20).map(|i| seed_of(&sh(10.0 + 3.0 * i as f64, 30.0, 4.0, PINK))).collect();
         let base = vec![30u8; 96 * 160 * 3];
         let mk = |name: &'static str, o: Opts| {
-            let c = Ctx { name, seeds: &seeds, pl, o, region: Region::rect(&pl, (0.0, 0.0, 1.0, 1.0)), colors: vec![], base: &base };
+            let c = Ctx { name, seeds: &seeds, pl, o, region: Region::rect(&pl, (0.0, 0.0, 1.0, 1.0)), colors: vec![], base: &base, at: None };
             petals(&c)
         };
         for len in [10.0, 15.0, 23.4] {
@@ -528,7 +545,7 @@ mod tests {
         assert!((b / a - 2.0).abs() < 0.35, "{a} {b}");
         // 種が増えても、前の種の花びらは同じ
         let more: Vec<Seed> = seeds.iter().copied().chain(std::iter::once(seeds[0])).collect();
-        let c2 = Ctx { name: "sakura", seeds: &more, pl, o: Opts::default(), region: Region::rect(&pl, (0.0, 0.0, 1.0, 1.0)), colors: vec![], base: &base };
+        let c2 = Ctx { name: "sakura", seeds: &more, pl, o: Opts::default(), region: Region::rect(&pl, (0.0, 0.0, 1.0, 1.0)), colors: vec![], base: &base, at: None };
         assert_eq!(format!("{:?}", mk("sakura", Opts::default()).petals[0]), format!("{:?}", petals(&c2).petals[0]));
         // 種がない火の粉は下から
         loops("embers", &[]);
