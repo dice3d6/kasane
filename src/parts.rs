@@ -42,7 +42,7 @@ const FLY: [f64; G] = [1.6, 1.3, 1.0, 0.8, 0.7];
 const SLIDE: f64 = 1.0;
 const WAIT: f64 = 1.2;
 const LEAVE: f64 = 0.6;
-const GAP: f64 = 2.2;
+const GAP: f64 = 1.2;
 const SCATTER: f64 = 2.4;
 const HOLD: f64 = 4.0;
 /// 雪崩（GDR-ANIM-008）: 1 つの雪崩の長さ・位置に比例する部分・揺らし・次の雪崩までの間（長さに対する比）
@@ -50,8 +50,6 @@ const AV_LEN: f64 = 8.0;
 const AV_SPREAD: f64 = 0.85;
 const AV_JITTER: f64 = 0.3;
 const AV_NEXT: f64 = 0.4;
-/// 雪崩のときの、しめの間（「正解は・・・」）の長さ（ユーザーの指示「正解は・・・が長い」）
-const AV_GAP: f64 = 1.2;
 /// ラベルの帯の高さ・大きな文字の帯の高さ
 const LH: usize = 56;
 const BH: usize = 120;
@@ -317,7 +315,7 @@ fn plan(groups: &[usize], diag: Option<&[f64]>) -> Plan {
         t0 = box_out[g];
     }
     let t_gap = t0 + SLIDE + 0.3;
-    let t_sc = t_gap + if av.is_some() { AV_GAP } else { GAP };
+    let t_sc = t_gap + GAP;
     let end = t_sc + SCATTER + HOLD;
     stops.push((t_gap, G));
     stops.push((t_sc + SCATTER, G + 1));
