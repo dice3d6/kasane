@@ -44,8 +44,11 @@ pub fn mem(w: usize, h: usize, total: usize) -> std::io::Result<MovWriter<Vec<u8
     MovWriter::new(Vec::new(), w, h, total)
 }
 
-/// 圧縮の品質（0〜1。GDR-IO-013）。0.9 で、今までの avconvert の MP4 と大きさが 0.6〜1.2 倍・圧縮の前のコマとの PSNR が 51dB 以上
-pub const QUALITY: f64 = 0.9;
+/// ビットレート（ビット毎秒。GDR-IO-013）: 画素あたり 0.3 ビット・30 コマ毎秒（1280×720 で 8.3Mbps）。
+/// 今までの avconvert の MP4 と大きさがほぼ同じ（0.8〜1.0 倍）で、圧縮の前のコマとの PSNR は 50dB ほど以上
+pub fn bitrate(w: usize, h: usize) -> usize {
+    w * h * 30 * 3 / 10
+}
 
 /// 動画のファイルの出口: ふだんは MP4（出力と同じ場所の一時の名前に書き、成功で名前を替える）、
 /// `KASANE_RAW_MOV=1` なら出力の名前に `.raw.mov` を足した所に圧縮しない `.mov`
@@ -66,7 +69,7 @@ pub fn open(mp4: &str) -> impl Open<Video> + '_ {
             return Ok(Video::Raw(MovWriter::new(std::io::BufWriter::new(f), w, h, total)?));
         }
         let tmp = TempFile(std::path::PathBuf::from(format!("{mp4}.kasane-{}.tmp.mp4", std::process::id())));
-        let enc = crate::platform::Mp4::open(&tmp.0.to_string_lossy(), w, h, 30, QUALITY).map_err(err)?;
+        let enc = crate::platform::Mp4::open(&tmp.0.to_string_lossy(), w, h, 30, bitrate(w, h)).map_err(err)?;
         Ok(Video::Mp4 { enc, tmp, dest: mp4.to_string() })
     }
 }

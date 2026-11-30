@@ -1,5 +1,6 @@
 // kasane の Swift の層: 動画の書き出し（GDR-IO-013）。コマ（上の行から RGB 24 bit）を受け取り、AVAssetWriter で H.264 の MP4 に書く。
-// 判断は持たない（大きさ・コマの速さ・圧縮の品質は Rust が決めて渡す）。
+// 判断は持たない（大きさ・コマの速さ・ビットレートは Rust が決めて渡す）。
+// 圧縮の品質（AVVideoQualityKey）は iOS シミュレータの H.264 で使えず例外で止まるので、どこでも使えるビットレートで決める。
 
 import AVFoundation
 import CoreMedia
@@ -14,7 +15,7 @@ final class Encoder {
     var n: Int64 = 0
     var error: String?
 
-    init(path: String, w: Int, h: Int, fps: Int32, quality: Double) {
+    init(path: String, w: Int, h: Int, fps: Int32, bitrate: Int) {
         self.w = w
         self.h = h
         self.fps = fps
@@ -28,7 +29,7 @@ final class Encoder {
                 AVVideoWidthKey: w,
                 AVVideoHeightKey: h,
                 AVVideoCompressionPropertiesKey: [
-                    AVVideoQualityKey: quality,
+                    AVVideoAverageBitRateKey: bitrate,
                     AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
                     AVVideoMaxKeyFrameIntervalKey: Int(fps) * 2,
                 ],
@@ -129,8 +130,8 @@ final class Encoder {
 
 /// 書き手を作る。失敗しても返し、誤りは kp_video_error で取り出す
 @_cdecl("kp_video_open")
-public func kp_video_open(_ path: UnsafePointer<CChar>, _ w: Int, _ h: Int, _ fps: Int32, _ quality: Double) -> UnsafeMutableRawPointer {
-    Unmanaged.passRetained(Encoder(path: String(cString: path), w: w, h: h, fps: fps, quality: quality)).toOpaque()
+public func kp_video_open(_ path: UnsafePointer<CChar>, _ w: Int, _ h: Int, _ fps: Int32, _ bitrate: Int) -> UnsafeMutableRawPointer {
+    Unmanaged.passRetained(Encoder(path: String(cString: path), w: w, h: h, fps: fps, bitrate: bitrate)).toOpaque()
 }
 
 /// コマを 1 つ足す（w×h×3 バイト）。成功で 1

@@ -7,7 +7,7 @@ mod sys {
     unsafe extern "C" {
         pub fn kp_image_load(bytes: *const u8, len: usize, w: *mut usize, h: *mut usize) -> *mut u8;
         pub fn kp_free(p: *mut c_void);
-        pub fn kp_video_open(path: *const std::ffi::c_char, w: usize, h: usize, fps: i32, quality: f64) -> *mut c_void;
+        pub fn kp_video_open(path: *const std::ffi::c_char, w: usize, h: usize, fps: i32, bitrate: usize) -> *mut c_void;
         pub fn kp_video_push(e: *mut c_void, rgb: *const u8) -> i32;
         pub fn kp_video_close(e: *mut c_void, cancel: i32, err: *mut *mut std::ffi::c_char) -> i32;
         pub fn kp_video_error(e: *mut c_void) -> *mut std::ffi::c_char;
@@ -75,11 +75,11 @@ pub struct Mp4 {
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 impl Mp4 {
-    /// path に w×h・fps コマ毎秒・圧縮の品質 quality（0〜1）の H.264 で書き始める
-    pub fn open(path: &str, w: usize, h: usize, fps: i32, quality: f64) -> Result<Mp4, String> {
+    /// path に w×h・fps コマ毎秒・bitrate ビット毎秒の H.264 で書き始める
+    pub fn open(path: &str, w: usize, h: usize, fps: i32, bitrate: usize) -> Result<Mp4, String> {
         let c = std::ffi::CString::new(path).map_err(|_| format!("{path}: 名前に NUL があります"))?;
         // SAFETY: c は呼び出しの間だけ生きていればよい。戻りは必ず放す（Drop）
-        let m = Mp4 { h: unsafe { sys::kp_video_open(c.as_ptr(), w, h, fps, quality) }, len: w * h * 3 };
+        let m = Mp4 { h: unsafe { sys::kp_video_open(c.as_ptr(), w, h, fps, bitrate) }, len: w * h * 3 };
         match unsafe { sys::take(sys::kp_video_error(m.h)) } {
             Some(e) => Err(e),
             None => Ok(m),
@@ -124,7 +124,7 @@ impl Drop for Mp4 {
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 impl Mp4 {
-    pub fn open(_path: &str, _w: usize, _h: usize, _fps: i32, _quality: f64) -> Result<Mp4, String> {
+    pub fn open(_path: &str, _w: usize, _h: usize, _fps: i32, _bitrate: usize) -> Result<Mp4, String> {
         Err("動画はこの OS では書けません（macOS か iOS が要ります）".into())
     }
     pub fn push(&mut self, _rgb: &[u8]) -> Result<(), String> {

@@ -3,7 +3,7 @@
 //
 // 指示の列（1 行に 1 つ。数は空白で区切る。座標は左上が原点で下向き）:
 //   R x y 幅 高さ R G B 不透明度          … 四角を塗る
-//   T x y 大きさ 太さ R G B 不透明度 文言  … x を真ん中・y を基準線にして文字を書く（文言は行の残り全部）。太さ 600 → W8、700 → W9（以前の sips の SVG の描画と墨の量が近いもの）
+//   T x y 大きさ 太さ R G B 不透明度 文言  … x を真ん中・y を基準線にして文字を書く（文言は行の残り全部）。太さ 600 以上 → W8（以前の sips の描画と墨の量が近く、iOS にもある最も太いもの。iOS に W9 はない）
 
 import CoreGraphics
 import CoreText
@@ -47,7 +47,7 @@ public func kp_text_render(_ spec: UnsafePointer<CChar>, _ w: Int, _ h: Int, _ o
                 guard f.count == 10, let x = Double(f[1]), let y = Double(f[2]), let size = Double(f[3]), let weight = Int(f[4]), let c = color(f, 5) else {
                     return "文字の指示が読めません: \(line)"
                 }
-                let name = weight >= 700 ? "HiraginoSans-W9" : "HiraginoSans-W8"
+                let name = weight >= 600 ? "HiraginoSans-W8" : "HiraginoSans-W6"
                 let font = CTFontCreateWithName(name as CFString, size, nil)
                 guard CTFontCopyPostScriptName(font) as String == name else { return "字体 \(name) がありません" }
                 let attr = NSAttributedString(string: String(f[9]), attributes: [
