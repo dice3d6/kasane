@@ -71,7 +71,12 @@ pub fn blur1(v: &[f64], w: usize, h: usize, sigma: f64) -> Vec<f64> {
 
 /// 線の絵（XDoG。0 = 線、255 = 地）。σ は長い辺 800 で 1.0（下の限り 0.6）
 pub fn lines(px: &[f64], w: usize, h: usize) -> Vec<f64> {
-    let sigma = (w.max(h) as f64 / 800.0).max(0.6);
+    lines_k(px, w, h, 1.0)
+}
+
+/// σ を k 倍した線の絵（k が大きいほど太く少ない線）
+pub fn lines_k(px: &[f64], w: usize, h: usize, k: f64) -> Vec<f64> {
+    let sigma = (w.max(h) as f64 / 800.0).max(0.6) * k;
     let y: Vec<f64> = (0..w * h).map(|i| luma(px, i)).collect();
     let (g1, g2) = (blur1(&y, w, h, sigma), blur1(&y, w, h, sigma * 1.6));
     // 明るさが 0〜255 のときの値（τ 0.98・ε −1・φ 0.5）
@@ -150,9 +155,10 @@ pub fn apply(px: &mut [f64], w: usize, h: usize, steps: &[Step]) {
                 }
             }
             Step::Neon => {
-                let l = lines(px, w, h);
-                let m: Vec<f64> = l.iter().map(|v| 1.0 - v / 255.0).collect();
-                let g: Vec<f64> = blur1(&m, w, h, (4.0 * scale).max(1.5)).iter().map(|v| (2.0 * v).min(1.0)).collect();
+                // 線は太く少なく（σ 2.6 倍）、弱い線（強さ 0.45 未満）は捨てる。にじみは広く強く（GDR-FIT-014 の追記）
+                let l = lines_k(px, w, h, 2.6);
+                let m: Vec<f64> = l.iter().map(|v| ((1.0 - v / 255.0 - 0.45) / 0.55).max(0.0)).collect();
+                let g: Vec<f64> = blur1(&m, w, h, (8.0 * scale).max(1.5)).iter().map(|v| (3.0 * v).min(1.0)).collect();
                 for i in 0..w * h {
                     let y = luma(px, i);
                     let v: Vec<f64> = (0..3).map(|c| (y + (px[i * 3 + c] - y) * 2.0).clamp(0.0, 255.0)).collect();
@@ -161,7 +167,7 @@ pub fn apply(px: &mut [f64], w: usize, h: usize, steps: &[Step]) {
                     for c in 0..3 {
                         let col = (v[c] + 60.0) * 255.0 / (mx + 60.0);
                         let mid = (col + 255.0) / 2.0;
-                        px[i * 3 + c] = (NEON_BG[c] + col * 0.35 * g[i] + mid * m[i]).min(255.0);
+                        px[i * 3 + c] = (NEON_BG[c] + col * 0.7 * g[i] + mid * m[i]).min(255.0);
                     }
                 }
             }
