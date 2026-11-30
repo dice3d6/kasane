@@ -368,6 +368,9 @@ pub fn temp_path(kind: &str) -> TempFile {
 
 /// .mov を avconvert で MP4 にする。成功は「終了コード 0・出力がある・空でない」
 pub fn convert(mov: &std::path::Path, mp4: &str) -> Result<(), String> {
+    if std::env::var_os("KASANE_RAW_MOV").is_some() {
+        return std::fs::copy(mov, mp4).map(|_| ()).map_err(|e| e.to_string());
+    }
     let out = std::process::Command::new(AVCONVERT)
         .arg("-s")
         .arg(mov)

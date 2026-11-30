@@ -1,0 +1,1627 @@
+//! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
+
+use crate::{anim, bmp, camera, fit, layers, mask, morph, movie, palette, parts, prep, quiz};
+use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
+use layers::Layer;
+use mask::{Area, Fill};
+use std::f64::consts::PI;
+use std::fmt::Write as _;
+
+/// 表示する（標準出力が閉じていても止まらない。`kasane … | head` で SVG を書く前に落ちないため）
+macro_rules! say {
+    ($($t:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout(), $($t)*);
+    }};
+}
+
+const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
+
+  -q, --quality 段階 精度（draft・low・normal・high・max。既定 normal）。-n と層の n には段階の倍率がかかる
+  -n, --shapes N     探索する図形の数の上限（normal での数。既定 45000。重なりで捨てた分だけ、置く数は少し減る。
+                     評価の RMSE が 0.4 以下で差がどこでも 8 階調以下になったら、そこで止める）
+  -e, --every N      N 枚ごとに途中の SVG も書く（出力_N.svg）
+  -s, --size N       評価と書き出しの大きさ（長い辺の画素。既定は入力の長い辺と 800 の小さいほう）
+  -a, --alpha A      図形の不透明度（既定 0.5）
+      --seed N       乱数の種（既定 0。同じ版・同じ環境・同じ設定なら -j によらず同じ結果）
+  -k, --searches K   1 枚あたりの探索の数（既定は段階による。normal は 4。多いほど良く、遅い）
+      --batch M      1 回に同時に探す数（既定は段階による。normal は 16。重ならないものだけ置く）
+      --pow P        図形の大きさの移り方（大きいほど早く細かくなる。既定 12）
+  -j, --threads N    スレッドの数（既定 CPU の数。結果は変わらず、速さだけが変わる）
+      --draft        -q draft の別名（速く粗く試す）
+      --movie FILE   制作の過程を MP4 の動画（10 秒ほど）に書く（macOS の avconvert を使う。1 枚で描くときだけ）
+      --quiz FILE    クイズの演出の動画（21 秒ほど。題 → 図形が飛んできて収まる → 白黒から色へ鮮明に → ヒント → 正解は… → 写真へ）
+      --aspect 幅:高さ 動画の画面の比（例 9:16・1:1・4:5。余白はぼかした絵で埋める。既定は絵の形）
+                    （--parts は 9:16（縦長。既定）か 16:9（横長 1280×720）だけ）
+      --camera FILE  層の奥行きで横に流れ、ゆっくり寄るカメラの動画（8 秒ほど。--layers と一緒に使う）
+      --no-paper     地を透明にして線だけ残す（sketch・pencil・blueprint・chalk の作風）
+      --anim FILE    層の動き（層の設定の move=blink・nod）の動画（6 秒。--layers と一緒に使う）
+      --morph FILE --to B  入力の絵から B の絵へ、図形が動いて変わる動画（6 秒。B も同じ設定で描く）
+      --parts FILE   部品箱から図形を運んで絵を完成させる動画（720×1280・75 秒ほど。図形 6000 枚まで。3000 枚を超えると超極小の箱が加わる）
+      --parts-texts 文言,…|quiz  部品箱の動画の文言（箱 1〜5・しめの間・完成形の 7 つ。quiz で基本の組。quiz の完成形は文字なしで写真を画面いっぱいに）
+      --parts-pause 秒  部品箱の動画で場面ごとに止める長さ（既定 0.5）
+      --parts-reverse  部品箱の動画を逆向きに: 写真 → 集まる → 雪崩で部品が箱へ戻る → キャンバス（文言なし。雪崩が既定）
+      --parts-avalanche  部品箱の動画で、大の箱の後に残りの部品をまとめ、中・小・極小の 3 つの雪崩を重ねて運ぶ
+                    （--parts-texts quiz のときは既定。--no-parts-avalanche で雪崩なし）
+      --quiz-from lines|shapes  クイズの始まり方（lines: 線画が描かれてから色が重なる ／ shapes: 既定）
+      --quiz-color-len 倍率     線画のクイズの、色が付いていく区間の長さ（0.5〜3。既定 1 = 6 秒）
+      --title 文字   クイズの題（既定「これは何でしょう？」）。部品箱の動画では絵のまわりの余白に出す（「上の行|下の行」で 2 行）
+      --answer 文字  クイズの答え（最後に写真に重ねる）
+      --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
+      --colors N     絵から N 色（2〜64）を選び、図形の色をその中から選ぶ
+      --palette 色   図形の色を指定の色から選ぶ（rrggbb をカンマで並べる。# は付けなくてよい）
+      --style 名前   作風（poster・woodcut・lowpoly・mosaic・abstract・icon・brush・placeholder・
+                     sketch・pencil・pointillism・watercolor・mono・sepia・blueprint・chalk・popart・comic・
+                     stainedglass・colorpencil・neon・pixelart）。明示したオプションが勝つ
+      --region FILE  描く範囲（多角形か白黒の絵。外は描かず、SVG でも切り抜く）
+      --holes FILE   穴（多角形か白黒の絵。まわりの色で埋めてから描く。手前の層に隠れる所）
+      --fill h|v|s   穴の埋め方（h：左右から混ぜる・既定 ／ v：下から写す ／ s：まわりからなめらかに）
+      --grow N       穴を広げる幅（元の絵の画素。既定 3）
+      --layers FILE  層の設定ファイル。層を順に描き、1 つの SVG と層ごとの SVG を書く
+      --preview FILE 層を重ねて動かして見る HTML を書く（--layers と一緒に使う）
+      --preview-mode mouse|scroll  プレビューの動かし方（scroll はスクロールで動き、ページに貼れる形。層の SVG を img で読む）
+
+入力は BMP。ほかの形式（JPEG・PNG・HEIC など）は macOS の sips で変換して読む。
+多角形のファイルは 1 行に 1 つ、元の絵の座標で x y x y …
+絵の範囲・穴は元の絵と同じ大きさで、明るい所（明るさが半分以上）が内側。
+層の設定は 1 行に 1 層「名前 キー=値 …」（キー: n region holes fill grow depth shape colors palette）。上の行が奥。";
+
+#[derive(Debug)]
+struct Opt {
+    input: String,
+    output: String,
+    shapes: usize,
+    every: Option<usize>,
+    size: Option<f64>,
+    alpha: f64,
+    seed: u64,
+    searches: Option<usize>,
+    batch: Option<usize>,
+    pow: f64,
+    threads: usize,
+    /// 精度の段階（LEVELS の添字）と、指定した名前（--draft との食い違いの確かめ）
+    quality: usize,
+    quality_set: Option<&'static str>,
+    movie: Option<String>,
+    /// 動画の画面の比（GDR-IO-006）
+    aspect: Option<(usize, usize)>,
+    /// 層のカメラの動画（GDR-IO-007）
+    camera: Option<String>,
+    anim: Option<String>,
+    /// 地を透明にする（GDR-IO-010）: 指定と、決まった地の色・線の色
+    no_paper: bool,
+    /// クイズを線画から始める（GDR-ANIM-003）
+    quiz_lines: bool,
+    /// 線画のクイズの色の区間の倍率（GDR-ANIM-004）
+    quiz_color_len: Option<f64>,
+    /// 部品箱の動画（GDR-ANIM-005・006）: 出力・文言（7 つの席）・場面ごとに止める長さ
+    parts: Option<String>,
+    parts_texts: Option<String>,
+    parts_pause: f64,
+    parts_avalanche: bool,
+    /// --parts-avalanche（Some(true)）・--no-parts-avalanche（Some(false)）の指定
+    parts_av: Option<bool>,
+    parts_reverse: bool,
+    paper: Option<([f64; 3], [f64; 3])>,
+    morph: Option<String>,
+    to: Option<String>,
+    /// プレビューをスクロールで動かす（GDR-LAYER-003）
+    scroll: bool,
+    quiz: Option<String>,
+    title: Option<String>,
+    answer: Option<String>,
+    region: Option<String>,
+    holes: Option<String>,
+    fill: Fill,
+    grow: f64,
+    kinds: Kinds,
+    colors: Option<usize>,
+    palette: Option<Vec<[f64; 3]>>,
+    style: Option<&'static Style>,
+    /// 細さの下限（スタイルが決める。なければ既定）
+    min_r: Option<f64>,
+    /// 細長さの下限（スタイルが決める。なければ 1 = 縛らない。GDR-FIT-008）
+    elong: f64,
+    /// 明示したか（スタイルの値より優先する）
+    set: Set,
+    layers: Option<String>,
+    preview: Option<String>,
+    /// 層ごとのオプション（-n・--region・--holes・--fill・--grow・--shape）を指定したか
+    per_layer: bool,
+}
+
+/// 明示したオプション（スタイルの値より優先する）
+#[derive(Debug, Default)]
+struct Set {
+    shapes: bool,
+    alpha: bool,
+    kinds: bool,
+    pow: bool,
+}
+
+/// 作風（GDR-CLI-002）。各オプションの既定を決める組。n は normal での数（-q の倍率がかかる）。
+/// 値は基準の写真と平たい色の絵で描いて目で見て決めた（スプリント 7 §7）
+#[derive(Debug)]
+struct Style {
+    name: &'static str,
+    kinds: &'static str,
+    n: usize,
+    alpha: f64,
+    colors: Option<usize>,
+    batch: Option<usize>,
+    size: Option<f64>,
+    pow: Option<f64>,
+    /// 細さの下限（楕円・長方形の半径。三角形の高さはその 2 倍）
+    min_r: Option<f64>,
+    /// 細長さの下限（GDR-FIT-008）
+    elong: Option<f64>,
+    /// 下ごしらえ・固定のパレット（rrggbb,…）・下地の色・半径の上限（評価の大きさに対する比）・円に縛る（GDR-FIT-013）
+    prep: &'static [prep::Step],
+    palette: Option<&'static str>,
+    base: Option<[u8; 3]>,
+    cap: Option<f64>,
+    circle: bool,
+    /// 図形の縁の線（色と太さ。太さは評価の大きさに対する比。SVG だけの飾り。GDR-IO-011）
+    stroke: Option<([u8; 3], f64)>,
+    /// 長方形を升目にそろえる格子（長い辺の升の数。GDR-FIT-015）
+    grid: Option<usize>,
+}
+
+/// 作風の組の、足した値の既定（使わない）
+const PLAIN: Style = Style { name: "", kinds: "ellipse", n: 45000, alpha: 0.5, colors: None, batch: None, size: None, pow: None, min_r: None, elong: None, prep: &[], palette: None, base: None, cap: None, circle: false, stroke: None, grid: None };
+const WHITE: [u8; 3] = [255, 255, 255];
+const INK: [u8; 3] = [32, 32, 32];
+const BLUE: [u8; 3] = [31, 78, 140];
+const BOARD: [u8; 3] = [47, 74, 58];
+const CHALK: [u8; 3] = [238, 238, 230];
+
+const STYLES: [Style; 22] = [
+    Style { name: "poster", kinds: "ellipse", n: 4500, alpha: 1.0, colors: Some(6), batch: None, size: None, pow: None, min_r: Some(3.0), elong: None, ..PLAIN },
+    Style { name: "woodcut", kinds: "triangle", n: 4500, alpha: 1.0, colors: Some(3), batch: None, size: None, pow: None, min_r: Some(1.0), elong: None, ..PLAIN },
+    Style { name: "lowpoly", kinds: "triangle", n: 600, alpha: 1.0, colors: None, batch: None, size: None, pow: Some(3.0), min_r: None, elong: None, ..PLAIN },
+    Style { name: "mosaic", kinds: "rect", n: 800, alpha: 1.0, colors: None, batch: None, size: None, pow: Some(3.0), min_r: None, elong: None, ..PLAIN },
+    Style { name: "abstract", kinds: "ellipse", n: 225, alpha: 0.5, colors: None, batch: Some(1), size: None, pow: Some(2.0), min_r: None, elong: None, ..PLAIN },
+    Style { name: "icon", kinds: "ellipse,triangle", n: 900, alpha: 1.0, colors: Some(4), batch: None, size: None, pow: None, min_r: Some(3.0), elong: None, ..PLAIN },
+    Style { name: "brush", kinds: "ellipse", n: 1500, alpha: 0.8, colors: None, batch: None, size: None, pow: None, min_r: Some(2.5), elong: Some(6.0), ..PLAIN },
+    // GDR-CLI-003（スプリント 16）。値はたたき台で、描いて見て決める
+    Style { name: "sketch", n: 3000, alpha: 0.9, min_r: Some(1.0), elong: Some(6.0), prep: &[prep::Step::Lines { fg: INK, bg: WHITE }], palette: Some("ffffff,202020"), base: Some(WHITE), ..PLAIN },
+    Style { name: "pencil", n: 6000, alpha: 0.35, min_r: Some(0.8), elong: Some(8.0), prep: &[prep::Step::Paper], palette: Some("ffffff,303030"), base: Some(WHITE), cap: Some(0.04), ..PLAIN },
+    Style { name: "pointillism", n: 6000, alpha: 1.0, prep: &[prep::Step::Vivid(1.8)], cap: Some(0.015), circle: true, ..PLAIN },
+    Style { name: "watercolor", n: 600, alpha: 0.3, min_r: Some(3.0), prep: &[prep::Step::Vivid(1.4), prep::Step::Blur], base: Some(WHITE), ..PLAIN },
+    Style { name: "mono", prep: &[prep::Step::Gray], ..PLAIN },
+    Style { name: "sepia", prep: &[prep::Step::Sepia], ..PLAIN },
+    Style { name: "blueprint", n: 3000, alpha: 0.9, min_r: Some(1.0), elong: Some(6.0), prep: &[prep::Step::Lines { fg: WHITE, bg: BLUE }], palette: Some("1f4e8c,ffffff"), base: Some(BLUE), ..PLAIN },
+    Style { name: "chalk", n: 3000, alpha: 0.6, min_r: Some(1.2), elong: Some(4.0), prep: &[prep::Step::Lines { fg: CHALK, bg: BOARD }], palette: Some("2f4a3a,eeeee6"), base: Some(BOARD), ..PLAIN },
+    Style { name: "popart", n: 4500, alpha: 1.0, min_r: Some(3.0), prep: &[prep::Step::Vivid(2.5)], palette: Some("ff2d6f,ffd400,00b4ff,1b1b1b,ffffff"), ..PLAIN },
+    Style { name: "comic", n: 4500, alpha: 1.0, colors: Some(7), min_r: Some(1.0), prep: &[prep::Step::Ink], ..PLAIN },
+    // GDR-CLI-004（スプリント 18）
+    Style { name: "stainedglass", kinds: "triangle", n: 800, alpha: 1.0, colors: Some(10), pow: Some(5.0), min_r: Some(5.5), prep: &[prep::Step::Vivid(2.2)], stroke: Some(([40, 36, 32], 0.0025)), ..PLAIN },
+    Style { name: "colorpencil", n: 3500, alpha: 0.35, min_r: Some(0.8), elong: Some(8.0), prep: &[prep::Step::CPaper], base: Some(WHITE), cap: Some(0.04), ..PLAIN },
+    Style { name: "neon", n: 3000, alpha: 0.8, min_r: Some(1.0), elong: Some(6.0), prep: &[prep::Step::Neon], base: Some([12, 12, 20]), ..PLAIN },
+    // GDR-CLI-005（スプリント 21）
+    Style { name: "pixelart", kinds: "rect", n: 3000, alpha: 1.0, colors: Some(16), size: Some(768.0), min_r: Some(0.5), prep: &[prep::Step::Pixelate(64)], grid: Some(64), ..PLAIN },
+    Style { name: "placeholder", kinds: "ellipse", n: 60, alpha: 0.5, colors: None, batch: Some(1), size: Some(64.0), pow: None, min_r: None, elong: None, ..PLAIN },
+];
+
+/// パレットのときの細さの下限の既定（スタイルがなければ。GDR-FIT-007）
+const PALETTE_MIN_R: f64 = 3.0;
+
+/// 精度の段階（GDR-CLI-001）。図形の数は normal を 1 とする倍率（num / den）。size が None なら入力の長い辺と 800 の小さいほう。
+/// 基準の写真・Apple M4 で draft 0.7 秒・26.5dB / low 3.2 秒・34.3dB / normal 24 秒・40.5dB / high 40 秒・42.5dB / max 117 秒・44.5dB
+struct Level {
+    name: &'static str,
+    size: Option<f64>,
+    num: usize,
+    den: usize,
+    k: usize,
+    batch: usize,
+}
+
+const LEVELS: [Level; 5] = [
+    Level { name: "draft", size: Some(220.0), num: 1, den: 20, k: 4, batch: 4 },
+    Level { name: "low", size: None, num: 1, den: 4, k: 1, batch: 16 },
+    Level { name: "normal", size: None, num: 1, den: 1, k: 4, batch: 16 },
+    Level { name: "high", size: None, num: 2, den: 1, k: 4, batch: 16 },
+    Level { name: "max", size: None, num: 3, den: 1, k: 8, batch: 16 },
+];
+const NORMAL: usize = 2;
+
+/// 段階を決める。--draft と違う段階を一緒に指定したら止める
+fn set_quality(o: &mut Opt, v: &str) -> Result<(), String> {
+    let i = LEVELS.iter().position(|l| l.name == v).ok_or_else(|| {
+        format!("-q の段階は {} です: {v}", LEVELS.iter().map(|l| l.name).collect::<Vec<_>>().join("・"))
+    })?;
+    if let Some(prev) = o.quality_set
+        && prev != LEVELS[i].name
+    {
+        return Err(format!("精度の段階が 2 つ指定されています: {prev} と {}", LEVELS[i].name));
+    }
+    o.quality = i;
+    o.quality_set = Some(LEVELS[i].name);
+    Ok(())
+}
+
+fn num<T: std::str::FromStr>(k: &str, v: Option<String>) -> Result<T, String> {
+    let v = v.ok_or(format!("{k} に値がありません"))?;
+    v.parse().map_err(|_| format!("{k} の値が読めません: {v}"))
+}
+
+fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
+    let mut pos = Vec::new();
+    let mut o = Opt {
+        input: String::new(),
+        output: String::new(),
+        shapes: 45000,
+        every: None,
+        size: None,
+        alpha: 0.5,
+        seed: 0,
+        searches: None,
+        batch: None,
+        pow: 12.0,
+        threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
+        quality: NORMAL,
+        quality_set: None,
+        movie: None,
+        aspect: None,
+        camera: None,
+        anim: None,
+        no_paper: false,
+        quiz_lines: false,
+        quiz_color_len: None,
+        parts: None,
+        parts_texts: None,
+        parts_pause: parts::PAUSE,
+        parts_avalanche: false,
+        parts_av: None,
+        parts_reverse: false,
+        paper: None,
+        morph: None,
+        to: None,
+        scroll: false,
+        quiz: None,
+        title: None,
+        answer: None,
+        region: None,
+        holes: None,
+        fill: Fill::Horizontal,
+        grow: 3.0,
+        kinds: Kinds::default(),
+        colors: None,
+        palette: None,
+        style: None,
+        min_r: None,
+        elong: 1.0,
+        set: Set::default(),
+        layers: None,
+        preview: None,
+        per_layer: false,
+    };
+    let mut it = args;
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-h" | "--help" => return Err(String::new()),
+            "-n" | "--shapes" => {
+                o.shapes = num(&a, it.next())?;
+                o.set.shapes = true;
+                o.per_layer = true;
+            }
+            "-e" | "--every" => o.every = Some(num(&a, it.next())?),
+            "-s" | "--size" => o.size = Some(num(&a, it.next())?),
+            "-a" | "--alpha" => {
+                o.alpha = num(&a, it.next())?;
+                o.set.alpha = true;
+            }
+            "--seed" => o.seed = num(&a, it.next())?,
+            "-k" | "--searches" => o.searches = Some(num(&a, it.next())?),
+            "--batch" => o.batch = Some(num(&a, it.next())?),
+            "--pow" => {
+                o.pow = num(&a, it.next())?;
+                o.set.pow = true;
+            }
+            "--colors" => {
+                let n: usize = num(&a, it.next())?;
+                if !(2..=64).contains(&n) {
+                    return Err("--colors は 2〜64 です".into());
+                }
+                o.colors = Some(n);
+                o.per_layer = true;
+            }
+            "--palette" => {
+                o.palette = Some(palette::parse(&it.next().ok_or("--palette に値がありません")?)?);
+                o.per_layer = true;
+            }
+            "--style" => {
+                let v = it.next().ok_or("--style に値がありません")?;
+                o.style = Some(STYLES.iter().find(|st| st.name == v).ok_or_else(|| {
+                    format!("--style は {} です: {v}", STYLES.iter().map(|st| st.name).collect::<Vec<_>>().join("・"))
+                })?);
+            }
+            "-j" | "--threads" => o.threads = num::<usize>(&a, it.next())?.max(1),
+            "--draft" => set_quality(&mut o, "draft")?,
+            "-q" | "--quality" => {
+                let v = it.next().ok_or("-q に値がありません（draft・low・normal・high・max）")?;
+                set_quality(&mut o, &v)?;
+            }
+            "--movie" => o.movie = Some(it.next().ok_or("--movie に値がありません")?),
+            "--quiz" => o.quiz = Some(it.next().ok_or("--quiz に値がありません")?),
+            "--parts" => o.parts = Some(it.next().ok_or("--parts に値がありません")?),
+            "--parts-reverse" => o.parts_reverse = true,
+            "--parts-avalanche" | "--no-parts-avalanche" => {
+                let v = a == "--parts-avalanche";
+                if o.parts_av == Some(!v) {
+                    return Err("--parts-avalanche と --no-parts-avalanche は一緒に使えません".into());
+                }
+                o.parts_av = Some(v);
+            }
+            "--parts-texts" => o.parts_texts = Some(it.next().ok_or("--parts-texts に値がありません")?),
+            "--parts-pause" => {
+                let v: f64 = num(&a, it.next())?;
+                if !(v.is_finite() && (0.0..=5.0).contains(&v)) {
+                    return Err("--parts-pause は 0〜5（秒）です".into());
+                }
+                o.parts_pause = v;
+            }
+            "--quiz-color-len" => {
+                let v: f64 = num(&a, it.next())?;
+                if !(v.is_finite() && (0.5..=3.0).contains(&v)) {
+                    return Err("--quiz-color-len は 0.5〜3 です".into());
+                }
+                o.quiz_color_len = Some(v);
+            }
+            "--quiz-from" => {
+                o.quiz_lines = match it.next().as_deref() {
+                    Some("lines") => true,
+                    Some("shapes") => false,
+                    v => return Err(format!("--quiz-from は lines か shapes です: {v:?}")),
+                }
+            }
+            "--preview-mode" => {
+                o.scroll = match it.next().as_deref() {
+                    Some("mouse") => false,
+                    Some("scroll") => true,
+                    v => return Err(format!("--preview-mode は mouse か scroll です: {v:?}")),
+                }
+            }
+            "--camera" => o.camera = Some(it.next().ok_or("--camera に値がありません")?),
+            "--anim" => o.anim = Some(it.next().ok_or("--anim に値がありません")?),
+            "--no-paper" => o.no_paper = true,
+            "--morph" => o.morph = Some(it.next().ok_or("--morph に値がありません")?),
+            "--to" => o.to = Some(it.next().ok_or("--to に値がありません")?),
+            "--aspect" => {
+                let v = it.next().ok_or("--aspect に値がありません（例 9:16）")?;
+                let bad = || format!("--aspect は 幅:高さ（例 9:16・1:1・4:5。比は 1:3〜3:1）です: {v}");
+                let (a, b) = v.split_once(':').ok_or_else(bad)?;
+                let (a, b): (usize, usize) = (a.parse().map_err(|_| bad())?, b.parse().map_err(|_| bad())?);
+                if a == 0 || b == 0 || a > 3 * b || b > 3 * a {
+                    return Err(bad());
+                }
+                o.aspect = Some((a, b));
+            }
+            "--title" => o.title = Some(it.next().ok_or("--title に値がありません")?),
+            "--answer" => o.answer = Some(it.next().ok_or("--answer に値がありません")?),
+            "--region" => {
+                o.region = Some(it.next().ok_or("--region に値がありません")?);
+                o.per_layer = true;
+            }
+            "--holes" => {
+                o.holes = Some(it.next().ok_or("--holes に値がありません")?);
+                o.per_layer = true;
+            }
+            "--fill" => {
+                let v = it.next().unwrap_or_default();
+                o.fill = Fill::parse(&v).ok_or_else(|| format!("--fill は h・v・s です: {v}"))?;
+                o.per_layer = true;
+            }
+            "--grow" => {
+                o.grow = num(&a, it.next())?;
+                o.per_layer = true;
+            }
+            "--shape" => {
+                o.set.kinds = true;
+                o.kinds = Kinds::parse(&it.next().ok_or("--shape に値がありません（図形の数は -n / --shapes）")?)
+                    .map_err(|e| format!("--shape: {e}（図形の数は -n / --shapes）"))?;
+                o.per_layer = true;
+            }
+            "--layers" => o.layers = Some(it.next().ok_or("--layers に値がありません")?),
+            "--preview" => o.preview = Some(it.next().ok_or("--preview に値がありません")?),
+            s if s.starts_with('-') && s.len() > 1 => {
+                let hint = if s.starts_with("--shape") { "（図形の種類は --shape、数は -n / --shapes）" } else { "" };
+                return Err(format!("知らないオプション: {s}{hint}"));
+            }
+            _ => pos.push(a),
+        }
+    }
+    if pos.len() != 2 {
+        return Err("入力と出力を指定してください".into());
+    }
+    if o.colors.is_some() && o.palette.is_some() {
+        return Err("--colors と --palette は一緒に使えません".into());
+    }
+    if let Some(st) = o.style {
+        if o.layers.is_some() {
+            return Err("--style は 1 枚で描くときだけ使えます（--layers と一緒には使えません）".into());
+        }
+        // スタイルは、明示していないオプションの既定を決める（明示 > スタイル > 段階。GDR-CLI-002）
+        if !o.set.shapes {
+            o.shapes = st.n;
+        }
+        if !o.set.alpha {
+            o.alpha = st.alpha;
+        }
+        if !o.set.kinds {
+            o.kinds = Kinds::parse(st.kinds)?;
+        }
+        if !o.set.pow && let Some(p) = st.pow {
+            o.pow = p;
+        }
+        if o.colors.is_none() && o.palette.is_none() {
+            o.colors = st.colors;
+        }
+        o.batch = o.batch.or(st.batch);
+        o.size = o.size.or(st.size);
+        o.min_r = st.min_r;
+        o.elong = st.elong.unwrap_or(1.0);
+        if o.no_paper {
+            // 地を透明にできるのは、地の色と線の色の 2 色が決まった作風だけ（GDR-IO-010）
+            let two = st.palette.map(|p| palette::parse(p)).transpose()?.filter(|p| p.len() == 2);
+            match (two, st.base) {
+                (Some(p), Some(b)) if o.colors.is_none() && o.palette.is_none() => {
+                    let bg = b.map(|v| v as f64);
+                    let fg = if p[0] == bg { p[1] } else { p[0] };
+                    o.paper = Some((bg, fg));
+                }
+                _ => return Err("--no-paper は sketch・pencil・blueprint・chalk の作風で、--colors・--palette を付けないときだけ使えます".into()),
+            }
+        }
+        if o.colors.is_none() && o.palette.is_none() && let Some(p) = st.palette {
+            o.palette = Some(palette::parse(p)?);
+        }
+    }
+    if !(o.alpha > 0.0 && o.alpha <= 1.0) {
+        return Err("--alpha は 0 より大きく 1 以下です".into());
+    }
+    if o.shapes == 0 {
+        return Err("--shapes は 1 以上です".into());
+    }
+    if o.searches == Some(0) {
+        return Err("--searches は 1 以上です".into());
+    }
+    if o.size.is_some_and(|s| !(s.is_finite() && s >= 1.0)) {
+        return Err("--size は 1 以上の数です".into());
+    }
+    if o.batch == Some(0) {
+        return Err("--batch は 1 以上です".into());
+    }
+    if !(o.pow.is_finite() && o.pow > 0.0) {
+        return Err("--pow は 0 より大きい数です".into());
+    }
+    if !(o.grow.is_finite() && o.grow >= 0.0) {
+        return Err("--grow は 0 以上の数です".into());
+    }
+    if o.layers.is_some() && o.per_layer {
+        return Err("--layers のときは、-n・--region・--holes・--fill・--grow・--shape を層の設定に書いてください".into());
+    }
+    if o.layers.is_some() && o.every.is_some() {
+        return Err("--layers と -e は一緒に使えません".into());
+    }
+    if o.preview.is_some() && o.layers.is_none() {
+        return Err("--preview は --layers と一緒に使います".into());
+    }
+    if o.no_paper && o.style.is_none() {
+        return Err("--no-paper は sketch・pencil・blueprint・chalk の作風と一緒に使います".into());
+    }
+    if o.scroll && o.preview.is_none() {
+        return Err("--preview-mode は --preview と一緒に使います".into());
+    }
+    if let Some(c) = &o.camera {
+        if !c.to_ascii_lowercase().ends_with(".mp4") {
+            return Err(format!("--camera は .mp4 のファイルです: {c}"));
+        }
+        if o.layers.is_none() {
+            return Err("--camera は --layers と一緒に使います".into());
+        }
+        if pos.last().is_some_and(|out| out == c) || o.preview.as_ref() == Some(c) {
+            return Err("--camera と出力の SVG・--preview が同じ名前です".into());
+        }
+    }
+    if let Some(c) = &o.anim {
+        if !c.to_ascii_lowercase().ends_with(".mp4") {
+            return Err(format!("--anim は .mp4 のファイルです: {c}"));
+        }
+        if o.layers.is_none() {
+            return Err("--anim は --layers と一緒に使います".into());
+        }
+        if pos.last().is_some_and(|out| out == c) || o.preview.as_ref() == Some(c) || o.camera.as_ref() == Some(c) {
+            return Err("--anim と出力の SVG・--preview・--camera が同じ名前です".into());
+        }
+    }
+    if o.morph.is_some() != o.to.is_some() {
+        return Err("--morph と --to（変わった先の絵）は一緒に使います".into());
+    }
+    if let Some(c) = &o.morph {
+        if !c.to_ascii_lowercase().ends_with(".mp4") {
+            return Err(format!("--morph は .mp4 のファイルです: {c}"));
+        }
+        if o.layers.is_some() || o.movie.is_some() || o.quiz.is_some() || o.every.is_some() {
+            return Err("--morph は --layers・--movie・--quiz・-e と一緒に使えません".into());
+        }
+        if o.kinds.only().is_none() {
+            return Err("--morph は図形の種類が 1 つのときだけ使えます（--shape で 1 つにする）".into());
+        }
+        if pos.last().is_some_and(|out| out == c) {
+            return Err("--morph と出力の SVG が同じ名前です".into());
+        }
+    }
+    if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() && o.anim.is_none() && o.morph.is_none() && o.parts.is_none() {
+        return Err("--aspect は動画（--movie・--quiz・--camera・--anim・--morph・--parts）と一緒に使います".into());
+    }
+    // 部品箱の動画は縦長（9:16）と横長（16:9）だけ（GDR-ANIM-010）。ほかの動画と一緒のときは、16:9 なら横長、ほかの比は部品箱では効かない
+    if o.parts.is_some()
+        && o.movie.is_none()
+        && o.quiz.is_none()
+        && o.camera.is_none()
+        && o.anim.is_none()
+        && o.morph.is_none()
+        && let Some(a) = o.aspect
+        && a != (9, 16)
+        && a != (16, 9)
+    {
+        return Err(format!("--parts の --aspect は 9:16（縦長 720×1280。既定）か 16:9（横長 1280×720）です: {}:{}", a.0, a.1));
+    }
+    if o.quiz_color_len.is_some() && !o.quiz_lines {
+        return Err("--quiz-color-len は --quiz-from lines と一緒に使います".into());
+    }
+    if o.quiz_lines && o.quiz.is_none() {
+        return Err("--quiz-from は --quiz と一緒に使います".into());
+    }
+    if let Some(c) = &o.parts {
+        if !c.to_ascii_lowercase().ends_with(".mp4") {
+            return Err(format!("--parts は .mp4 のファイルです: {c}"));
+        }
+        if o.layers.is_some() || o.morph.is_some() {
+            return Err("--parts は --layers・--morph と一緒に使えません".into());
+        }
+        if pos.last().is_some_and(|out| out == c) || o.movie.as_ref() == Some(c) || o.quiz.as_ref() == Some(c) {
+            return Err("--parts と出力の SVG・--movie・--quiz が同じ名前です".into());
+        }
+        let lv = &LEVELS[o.quality];
+        let n = (o.shapes * lv.num / lv.den).max(1);
+        if n > parts::MAX_SHAPES {
+            return Err(format!("--parts は図形 {} 枚までです（今は {n} 枚。--style mosaic -n 2000 などで描いてください。3000 枚を超えると超極小の部品の箱が加わります）", parts::MAX_SHAPES));
+        }
+    }
+    if (o.parts_texts.is_some() || o.parts_pause != parts::PAUSE || o.parts_av.is_some() || o.parts_reverse) && o.parts.is_none() {
+        return Err("--parts-texts・--parts-pause・--parts-avalanche・--no-parts-avalanche・--parts-reverse は --parts と一緒に使います".into());
+    }
+    if o.parts_reverse && o.parts_texts.is_some() {
+        return Err("--parts-reverse は文言なしです（--parts-texts とは一緒に使えません）".into());
+    }
+    // 雪崩にするか: 指定があればそれ、なければ文言 quiz のときだけ（GDR-ANIM-009）
+    o.parts_avalanche = o.parts_av.unwrap_or(o.parts_texts.as_deref() == Some("quiz") || o.parts_reverse);
+    if let Some(t) = &o.parts_texts
+        && t != "quiz"
+        && t.split(',').count() != parts::SEATS
+    {
+        return Err(format!("--parts-texts は {} 個の文言をカンマで並べます（箱 1〜5・しめの間・完成形。空なら出さない）か quiz です（今は {} 個）", parts::SEATS, t.split(',').count()));
+    }
+    if o.title.is_some() && o.quiz.is_none() && o.parts.is_none() {
+        return Err("--title は --quiz か --parts と一緒に使います".into());
+    }
+    if let Some(t) = &o.title
+        && (t.split('|').all(|x| x.trim().is_empty()) || t.matches('|').count() > 1)
+    {
+        return Err("--title は空にできません。2 行にするときは「上の行|下の行」（| は 1 つ）です".into());
+    }
+    if o.title.is_some() && o.parts_reverse && o.quiz.is_none() {
+        return Err("--parts-reverse は文言なしです（--title とは一緒に使えません）".into());
+    }
+    if o.answer.is_some() && o.quiz.is_none() && o.parts_texts.as_deref() != Some("quiz") {
+        return Err("--answer は --quiz か --parts-texts quiz と一緒に使います".into());
+    }
+    if let Some(q) = &o.quiz {
+        if !q.to_ascii_lowercase().ends_with(".mp4") {
+            return Err(format!("--quiz は .mp4 のファイルです: {q}"));
+        }
+        if o.layers.is_some() {
+            return Err("--quiz は 1 枚で描くときだけ使えます（--layers と一緒には使えません）".into());
+        }
+        if pos.last().is_some_and(|out| out == q) || o.movie.as_ref() == Some(q) {
+            return Err("--quiz と出力の SVG・--movie が同じ名前です".into());
+        }
+    }
+    if let Some(m) = &o.movie {
+        if !m.to_ascii_lowercase().ends_with(".mp4") {
+            return Err(format!("--movie は .mp4 のファイルです: {m}"));
+        }
+        if o.layers.is_some() {
+            return Err("--movie は 1 枚で描くときだけ使えます（--layers と一緒には使えません）".into());
+        }
+        if pos.last().is_some_and(|out| out == m) {
+            return Err("--movie と出力の SVG が同じ名前です".into());
+        }
+    }
+    o.output = pos.pop().unwrap();
+    o.input = pos.pop().unwrap();
+    Ok(o)
+}
+
+/// 引数（コマンドの名前を除く）で kasane を走らせる。戻り値は終了コード（0 成功・1 失敗・2 使い方の誤り）と、
+/// 標準エラーに出す文（なければ空）。CLI とアプリの入口（`kasane_run`）が共に使う（GDR-DEV-003）
+pub fn run_args(args: impl Iterator<Item = String>) -> (i32, String) {
+    let o = match parse_args(args) {
+        Ok(o) => o,
+        Err(e) if e.is_empty() => return (0, USAGE.to_string()),
+        Err(e) => return (2, format!("{e}\n\n{USAGE}")),
+    };
+    match run(&o) {
+        Ok(()) => (0, String::new()),
+        Err(e) => (1, e),
+    }
+}
+
+/// CLI の入口（src/main.rs から呼ぶ）
+pub fn cli_main() {
+    let (code, msg) = run_args(std::env::args().skip(1));
+    if !msg.is_empty() {
+        eprintln!("{msg}");
+    }
+    std::process::exit(code);
+}
+
+/// 評価の大きさに縮めた絵
+struct Work {
+    /// 元の絵の大きさ
+    ow: usize,
+    oh: usize,
+    /// 評価の大きさと倍率（評価 = 元 × k）
+    w: usize,
+    h: usize,
+    k: f64,
+    /// RGB を並べたもの（長さ w*h*3）
+    px: Vec<f64>,
+    /// 透明のある絵のとき、評価の画素ごとの不透明（中心の元の画素が不透明。GDR-IO-008）
+    opaque: Option<Vec<bool>>,
+    /// 下ごしらえの前の絵（作風の下ごしらえがあるとき。クイズの「写真へ」に使う。GDR-FIT-013）
+    orig: Option<Vec<f64>>,
+    /// 元の解像度の絵（部品箱の全画面の完成形。GDR-ANIM-013）
+    hi: Option<(usize, usize, Vec<f64>)>,
+}
+
+/// 絵を、縦横比 w:h に真ん中で切り抜き、w×h に縮める（面積平均。--morph の B。GDR-ANIM-002）
+fn fit_to(src: &bmp::Image, w: usize, h: usize) -> Vec<f64> {
+    let (sw, sh) = (src.w as f64, src.h as f64);
+    let (cw, ch) = if sw / sh > w as f64 / h as f64 { (sh * w as f64 / h as f64, sh) } else { (sw, sw * h as f64 / w as f64) };
+    let (x0, y0) = ((sw - cw) / 2.0, (sh - ch) / 2.0);
+    let span = |i: usize, n: usize, o: f64, c: f64, lim: usize| {
+        let a = ((o + i as f64 * c / n as f64) as usize).min(lim - 1);
+        (a, ((o + (i + 1) as f64 * c / n as f64) as usize).clamp(a + 1, lim))
+    };
+    let mut px = vec![0.0; w * h * 3];
+    for y in 0..h {
+        let (ya, yb) = span(y, h, y0, ch, src.h);
+        for x in 0..w {
+            let (xa, xb) = span(x, w, x0, cw, src.w);
+            let (mut s, mut n) = ([0.0; 3], 0.0);
+            for yy in ya..yb {
+                for xx in xa..xb {
+                    let p = src.px[yy * src.w + xx];
+                    for c in 0..3 {
+                        s[c] += p[c];
+                    }
+                    n += 1.0;
+                }
+            }
+            for c in 0..3 {
+                px[(y * w + x) * 3 + c] = s[c] / n;
+            }
+        }
+    }
+    px
+}
+
+/// 絵を評価の大きさに縮める（面積平均）
+fn shrink(src: &bmp::Image, size: f64) -> Work {
+    let k = size / (src.w.max(src.h) as f64);
+    let (w, h) = (((src.w as f64 * k) as usize).max(1), ((src.h as f64 * k) as usize).max(1));
+    let span = |i: usize, lim: usize| {
+        let a = ((i as f64 / k) as usize).min(lim - 1);
+        (a, (((i + 1) as f64 / k) as usize).clamp(a + 1, lim))
+    };
+    let mut px = vec![0.0; w * h * 3];
+    for y in 0..h {
+        for x in 0..w {
+            // 透明のある絵は、不透明な元の画素だけを平均する（なければ全部。GDR-IO-008）
+            let ((ya, yb), (xa, xb)) = (span(y, src.h), span(x, src.w));
+            let sum = |only: bool| {
+                let (mut s, mut n) = ([0.0; 3], 0.0);
+                for yy in ya..yb {
+                    for xx in xa..xb {
+                        if only && !src.opaque.as_ref().is_some_and(|o| o[yy * src.w + xx]) {
+                            continue;
+                        }
+                        let p = src.px[yy * src.w + xx];
+                        for c in 0..3 {
+                            s[c] += p[c];
+                        }
+                        n += 1.0;
+                    }
+                }
+                (s, n)
+            };
+            let (mut s, mut n) = if src.opaque.is_some() { sum(true) } else { ([0.0; 3], 0.0) };
+            // 拡大するとき、範囲に不透明がなくても中心の元の画素が不透明なら、その色（輪郭を黒くしない）
+            let c = ((((y as f64 + 0.5) / k) as usize).min(src.h - 1)) * src.w + (((x as f64 + 0.5) / k) as usize).min(src.w - 1);
+            if n == 0.0 && src.opaque.as_ref().is_some_and(|o| o[c]) {
+                (s, n) = (src.px[c], 1.0);
+            }
+            if n == 0.0 {
+                (s, n) = sum(false);
+            }
+            for c in 0..3 {
+                px[(y * w + x) * 3 + c] = s[c] / n;
+            }
+        }
+    }
+    let opaque = src.opaque.as_ref().map(|o| {
+        (0..w * h)
+            .map(|i| {
+                let (cx, cy) = ((((i % w) as f64 + 0.5) / k) as usize, (((i / w) as f64 + 0.5) / k) as usize);
+                o[cy.min(src.h - 1) * src.w + cx.min(src.w - 1)]
+            })
+            .collect()
+    });
+    Work { ow: src.w, oh: src.h, w, h, k, px, opaque, orig: None, hi: None }
+}
+
+/// 描いた層 1 つ
+struct Drawn {
+    name: String,
+    depth: f64,
+    /// 下地の色
+    avg: [f64; 3],
+    /// 切り抜き（`<clipPath>` の中身）。範囲がなければ空
+    clip: String,
+    /// 図形の要素を並べたもの
+    shapes: String,
+    count: usize,
+    /// 種類ごとに置いた数（楕円・三角形・長方形）
+    by_kind: [usize; 3],
+    discarded: usize,
+    rmse: f64,
+    /// 動画の結果（--movie のとき）
+    movie: Option<Result<(), String>>,
+    /// クイズの動画の結果（--quiz のとき）
+    quiz: Option<Result<(), String>>,
+    /// 使ったパレット（--palette に渡せる形。なければ空）
+    palette: String,
+    /// 描き終えた絵と範囲（--camera のとき。GDR-IO-007）
+    canvas: Option<(Vec<f64>, Vec<bool>)>,
+    /// 置いた順の図形（--morph のとき。GDR-ANIM-002）
+    placed: Vec<Shape>,
+}
+
+/// 共通の設定
+struct Common<'a> {
+    o: &'a Opt,
+    size: f64,
+    batch: usize,
+    searches: usize,
+}
+
+fn run(o: &Opt) -> Result<(), String> {
+    let mut src = bmp::load(&o.input)?;
+    if src.opaque.is_some() {
+        if o.morph.is_some() {
+            say!("入力に透明な所がありますが、--morph では透明を見ずに描きます");
+            src.opaque = None;
+        } else if src.opaque.as_ref().is_some_and(|op| !op.contains(&true)) {
+            return Err("入力の絵に不透明な画素がありません（全部が透明です）".into());
+        } else {
+            say!("入力に透明な所があるので、不透明な所だけを描き、SVG の透明な所は透明のままにします");
+        }
+    }
+    let lv = &LEVELS[o.quality];
+    if o.movie.is_some() || o.quiz.is_some() || o.camera.is_some() || o.anim.is_some() || o.morph.is_some() {
+        movie::check_tool()?;
+    }
+    let size = o.size.unwrap_or(lv.size.unwrap_or((src.w.max(src.h) as f64).min(800.0)));
+    let batch = o.batch.unwrap_or(lv.batch);
+    let searches = o.searches.unwrap_or(lv.k);
+    let mut work = shrink(&src, size);
+    if let Some(st) = o.style
+        && !st.prep.is_empty()
+    {
+        // 下ごしらえ（GDR-FIT-013）: 透明な所は先にまわりの不透明な色で埋め、加工の前の絵を残す
+        if let Some(op) = &work.opaque {
+            let hole: Vec<bool> = op.iter().map(|v| !v).collect();
+            mask::fill_holes(&mut work.px, &hole, &vec![true; work.w * work.h], work.w, work.h, Fill::Smooth, [255.0; 3]);
+        }
+        work.orig = Some(work.px.clone());
+        prep::apply(&mut work.px, work.w, work.h, st.prep);
+    }
+    // 部品箱の全画面の完成形は、入力が評価の大きさより大きければ元の解像度から作る（不透明な絵だけ。GDR-ANIM-013）
+    if o.parts.is_some() && o.parts_texts.as_deref() == Some("quiz") && src.opaque.is_none() && src.w > work.w {
+        // src はこの後使わないので、写さずに移す（レビュー B-1）
+        work.hi = Some((src.w, src.h, std::mem::take(&mut src.px).into_flattened()));
+    }
+    let cm = Common { o, size, batch, searches };
+    let scale = |n: usize| (n * lv.num / lv.den).max(1);
+
+    let ls: Vec<Layer> = match &o.layers {
+        None => vec![Layer {
+            name: String::new(),
+            n: o.shapes,
+            region: o.region.clone(),
+            holes: o.holes.clone(),
+            fill: o.fill,
+            grow: o.grow,
+            depth: 0.0,
+            kinds: o.kinds,
+            colors: o.colors,
+            palette: o.palette.clone(),
+            mv: Default::default(),
+            angle: 6.0,
+            line: String::new(),
+        }],
+        Some(f) => {
+            let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+            let base = std::path::Path::new(f).parent().unwrap_or(std::path::Path::new("."));
+            layers::parse(&text, base, o.shapes, o.grow).map_err(|e| format!("{f}: {e}"))?
+        }
+    };
+    let started = std::time::Instant::now();
+    let mut drawn = Vec::new();
+    for ly in &ls {
+        let ly = Layer { n: scale(ly.n), ..ly.clone() };
+        let d = draw(&cm, &work, &ly, started)?;
+        let label = if d.name.is_empty() { String::new() } else { format!("層 {}: ", d.name) };
+        let mix = if ly.kinds.only().is_some() {
+            String::new()
+        } else {
+            format!("。楕円 {}・三角形 {}・長方形 {}", d.by_kind[0], d.by_kind[1], d.by_kind[2])
+        };
+        say!(
+            "{label}図形 {}（重なりで捨てた {}{mix}）。評価の中の RMSE {:.3} / PSNR {:.2}（{:.1} 秒）",
+            d.count,
+            d.discarded,
+            d.rmse,
+            psnr(d.rmse),
+            started.elapsed().as_secs_f64()
+        );
+        drawn.push((ly, d));
+    }
+
+    if o.layers.is_none() {
+        let (ly, d) = &drawn[0];
+        write_file(&o.output, &svg(&cm, &work, &[(ly, d)]))?;
+        say!("→ {}（描いた結果の画質は scripts/quality.sh で測る）", o.output);
+        if let (Some(mp4), Some(to)) = (&o.morph, &o.to) {
+            // モーフィング: B を A と同じ大きさ・設定で描き、図形どうしを補間する（GDR-ANIM-002）
+            let mut wb = Work { px: fit_to(&bmp::load(to)?, work.w, work.h), ow: work.ow, oh: work.oh, w: work.w, h: work.h, k: work.k, opaque: None, orig: None, hi: None };
+            if let Some(st) = o.style {
+                prep::apply(&mut wb.px, wb.w, wb.h, st.prep);
+            }
+            let db = draw(&cm, &wb, ly, started)?;
+            say!("変わった先 {to}: 図形 {}（重なりで捨てた {}）", db.count, db.discarded);
+            let scr = movie::Screen::new(work.w, work.h, o.aspect);
+            if (morph::FRAMES * scr.fw * scr.fh * 3) as u64 + 8 > u32::MAX as u64 {
+                return Err("--morph: 動画が大きすぎます（-s を小さくしてください）".into());
+            }
+            let t = Target { w: work.w, h: work.h, px: Vec::new(), mask: vec![true; work.w * work.h], params: Params { alpha: o.alpha, ..Params::default() }, palette: Vec::new() };
+            let tmp = movie::temp_path("morph");
+            std::fs::File::create(&tmp.0)
+                .map_err(|e| format!("{}: {e}", tmp.0.display()))
+                .and_then(|f| {
+                    morph::write(&t, &d.placed, &db.placed, (d.avg, db.avg), &scr, o.threads, std::io::BufWriter::new(f)).map(|_| ()).map_err(|e| format!("モーフィング: {e}"))
+                })
+                .and_then(|_| movie::convert(&tmp.0, mp4))?;
+            say!("→ {mp4}（モーフィングの動画）");
+        }
+        if let (Some(res), Some(mp4)) = (&d.movie, &o.movie) {
+            res.clone()?;
+            say!("→ {mp4}（制作の過程の動画）");
+        }
+        if let (Some(res), Some(mp4)) = (&d.quiz, &o.quiz) {
+            res.clone()?;
+            say!("→ {mp4}（クイズの動画）");
+        }
+        return Ok(());
+    }
+    let all: Vec<(&Layer, &Drawn)> = drawn.iter().map(|(l, d)| (l, d)).collect();
+    write_file(&o.output, &svg(&cm, &work, &all))?;
+    let mut parts = Vec::new();
+    for (ly, d) in &drawn {
+        let one = svg(&cm, &work, &[(ly, d)]);
+        write_file(&layer_name(&o.output, &d.name), &one)?;
+        parts.push((d.depth, one));
+    }
+    say!("→ {}（層ごとの SVG は {}）", o.output, layer_name(&o.output, "名前"));
+    if let Some(mp4) = &o.camera {
+        // カメラの動画: 層を奥から手前へ重ね、奥行きで横に流れ、全体がゆっくり寄る（GDR-IO-007）
+        let scr = movie::Screen::new(work.w, work.h, o.aspect);
+        if ((camera::FRAMES + camera::HOLD) * scr.fw * scr.fh * 3) as u64 + 8 > u32::MAX as u64 {
+            return Err("--camera: 動画が大きすぎます（-s を小さくしてください）".into());
+        }
+        if drawn.iter().all(|(l, _)| l.depth == 0.0) {
+            say!("どの層も depth が 0 なので、カメラは寄るだけになります");
+        }
+        let imgs: Vec<camera::LayerImg> = drawn
+            .iter()
+            .map(|(l, d)| {
+                let (c, m) = d.canvas.as_ref().unwrap();
+                camera::prepare(c, m, work.w, work.h, l.depth)
+            })
+            .collect();
+        let tmp = movie::temp_path("camera");
+        std::fs::File::create(&tmp.0)
+            .map_err(|e| format!("{}: {e}", tmp.0.display()))
+            .and_then(|f| camera::write(&imgs, work.w, work.h, &scr, std::io::BufWriter::new(f)).map(|_| ()).map_err(|e| format!("カメラ: {e}")))
+            .and_then(|_| movie::convert(&tmp.0, mp4))?;
+        say!("→ {mp4}（カメラの動画）");
+    }
+    if let Some(mp4) = &o.anim {
+        // 層の動きの動画: まばたき・うなずき（GDR-ANIM-001）
+        let scr = movie::Screen::new(work.w, work.h, o.aspect);
+        if (anim::FRAMES * scr.fw * scr.fh * 3) as u64 + 8 > u32::MAX as u64 {
+            return Err("--anim: 動画が大きすぎます（-s を小さくしてください）".into());
+        }
+        if drawn.iter().all(|(l, _)| l.mv == anim::Move::None) {
+            say!("どの層にも move がないので、動きません（層の設定に move=blink・move=nod を書く）");
+        }
+        let imgs: Vec<camera::LayerImg> = drawn
+            .iter()
+            .map(|(l, d)| {
+                let (c, m) = d.canvas.as_ref().unwrap();
+                camera::prepare(c, m, work.w, work.h, l.depth)
+            })
+            .collect();
+        let moves: Vec<(anim::Move, f64)> = drawn.iter().map(|(l, _)| (l.mv, l.angle)).collect();
+        let tmp = movie::temp_path("anim");
+        std::fs::File::create(&tmp.0)
+            .map_err(|e| format!("{}: {e}", tmp.0.display()))
+            .and_then(|f| anim::write(&imgs, &moves, work.w, work.h, &scr, std::io::BufWriter::new(f)).map(|_| ()).map_err(|e| format!("動き: {e}")))
+            .and_then(|_| movie::convert(&tmp.0, mp4))?;
+        say!("→ {mp4}（動きの動画）");
+    }
+    if let Some(p) = &o.preview && o.scroll {
+        let srcs: Vec<(f64, String)> = drawn.iter().map(|(_, d)| (d.depth, rel_path(p, &layer_name(&o.output, &d.name)))).collect();
+        write_file(p, &layers::preview_scroll(&srcs, work.ow, work.oh))?;
+        say!("→ {p}（スクロールで動く見本のページ。「ここから写す」〜「ここまで」を貼り、層の SVG を同じ場所に置く）");
+    } else if let Some(p) = &o.preview {
+        write_file(p, &layers::preview(&parts, work.ow, work.oh))?;
+        say!("→ {p}（ブラウザで開き、マウスを動かす）");
+    }
+    Ok(())
+}
+
+fn psnr(rmse: f64) -> f64 {
+    20.0 * (255.0 / rmse.max(1e-9)).log10()
+}
+
+fn write_file(name: &str, s: &str) -> Result<(), String> {
+    std::fs::write(name, s).map_err(|e| format!("{name}: {e}"))
+}
+
+/// 層を 1 つ描く
+fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Result<Drawn, String> {
+    let (w, h, k) = (work.w, work.h, work.k);
+    let read = |p: &Option<String>| p.as_deref().map(|f| Area::read(f, work.ow, work.oh)).transpose();
+    let (region, holes) = (read(&ly.region)?, read(&ly.holes)?);
+    // 範囲と穴は元の絵の座標。評価の画素の中心で判定する
+    let at = |i: usize| (((i % w) as f64 + 0.5) / k, ((i / w) as f64 + 0.5) / k);
+    // 範囲 かつ 不透明（GDR-IO-008）
+    let m: Vec<bool> = (0..w * h).map(|i| region.as_ref().is_none_or(|a| a.contains(at(i).0, at(i).1)) && work.opaque.as_ref().is_none_or(|o| o[i])).collect();
+    let hole0: Vec<bool> = (0..w * h).map(|i| holes.as_ref().is_some_and(|a| a.contains(at(i).0, at(i).1))).collect();
+    let hole = mask::dilate(&hole0, w, h, (ly.grow * k).round() as i64);
+
+    // 下地の色は、範囲の中で穴を除いた平均
+    let (mut avg, mut cnt) = ([0.0; 3], 0.0);
+    for i in 0..w * h {
+        if m[i] && !hole[i] {
+            for c in 0..3 {
+                avg[c] += work.px[i * 3 + c];
+            }
+            cnt += 1.0;
+        }
+    }
+    if cnt == 0.0 {
+        return Err(format!("{}描く範囲に画素がありません（範囲と穴を確かめてください）", if ly.name.is_empty() { String::new() } else { format!("層 {}: ", ly.name) }));
+    }
+    avg = avg.map(|v| v / cnt);
+    let mut px = work.px.clone();
+    mask::fill_holes(&mut px, &hole, &m, w, h, ly.fill, avg);
+    // 広げた帯（穴の外）は元の色に戻す。広げるのは、埋める色を輪郭の線から取らないためで、帯そのものは手前の層に隠れない
+    for i in 0..w * h {
+        if hole[i] && !hole0[i] {
+            px[i * 3..i * 3 + 3].copy_from_slice(&work.px[i * 3..i * 3 + 3]);
+        }
+    }
+
+    let clip = match &region {
+        None => String::new(),
+        Some(Area::Polys(ps)) => ps
+            .iter()
+            .map(|p| format!(r#"<polygon points="{}"/>"#, p.iter().map(|(x, y)| format!("{},{}", num1(x * k), num1(y * k))).collect::<Vec<_>>().join(" ")))
+            .collect(),
+        Some(Area::Bits { .. }) => format!(r#"<path d="{}"/>"#, mask::runs_path(&m, w, h)),
+    };
+
+    let o = cm.o;
+    let mut d_palette = String::new();
+    // パレット（GDR-FIT-007）: 指定の色か、穴を埋めた後の絵の描いてよい画素から選んだ色。下地もパレットの色
+    let pal: Vec<[f64; 3]> = match (&ly.palette, ly.colors) {
+        (Some(p), _) => p.clone(),
+        (None, Some(n)) => {
+            let p = palette::kmeans(&px, &m, w, h, n, o.seed);
+            if p.len() < n {
+                say!("絵の色が少ないので、パレットは {} 色です", p.len());
+            }
+            p
+        }
+        _ => Vec::new(),
+    };
+    if !pal.is_empty() {
+        avg = palette::nearest(&pal, &avg);
+    }
+    // 作風の下地の色（GDR-FIT-013。白い紙など）
+    if let Some(b) = o.style.and_then(|st| st.base) {
+        avg = b.map(|v| v as f64);
+    }
+    if !pal.is_empty() {
+        say!("{}パレット: {}", if ly.name.is_empty() { String::new() } else { format!("層 {}: ", ly.name) }, palette::label(&pal));
+        d_palette = palette::label(&pal);
+    }
+    let min_r = o.min_r.unwrap_or(if pal.is_empty() { fit::MIN_R } else { PALETTE_MIN_R });
+    let min_h = if o.min_r.is_none() && pal.is_empty() { fit::MIN_H } else { 2.0 * min_r };
+    let (cap, circle) = o.style.map(|st| (st.cap.map(|c| c * cm.size).unwrap_or(f64::INFINITY), st.circle)).unwrap_or((f64::INFINITY, false));
+    let grid = o.style.and_then(|st| st.grid).map_or(0.0, |c| prep::cell(w, h, c) as f64);
+    let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, min_r, min_h, elong: o.elong, cap, circle, grid, ..Params::default() }, palette: pal };
+    let mut cur: Vec<f64> = (0..w * h * 3).map(|i| avg[i % 3]).collect();
+    // 透明のある絵: 動画のコマでは透明を表せないので、透明な所は白にする（図形は不透明な所だけに置く。GDR-IO-008）
+    if let Some(op) = &work.opaque {
+        for i in (0..w * h).filter(|&i| !op[i]) {
+            cur[i * 3..i * 3 + 3].copy_from_slice(&[255.0; 3]);
+        }
+    }
+    let plan = Plan { shapes: ly.n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
+    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, by_kind: [0; 3], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette, canvas: None, placed: Vec::new() };
+    let every = o.every.unwrap_or(ly.n).max(1);
+    // 動画の画面（GDR-IO-006）
+    let screen = movie::Screen::new(w, h, o.aspect);
+    // 動画: コマは一時ファイルの .mov に書く（GDR-IO-003）
+    let tmp = movie::temp_path("movie");
+    let mut mv = match &o.movie {
+        None => None,
+        Some(_) => {
+            let f = std::fs::File::create(&tmp.0).map_err(|e| format!("{}: {e}", tmp.0.display()))?;
+            Some(movie::Movie::start(std::io::BufWriter::new(f), &cur, screen, ly.n).map_err(|e| format!("動画: {e}"))?)
+        }
+    };
+    // クイズ: 文字の絵を先に作り（sips の失敗を早く知る）、置いた図形の並びを持つ（GDR-IO-005）
+    let quiz_texts = match &o.quiz {
+        None => None,
+        Some(_) => {
+            let color = o.quiz_lines.then(|| quiz::color_frames(o.quiz_color_len.unwrap_or(1.0)));
+            if (quiz::total_frames(quiz::FLY_K, color) * screen.fw * screen.fh * 3) as u64 + 8 > u32::MAX as u64 {
+                return Err("--quiz: 動画が大きすぎます（-s を小さくするか、--quiz-color-len を下げてください）".into());
+            }
+            Some(quiz::Texts::render(&o.title.as_deref().unwrap_or(quiz::DEFAULT_TITLE).split('|').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>().join("　"), o.answer.as_deref(), &screen)?)
+        }
+    };
+    let base = cur.clone();
+    let mut placed: Vec<Shape> = Vec::new();
+    let st = t.run(&mut cur, &plan, |n, best, now| {
+        if let Some(m) = mv.as_mut() {
+            m.step(n, now).map_err(|e| format!("動画: {e}"))?;
+        }
+        if let Some(b) = best
+            && (quiz_texts.is_some() || o.morph.is_some() || o.parts.is_some())
+        {
+            placed.push(*b);
+        }
+        if let Some(b) = best {
+            d.shapes.push_str(&shape_svg(b));
+            d.count += 1;
+            d.by_kind[match b.e.kind() {
+                Kind::Ellipse => 0,
+                Kind::Triangle => 1,
+                Kind::Rect => 2,
+            }] += 1;
+        }
+        if o.every.is_some() && n % every == 0 && n != ly.n {
+            let name = step_name(&o.output, n);
+            write_file(&name, &svg(cm, work, &[(ly, &d)]))?;
+            say!("{n}/{} 枚目 図形 {} → {name}（{:.1} 秒）", ly.n, d.count, started.elapsed().as_secs_f64());
+        }
+        Ok(())
+    })?;
+    d.discarded = st.discarded;
+    d.rmse = t.rmse(&cur);
+    if let Some(n) = st.stopped {
+        // 止めた（GDR-FIT-010）: 動画は完成の絵で残りのコマを埋める
+        say!(
+            "{}評価の RMSE が {} 以下・差がどこでも {} 階調以下になったので、{n}/{} 枚目で止めました",
+            if ly.name.is_empty() { String::new() } else { format!("層 {}: ", ly.name) },
+            fit::STOP_RMSE,
+            fit::STOP_DIFF,
+            ly.n
+        );
+        if let Some(m) = mv.as_mut() {
+            m.step(ly.n, &cur).map_err(|e| format!("動画: {e}"))?;
+        }
+    }
+    if o.morph.is_some() {
+        d.placed = placed.clone();
+    }
+    if o.camera.is_some() || o.anim.is_some() {
+        d.canvas = Some((cur.clone(), t.mask.clone()));
+    }
+    if let (Some(m), Some(mp4)) = (mv, &o.movie) {
+        let res = m.finish().map_err(|e| format!("動画: {e}")).and_then(|_| movie::convert(&tmp.0, mp4));
+        d.movie = Some(res);
+    }
+    if let (Some(texts), Some(mp4)) = (&quiz_texts, &o.quiz) {
+        let qtmp = movie::temp_path("quiz");
+        // 透明のある絵: 透明な所は写真の代わりに描き終えた絵の色にする（切り替えで色が飛ばない。GDR-IO-008）
+        let mut photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
+        if let Some(op) = &work.opaque {
+            for i in (0..w * h).filter(|&i| !op[i]) {
+                photo[i * 3..i * 3 + 3].copy_from_slice(&cur[i * 3..i * 3 + 3]);
+            }
+        }
+        // 線画から始める（GDR-ANIM-003）: sketch の組で線の図形をもう 1 回描く（加工の前の写真から。範囲は同じ）
+        let lines = if o.quiz_lines {
+            let sk = STYLES.iter().find(|st| st.name == "sketch").unwrap();
+            let mut lp = work.orig.clone().unwrap_or_else(|| work.px.clone());
+            prep::apply(&mut lp, w, h, sk.prep);
+            let pal = palette::parse(sk.palette.unwrap())?;
+            let paper: Vec<f64> = (0..w * h * 3).map(|i| sk.base.unwrap()[i % 3] as f64).collect();
+            let lt = Target { w, h, px: lp, mask: t.mask.clone(), params: Params { alpha: sk.alpha, kinds: Kinds::parse(sk.kinds)?, min_r: sk.min_r.unwrap(), min_h: 2.0 * sk.min_r.unwrap(), elong: sk.elong.unwrap(), ..Params::default() }, palette: pal };
+            let lv = &LEVELS[o.quality];
+            let lplan = Plan { shapes: (sk.n * lv.num / lv.den).max(1), ..plan };
+            let mut lcur = paper.clone();
+            let mut lshapes: Vec<Shape> = Vec::new();
+            lt.run(&mut lcur, &lplan, |_, b, _| {
+                if let Some(b) = b {
+                    lshapes.push(*b);
+                }
+                Ok(())
+            })?;
+            say!("クイズの線: 図形 {}", lshapes.len());
+            Some((lt, lshapes, paper))
+        } else {
+            None
+        };
+        let inp = quiz::Input {
+            t: &t,
+            shapes: &placed,
+            base: &base,
+            photo: &photo,
+            w,
+            h,
+            seed: o.seed,
+            scr: screen,
+            lines: lines.as_ref().map(|(lt, ls, p)| quiz::Lines { t: lt, shapes: ls, base: p, color: quiz::color_frames(o.quiz_color_len.unwrap_or(1.0)) }),
+        };
+        let res = std::fs::File::create(&qtmp.0)
+            .map_err(|e| format!("{}: {e}", qtmp.0.display()))
+            .and_then(|f| quiz::write(&inp, texts, std::io::BufWriter::new(f)).map(|_| ()).map_err(|e| format!("クイズ: {e}")))
+            .and_then(|_| movie::convert(&qtmp.0, mp4));
+        d.quiz = Some(res);
+    }
+    if let Some(mp4) = &o.parts {
+        // 部品箱の動画（GDR-ANIM-005・006）
+        if o.answer.is_some() && o.quiz.is_none() && o.parts_texts.as_deref() == Some("quiz") {
+            eprintln!("--answer は部品箱の動画では使いません（最後は文字なしで写真を画面いっぱいに見せます。GDR-ANIM-011）");
+        }
+        let texts = o.parts_texts.as_ref().map(|t| {
+            let v: Vec<String> = if t == "quiz" {
+                parts::QUIZ_TEXTS.iter().map(|s| s.to_string()).chain(std::iter::once(o.answer.clone().unwrap_or_default())).collect()
+            } else {
+                t.split(',').map(|s| s.trim().to_string()).collect()
+            };
+            std::array::from_fn(|i| v[i].clone())
+        });
+        let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
+        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_texts.as_deref() == Some("quiz"), hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) } };
+        let ptmp = movie::temp_path("parts");
+        let scenes = std::fs::File::create(&ptmp.0)
+            .map_err(|e| format!("{}: {e}", ptmp.0.display()))
+            .and_then(|f| parts::write(&inp, std::io::BufWriter::new(f)).map(|(_, s)| s))
+            .and_then(|s| movie::convert(&ptmp.0, mp4).map(|_| s))?;
+        let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
+        let txt = format!("{}.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4));
+        write_file(&txt, &format!("始まり（秒）\t終わり（秒）\t場面\n{table}"))?;
+        say!("→ {mp4}（部品箱の動画。{:.1} 秒）・{txt}（区切りの時刻）", scenes.last().map_or(0.0, |s| s.end));
+    }
+    Ok(d)
+}
+
+/// 図形を SVG の要素にする。楕円は <ellipse>、三角形と長方形は <polygon>（GDR-FIT-006）
+fn shape_svg(b: &Shape) -> String {
+    let poly = |p: &[(f64, f64)]| {
+        let pts: Vec<String> = p.iter().map(|(x, y)| format!("{},{}", num1(*x), num1(*y))).collect();
+        format!(r#"<polygon points="{}" fill="{}"/>"#, pts.join(" "), rgb(b.color))
+    };
+    match &b.e {
+        Geom::Ellipse(e) => format!(
+            r#"<ellipse rx="{}" ry="{}" transform="translate({} {}) rotate({})" fill="{}"/>"#,
+            num1(e.rx),
+            num1(e.ry),
+            num1(e.x),
+            num1(e.y),
+            num1(e.a * 180.0 / PI),
+            rgb(b.color)
+        ),
+        Geom::Rect(e) => poly(&e.corners()),
+        Geom::Tri(p) => poly(p),
+    }
+}
+
+/// XML の文字を置き換える
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// パスからファイル名だけを取り出す（配った SVG に場所を残さない）
+fn base(p: &str) -> String {
+    std::path::Path::new(p).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// 作り直しに要る設定（GDR-IO-002）
+fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
+    let o = cm.o;
+    let mut m = format!(
+        "kasane={} input={} size={} alpha={} searches={} batch={} pow={} seed={} quality={}",
+        env!("CARGO_PKG_VERSION"),
+        base(&o.input),
+        cm.size,
+        o.alpha,
+        cm.searches,
+        cm.batch,
+        o.pow,
+        o.seed,
+        LEVELS[o.quality].name
+    );
+    match &o.layers {
+        None => {
+            let ly = layers[0].0;
+            write!(m, " n={} fill={} grow={} shape={}", ly.n, ly.fill.name(), ly.grow, ly.kinds.label()).unwrap();
+            if let Some(st) = o.style {
+                write!(m, " style={}", st.name).unwrap();
+            }
+            if o.no_paper {
+                m.push_str(" no-paper");
+            }
+            if !layers[0].1.palette.is_empty() {
+                write!(m, " palette={}", layers[0].1.palette).unwrap();
+            }
+            if let Some(r) = &ly.region {
+                write!(m, " region={}", base(r)).unwrap();
+            }
+            if let Some(r) = &ly.holes {
+                write!(m, " holes={}", base(r)).unwrap();
+            }
+        }
+        Some(f) => {
+            write!(m, " layers={}", base(f)).unwrap();
+            for (ly, _) in layers {
+                write!(m, "\nlayer: {}", ly.line).unwrap();
+            }
+        }
+    }
+    format!("<metadata>{}</metadata>", esc(&m))
+}
+
+/// SVG を組む。図形の座標は評価の座標のまま、元の絵の大きさで表示される（GDR-IO-002）
+fn svg(cm: &Common, work: &Work, layers: &[(&Layer, &Drawn)]) -> String {
+    let (vw, vh) = (work.ow as f64 * work.k, work.oh as f64 * work.k);
+    let mut defs = String::new();
+    let mut body = String::new();
+    for (_, d) in layers {
+        let id = if d.name.is_empty() { "c".to_string() } else { format!("c-{}", d.name) };
+        let cuse = if d.clip.is_empty() {
+            String::new()
+        } else {
+            write!(defs, r#"<clipPath id="{id}">{}</clipPath>"#, d.clip).unwrap();
+            format!(r#" clip-path="url(#{id})""#)
+        };
+        let gid = if d.name.is_empty() { String::new() } else { format!(r#" id="{}""#, d.name) };
+        // 図形の縁の線（GDR-IO-011。評価・動画には入れない飾り）
+        let stroke = match cm.o.style.and_then(|st| st.stroke) {
+            Some((c, r)) => format!(r#" stroke="{}" stroke-width="{}" stroke-linejoin="round""#, rgb(c.map(|v| v as f64)), num1((r * cm.size).max(0.5))),
+            None => String::new(),
+        };
+        write!(
+            body,
+            r#"<g{gid}{cuse}><rect width="{vw}" height="{vh}" fill="{}"/><g fill-opacity="{}"{stroke}>{}</g></g>"#,
+            rgb(d.avg),
+            cm.o.alpha,
+            d.shapes
+        )
+        .unwrap();
+    }
+    // 地を透明にする（GDR-IO-010）: 線の色の図形を白・地の色の図形（と下地）を黒にした mask を、線の色の長方形に掛ける
+    if let Some((bg, fg)) = cm.o.paper {
+        let (b, f) = (format!(r#"fill="{}""#, rgb(bg)), format!(r#"fill="{}""#, rgb(fg)));
+        let m = body.replace(&f, "fill=\u{1}").replace(&b, r##"fill="#000""##).replace("fill=\u{1}", r##"fill="#fff""##);
+        write!(defs, r#"<mask id="paper" maskUnits="userSpaceOnUse" x="0" y="0" width="{vw}" height="{vh}">{m}</mask>"#).unwrap();
+        body = format!(r#"<rect width="{vw}" height="{vh}" fill="{}" mask="url(#paper)"/>"#, rgb(fg));
+    }
+    // 透明のある絵: 全体を不透明の切り抜きで囲む（GDR-IO-008）
+    if let Some(op) = &work.opaque {
+        write!(defs, r#"<clipPath id="alpha"><path d="{}"/></clipPath>"#, mask::runs_path(op, work.w, work.h)).unwrap();
+        body = format!(r#"<g clip-path="url(#alpha)">{body}</g>"#);
+    }
+    let defs = if defs.is_empty() { defs } else { format!("<defs>{defs}</defs>") };
+    // 格子の作風は縁をぼかさない（升目の境に下の層の色の細い線を出さない。GDR-FIT-015）
+    let crisp = if cm.o.style.is_some_and(|st| st.grid.is_some()) { r#" shape-rendering="crispEdges""# } else { "" };
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw} {vh}" width="{}" height="{}"{crisp}>{}{defs}{body}</svg>"#,
+        work.ow,
+        work.oh,
+        metadata(cm, layers)
+    )
+}
+
+/// 色を四捨五入して 16 進にする（3 桁にできれば #rgb。GDR-IO-009）
+fn rgb(c: [f64; 3]) -> String {
+    let q = |v: f64| v.round().clamp(0.0, 255.0) as u8;
+    let v = [q(c[0]), q(c[1]), q(c[2])];
+    if v.iter().all(|x| x >> 4 == x & 15) {
+        format!("#{:x}{:x}{:x}", v[0] & 15, v[1] & 15, v[2] & 15)
+    } else {
+        format!("#{:02x}{:02x}{:02x}", v[0], v[1], v[2])
+    }
+}
+
+/// 数を小数 1 桁に丸めて書き、末尾の `.0` を省く（`-0` は `0`。GDR-IO-009）
+fn num1(v: f64) -> String {
+    let s = format!("{v:.1}");
+    let s = s.strip_suffix(".0").unwrap_or(&s);
+    if s == "-0" { "0".to_string() } else { s.to_string() }
+}
+
+/// 途中の SVG の名前。ファイル名の拡張子の前に _N を入れる（拡張子がなければ末尾に付ける）
+fn step_name(output: &str, n: usize) -> String {
+    layer_name(output, &n.to_string())
+}
+
+/// HTML（from）から見たファイル（to）の場所。同じ場所ならファイル名だけ。違えば相対の道筋（`../` を使う）
+fn rel_path(from: &str, to: &str) -> String {
+    let dir = |p: &str| {
+        let d = std::path::Path::new(p).parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+        std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf())
+    };
+    let (a, b) = (dir(from), dir(to));
+    let name = base(to);
+    if a == b {
+        return name;
+    }
+    let (ac, bc): (Vec<_>, Vec<_>) = (a.components().collect(), b.components().collect());
+    let common = ac.iter().zip(&bc).take_while(|(x, y)| x == y).count();
+    let mut s = String::new();
+    for _ in common..ac.len() {
+        s.push_str("../");
+    }
+    for c in &bc[common..] {
+        s.push_str(&c.as_os_str().to_string_lossy());
+        s.push('/');
+    }
+    s + &name
+}
+
+/// 層ごとの SVG の名前（出力_名前.svg）
+fn layer_name(output: &str, tag: &str) -> String {
+    let p = std::path::Path::new(output);
+    match (p.file_stem(), p.extension()) {
+        (Some(stem), Some(ext)) => p.with_file_name(format!("{}_{tag}.{}", stem.to_string_lossy(), ext.to_string_lossy())).to_string_lossy().into_owned(),
+        _ => format!("{output}_{tag}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(s: &str) -> Result<Opt, String> {
+        parse_args(s.split_whitespace().map(String::from))
+    }
+
+    #[test]
+    fn step_names() {
+        assert_eq!(step_name("out.svg", 5), "out_5.svg");
+        assert_eq!(step_name("a.svg.d/x.svg", 5), "a.svg.d/x_5.svg");
+        assert_eq!(step_name("out", 5), "out_5");
+        assert_eq!(layer_name("o/out.svg", "head"), "o/out_head.svg");
+    }
+
+    #[test]
+    fn rgb_rounds() {
+        assert_eq!(rgb([0.4, 0.5, 254.6]), "#0001ff");
+        assert_eq!(rgb([255.0, 255.0, 255.0]), "#fff");
+        assert_eq!(rgb([17.0, 34.0, 51.0]), "#123");
+        assert_eq!(rgb([225.0, 195.0, 176.0]), "#e1c3b0");
+        assert_eq!(num1(12.0), "12");
+        assert_eq!(num1(-0.04), "0");
+        assert_eq!(num1(3.25), format!("{:.1}", 3.25));
+        assert_eq!(num1(-7.56), "-7.6");
+        assert_eq!(num1(437.0), "437");
+        let s = Shape { e: Geom::Ellipse(fit::Ellipse { x: 129.2, y: 75.8, rx: 104.9, ry: 437.0, a: 97.9f64.to_radians() }), color: [225.0, 195.0, 176.0], delta: 0.0 };
+        assert_eq!(shape_svg(&s), r##"<ellipse rx="104.9" ry="437" transform="translate(129.2 75.8) rotate(97.9)" fill="#e1c3b0"/>"##);
+        let p = Shape { e: Geom::Tri([(1.0, 2.5), (3.0, 4.0), (5.0, 6.0)]), color: [17.0, 34.0, 51.0], delta: 0.0 };
+        assert_eq!(shape_svg(&p), r##"<polygon points="1,2.5 3,4 5,6" fill="#123"/>"##);
+    }
+
+    #[test]
+    fn option_conflicts() {
+        assert!(args("a b --layers l.txt -n 5").unwrap_err().contains("層の設定"));
+        assert!(args("a b --layers l.txt --region r.txt").is_err());
+        assert!(args("a b --layers l.txt -e 10").unwrap_err().contains("-e"));
+        assert!(args("a b --preview p.html").unwrap_err().contains("--layers"));
+        assert!(args("a b --batch 0").is_err());
+        assert!(args("a b --shape 3").unwrap_err().contains("--shapes"));
+        assert!(args("a b --colors 4 --palette ff0000,00ff00").unwrap_err().contains("一緒"));
+        assert!(args("a b --colors 1").is_err());
+        assert!(args("a b --style nope").unwrap_err().contains("poster"));
+        assert!(args("a b --style poster --layers l.txt").unwrap_err().contains("--layers"));
+        // スタイルは既定を決め、明示が勝つ
+        let st = args("a b --style poster").unwrap();
+        assert_eq!((st.shapes, st.alpha, st.colors, st.min_r), (4500, 1.0, Some(6), Some(3.0)));
+        let st = args("a b --style poster -n 100 -a 0.5 --palette ff0000,0000ff").unwrap();
+        assert_eq!((st.shapes, st.alpha, st.colors), (100, 0.5, None));
+        assert_eq!(args("a b --style placeholder").unwrap().size, Some(64.0));
+        assert_eq!(args("a b --style brush").unwrap().elong, 6.0);
+        // 新しい作風（GDR-CLI-003）: 固定のパレットが入る。明示した色の数が勝つ
+        assert_eq!(args("a b --style sketch").unwrap().palette.map(|p| p.len()), Some(2));
+        assert!(args("a b --style sketch --colors 4").unwrap().palette.is_none());
+        assert!(STYLES.iter().all(|st| STYLES.iter().filter(|t| t.name == st.name).count() == 1));
+        // 地を透明に（GDR-IO-010）: 2 色の作風だけ・色の明示で止める
+        assert_eq!(args("a b --style blueprint --no-paper").unwrap().paper, Some(([31.0, 78.0, 140.0], [255.0, 255.0, 255.0])));
+        assert!(args("a b --no-paper").is_err());
+        assert!(args("a b --style poster --no-paper").is_err());
+        assert!(args("a b --style sketch --no-paper --colors 3").is_err());
+        for st in ["stainedglass", "colorpencil", "neon", "pixelart"] {
+            assert!(args(&format!("a b --style {st} --no-paper")).is_err(), "{st}");
+        }
+        // 線画から始めるクイズ（GDR-ANIM-003）
+        assert!(args("a b.svg --quiz q.mp4 --quiz-from lines").unwrap().quiz_lines);
+        assert!(args("a b.svg --quiz-from lines").is_err());
+        assert!(args("a b.svg --quiz q.mp4 --quiz-from dots").is_err());
+        assert_eq!(args("a b.svg --quiz q.mp4 --quiz-from lines --quiz-color-len 1.5").unwrap().quiz_color_len, Some(1.5));
+        assert!(args("a b.svg --quiz q.mp4 --quiz-color-len 1.5").is_err());
+        assert!(args("a b.svg --quiz q.mp4 --quiz-from lines --quiz-color-len nan").is_err());
+        assert!(args("a b.svg --quiz q.mp4 --quiz-from lines --quiz-color-len 4").is_err());
+        // 部品箱の動画（GDR-ANIM-005・006）
+        assert!(args("a b.svg --style mosaic --parts p.mp4").is_ok());
+        assert!(args("a b.svg --parts p.mp4").unwrap_err().contains("6000 枚まで"));
+        assert!(args("a b.svg --style mosaic -n 6000 --parts p.mp4").is_ok());
+        assert!(args("a b.svg --style mosaic -n 6001 --parts p.mp4").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mov").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --layers l.txt").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-texts a,b,c").unwrap_err().contains("7"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-texts a,b,,,,c,d").is_ok());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-texts quiz --answer X").is_ok());
+        assert!(args("a b.svg -n 2000 --parts-texts quiz").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-pause 0").unwrap().parts_pause == 0.0);
+        assert!(args("a b.svg -n 2000 --answer X").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-avalanche").unwrap().parts_avalanche);
+        assert!(args("a b.svg -n 2000 --parts-avalanche").is_err());
+        // 雪崩にするか（GDR-ANIM-009）: 文言なし・自分の文言はいいえ、quiz ははい。指定が勝つ。順によらない
+        let av = |s: &str| args(s).unwrap().parts_avalanche;
+        assert!(!av("a b.svg -n 2000 --parts p.mp4"));
+        assert!(av("a b.svg -n 2000 --parts p.mp4 --parts-texts quiz"));
+        assert!(!av("a b.svg -n 2000 --parts p.mp4 --parts-texts a,b,c,d,e,f,g"));
+        assert!(av("a b.svg -n 2000 --parts p.mp4 --parts-texts a,b,c,d,e,f,g --parts-avalanche"));
+        assert!(!av("a b.svg -n 2000 --parts p.mp4 --parts-texts quiz --no-parts-avalanche"));
+        assert!(!av("a b.svg -n 2000 --no-parts-avalanche --parts p.mp4 --parts-texts quiz"));
+        assert!(!av("a b.svg -n 2000 --parts p.mp4 --no-parts-avalanche"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-avalanche --no-parts-avalanche").is_err());
+        assert!(args("a b.svg -n 2000 --no-parts-avalanche").is_err());
+        // 逆向きの型（GDR-ANIM-014）: 雪崩が既定・文言とは一緒に使えない・--parts が要る
+        assert!(av("a b.svg -n 2000 --parts p.mp4 --parts-reverse"));
+        assert!(!av("a b.svg -n 2000 --parts p.mp4 --parts-reverse --no-parts-avalanche"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-reverse --parts-texts quiz").is_err());
+        assert!(args("a b.svg -n 2000 --parts-reverse").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-reverse --aspect 16:9").is_ok());
+        // 題（GDR-ANIM-015）: --parts でも使える・逆向きとは誤り
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --title 上|下").is_ok());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-reverse --title 上").is_err());
+        assert!(args("a b.svg --title 上").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --title |").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --title 上|中|下").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --quiz q.mp4 --parts-reverse --title 上").is_ok());
+        // 部品箱の画面の比（GDR-ANIM-010）
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --aspect 16:9").is_ok());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --aspect 9:16").is_ok());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --aspect 1:1").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --quiz q.mp4 --aspect 1:1").is_ok());
+        assert_eq!(args("a b").unwrap().elong, 1.0);
+        assert!(args("a b.svg --quiz q.mov").unwrap_err().contains(".mp4"));
+        assert!(args("a b.svg --aspect 9:16").unwrap_err().contains("動画"));
+        assert!(args("a b.svg --movie m.mp4 --aspect 9:30").is_err());
+        assert!(args("a b.svg --movie m.mp4 --aspect 9:x").is_err());
+        assert_eq!(args("a b.svg --movie m.mp4 --aspect 4:5").unwrap().aspect, Some((4, 5)));
+        assert!(args("a b.svg --camera c.mp4").unwrap_err().contains("--layers"));
+        assert!(args("a b.svg --layers l.txt --preview-mode scroll").unwrap_err().contains("--preview"));
+        assert!(args("a b.svg --layers l.txt --preview p.html --preview-mode wave").is_err());
+        assert!(args("a b.svg --layers l.txt --preview p.html --preview-mode scroll").unwrap().scroll);
+        assert!(args("a b.svg --layers l.txt --camera b.svg").is_err());
+        assert!(args("a b.svg --layers l.txt --camera c.mp4 --aspect 9:16").is_ok());
+        assert!(args("a b.svg --anim c.mp4").unwrap_err().contains("--layers"));
+        assert!(args("a b.svg --layers l.txt --anim c.mov").is_err());
+        assert!(args("a b.svg --layers l.txt --anim c.mp4 --camera c.mp4").is_err());
+        assert!(args("a b.svg --layers l.txt --anim c.mp4 --aspect 1:1").is_ok());
+        assert!(args("a b.svg --morph m.mp4").unwrap_err().contains("--to"));
+        assert!(args("a b.svg --morph m.mp4 --to c.jpg --shape ellipse,triangle").unwrap_err().contains("種類"));
+        assert!(args("a b.svg --morph m.mp4 --to c.jpg --movie v.mp4").is_err());
+        assert!(args("a b.svg --morph m.mp4 --to c.jpg --aspect 9:16").is_ok());
+        assert!(args("a b.svg --title x").unwrap_err().contains("--quiz"));
+        assert!(args("a b.svg --quiz q.mp4 --movie q.mp4").unwrap_err().contains("同じ名前"));
+        assert!(args("a b.svg --quiz q.mp4 --layers l.txt").unwrap_err().contains("--layers"));
+        assert!(args("a b.svg --quiz q.mp4 --title これは --answer 答え --movie m.mp4").is_ok());
+        assert!(args("a b --shapes triangle").unwrap_err().contains("読めません"));
+        assert!(args("a b --shapez 3").unwrap_err().contains("--shape"));
+        assert!(args("a b --layers l.txt --shape mix").unwrap_err().contains("--shape"));
+        assert_eq!(args("a b --shape triangle,rect").unwrap().kinds.label(), "triangle,rect");
+        assert!(args("a b --layers l.txt --draft --preview p.html -s 300").is_ok());
+    }
+
+    #[test]
+    fn transparent_input() {
+        // 透明のある絵: 縮めるとき不透明だけを平均し、描く範囲は不透明、SVG は不透明の切り抜きで囲む（GDR-IO-008）
+        let (w, h) = (8, 4);
+        let px: Vec<[f64; 3]> = (0..w * h).map(|i| if i % w < 4 { [0.0; 3] } else { [200.0, 100.0, 50.0] }).collect();
+        let op: Vec<bool> = (0..w * h).map(|i| i % w >= 3).collect();
+        let src = bmp::Image { w, h, px, opaque: Some(op) };
+        let work = shrink(&src, 4.0);
+        // 評価の画素 (1, 0) は元の x 2〜3（2 は透明・黒、3 は不透明・黒）→ 黒。(2, 0) は元の 4〜5 → 色
+        assert_eq!((work.w, work.h), (4, 2));
+        assert_eq!(work.opaque, Some(vec![false, true, true, true, false, true, true, true]));
+        let o = args("in.png out.svg -n 5").unwrap();
+        let cm = Common { o: &o, size: 4.0, batch: 4, searches: 1 };
+        let ly = Layer { name: String::new(), n: 5, region: None, holes: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
+        let d = draw(&cm, &work, &ly, std::time::Instant::now()).unwrap();
+        let s = svg(&cm, &work, &[(&ly, &d)]);
+        assert!(s.contains(r#"<clipPath id="alpha">"#) && s.contains(r#"<g clip-path="url(#alpha)">"#));
+        // 透明だけの縮め方: 不透明が 1 つもない評価の画素は全部の平均
+        let src2 = bmp::Image { w: 2, h: 1, px: vec![[10.0; 3], [30.0; 3]], opaque: Some(vec![false, false]) };
+        assert_eq!(shrink(&src2, 1.0).px, vec![20.0; 3]);
+    }
+
+    /// 小さな絵を描いて SVG を組む
+    fn tiny_svg(layers: Option<&str>) -> String {
+        let src = bmp::Image { w: 40, h: 30, px: (0..1200).map(|i| [(i % 40 * 6) as f64, (i / 40 * 8) as f64, 90.0]).collect(), opaque: None };
+        let o = args("in/x&y.png out.svg -n 30 --seed 3").unwrap();
+        let o = Opt { layers: layers.map(String::from), ..o };
+        let work = shrink(&src, 40.0);
+        let cm = Common { o: &o, size: 40.0, batch: 4, searches: 4 };
+        let ls = match layers {
+            None => vec![Layer { name: String::new(), n: 30, region: None, holes: None, fill: Fill::Horizontal, grow: 3.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() }],
+            Some(_) => layers::parse("bg n=20 shape=triangle,rect\nfg--x n=10 depth=1", std::path::Path::new("."), 30, 3.0).unwrap(),
+        };
+        let t0 = std::time::Instant::now();
+        let ds: Vec<Drawn> = ls.iter().map(|l| draw(&cm, &work, l, t0).unwrap()).collect();
+        let pairs: Vec<(&Layer, &Drawn)> = ls.iter().zip(&ds).collect();
+        svg(&cm, &work, &pairs)
+    }
+
+    #[test]
+    fn svg_is_well_formed() {
+        let s = tiny_svg(None);
+        assert!(s.starts_with(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30" width="40" height="30">"#));
+        // コメントを使わず、& は置き換え、ファイル名だけを書く
+        assert!(!s.contains("<!--"));
+        assert!(s.contains("input=x&amp;y.png"));
+        assert!(!s.contains("in/"));
+        // 背景は数値で書く（sips は % を単位なしの数として読み、100×100 しか塗らない）
+        assert!(s.contains(r#"<rect width="40" height="30""#));
+        let l = tiny_svg(Some("my.txt"));
+        assert!(l.contains(r#"<g id="bg">"#) && l.contains(r#"<g id="fg--x">"#));
+        assert!(l.contains("layer: fg--x n=10 depth=1"));
+        assert!(l.contains("<polygon points="));
+        // metadata の中に -- があっても、コメントではないので壊れない
+        assert_eq!(l.matches("<svg").count(), 1);
+    }
+}
