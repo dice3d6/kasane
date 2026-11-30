@@ -55,6 +55,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --parts FILE   部品箱から図形を運んで絵を完成させる動画（720×1280・70 秒ほど。図形 3000 枚まで）
       --parts-texts 文言,…|quiz  部品箱の動画の文言（箱 1〜5・しめの間・完成形の 7 つ。quiz で基本の組・完成形は --answer）
       --parts-pause 秒  部品箱の動画で場面ごとに止める長さ（既定 0.5）
+      --parts-avalanche  部品箱の動画で、中の箱の半ばから図形を右下から雪崩のように落とし込む
       --quiz-from lines|shapes  クイズの始まり方（lines: 線画が描かれてから色が重なる ／ shapes: 既定）
       --quiz-color-len 倍率     線画のクイズの、色が付いていく区間の長さ（0.5〜3。既定 1 = 6 秒）
       --title 文字   クイズの題（既定「これは何でしょう？」）
@@ -110,6 +111,7 @@ struct Opt {
     parts: Option<String>,
     parts_texts: Option<String>,
     parts_pause: f64,
+    parts_avalanche: bool,
     paper: Option<([f64; 3], [f64; 3])>,
     morph: Option<String>,
     to: Option<String>,
@@ -284,6 +286,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         parts: None,
         parts_texts: None,
         parts_pause: parts::PAUSE,
+        parts_avalanche: false,
         paper: None,
         morph: None,
         to: None,
@@ -355,6 +358,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "--movie" => o.movie = Some(it.next().ok_or("--movie に値がありません")?),
             "--quiz" => o.quiz = Some(it.next().ok_or("--quiz に値がありません")?),
             "--parts" => o.parts = Some(it.next().ok_or("--parts に値がありません")?),
+            "--parts-avalanche" => o.parts_avalanche = true,
             "--parts-texts" => o.parts_texts = Some(it.next().ok_or("--parts-texts に値がありません")?),
             "--parts-pause" => {
                 let v: f64 = num(&a, it.next())?;
@@ -579,8 +583,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             return Err(format!("--parts は図形 {} 枚までです（今は {n} 枚。--style mosaic や -n 2000 などで減らしてください。箱の中が読めなくなるため）", parts::MAX_SHAPES));
         }
     }
-    if (o.parts_texts.is_some() || o.parts_pause != parts::PAUSE) && o.parts.is_none() {
-        return Err("--parts-texts・--parts-pause は --parts と一緒に使います".into());
+    if (o.parts_texts.is_some() || o.parts_pause != parts::PAUSE || o.parts_avalanche) && o.parts.is_none() {
+        return Err("--parts-texts・--parts-pause・--parts-avalanche は --parts と一緒に使います".into());
     }
     if let Some(t) = &o.parts_texts
         && t != "quiz"
@@ -1183,7 +1187,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             std::array::from_fn(|i| v[i].clone())
         });
         let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
-        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause };
+        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche };
         let ptmp = movie::temp_path("parts");
         let scenes = std::fs::File::create(&ptmp.0)
             .map_err(|e| format!("{}: {e}", ptmp.0.display()))
@@ -1463,6 +1467,8 @@ mod tests {
         assert!(args("a b.svg -n 2000 --parts-texts quiz").is_err());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-pause 0").unwrap().parts_pause == 0.0);
         assert!(args("a b.svg -n 2000 --answer X").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-avalanche").unwrap().parts_avalanche);
+        assert!(args("a b.svg -n 2000 --parts-avalanche").is_err());
         assert_eq!(args("a b").unwrap().elong, 1.0);
         assert!(args("a b.svg --quiz q.mov").unwrap_err().contains(".mp4"));
         assert!(args("a b.svg --aspect 9:16").unwrap_err().contains("動画"));

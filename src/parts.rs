@@ -45,6 +45,11 @@ const LEAVE: f64 = 0.6;
 const GAP: f64 = 2.2;
 const SCATTER: f64 = 2.4;
 const HOLD: f64 = 4.0;
+/// 雪崩（GDR-ANIM-007）: 区間の長さ・位置に比例する部分・揺らし・収まる時間
+const AV_LEN: f64 = 3.5;
+const AV_SPREAD: f64 = 0.9;
+const AV_JITTER: f64 = 0.35;
+const AV_SETTLE: f64 = 0.3;
 /// ラベルの帯の高さ・大きな文字の帯の高さ
 const LH: usize = 56;
 const BH: usize = 120;
@@ -224,6 +229,8 @@ pub struct Input<'a> {
     /// 文言（7 つの席。空なら出さない）と、場面ごとに止める長さ（秒）
     pub texts: Option<[String; SEATS]>,
     pub pause: f64,
+    /// 雪崩の演出（GDR-ANIM-007）
+    pub avalanche: bool,
 }
 
 /// 場面の区切り（名前・始まり・終わり。止めた分を含む実際の時刻）
@@ -245,13 +252,28 @@ struct Plan {
     end: f64,
     /// 止める所（試作の時刻。昇順）と、それぞれの場面の名前・席
     stops: Vec<(f64, usize)>,
+    /// 雪崩で現れる図形か（GDR-ANIM-007）と、雪崩（始めた箱・始まり・終わり・文言を出す席）
+    aval: Vec<bool>,
+    av: Option<Avalanche>,
 }
 
-fn plan(groups: &[usize]) -> Plan {
+struct Avalanche {
+    g: usize,
+    ta: f64,
+    end: f64,
+    seats: Vec<usize>,
+}
+
+/// 時刻の計画。diag は雪崩のときの図形ごとの斜めの位置（0 = 左上・1 = 右下）。None なら雪崩なし
+fn plan(groups: &[usize], diag: Option<&[f64]>) -> Plan {
     let n = groups.len();
     let members: Vec<Vec<usize>> = (0..G).map(|g| (0..n).filter(|&i| groups[i] == g).collect()).collect();
     let (mut launch, mut dur) = (vec![f64::INFINITY; n], vec![0.0; n]);
     let (mut box_in, mut box_out) = ([f64::NAN; G], [f64::NAN; G]);
+    let mut aval = vec![false; n];
+    let mut av = None;
+    // 雪崩を始める箱: 中、空なら小（GDR-ANIM-007）
+    let gs = diag.and_then(|_| [2, 3].into_iter().find(|&g| !members[g].is_empty()));
     let mut t0 = 1.5;
     let mut stops = Vec::new();
     for g in 0..G {
@@ -263,6 +285,30 @@ fn plan(groups: &[usize]) -> Plan {
         stops.push((t0 + SLIDE, g));
         let st = t0 + SLIDE + WAIT;
         let k = m.len();
+        if gs == Some(g) {
+            // 半分を飛び立たせ、飛んでいる部品が着き終わった所から雪崩
+            let half = k / 2;
+            let t_half = st + SPAN[g] * (half as f64 / k as f64).powf(0.6);
+            let ta = t_half + FLY[g];
+            for (q, &i) in m.iter().enumerate().take(half) {
+                launch[i] = st + SPAN[g] * (q as f64 / k as f64).powf(0.6);
+                dur[i] = FLY[g];
+            }
+            let d = diag.unwrap();
+            for gg in g..G {
+                for &i in members[gg].iter().skip(if gg == g { half } else { 0 }) {
+                    launch[i] = ta + AV_LEN * AV_SPREAD * (1.0 - d[i].clamp(0.0, 1.0)) + AV_JITTER * rnd(i, 9);
+                    dur[i] = AV_SETTLE;
+                    aval[i] = true;
+                }
+            }
+            let end = ta + AV_LEN + AV_SETTLE;
+            stops.push((ta, G + 2));
+            box_out[g] = end + LEAVE;
+            t0 = box_out[g];
+            av = Some(Avalanche { g, ta, end, seats: (g + 1..G).filter(|&gg| !members[gg].is_empty()).collect() });
+            break;
+        }
         for (q, &i) in m.iter().enumerate() {
             launch[i] = st + SPAN[g] * (q as f64 / k as f64).powf(0.6);
             dur[i] = FLY[g];
@@ -276,7 +322,8 @@ fn plan(groups: &[usize]) -> Plan {
     let end = t_sc + SCATTER + HOLD;
     stops.push((t_gap, G));
     stops.push((t_sc + SCATTER, G + 1));
-    Plan { members, launch, dur, box_in, box_out, t_gap, t_sc, end, stops }
+    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Plan { members, launch, dur, box_in, box_out, t_gap, t_sc, end, stops, aval, av }
 }
 
 /// 実際の時刻 → 試作の時刻（止めている間は止めた所）
@@ -299,25 +346,38 @@ fn real(t: f64, stops: &[(f64, usize)], pause: f64) -> f64 {
     t + stops.iter().filter(|&&(p, _)| p <= t).count() as f64 * pause
 }
 
-/// コマの数
-pub fn frames(groups: &[usize], pause: f64) -> usize {
-    let p = plan(groups);
+/// コマの数（雪崩のときも、時刻はグループだけで決まる）
+pub fn frames(groups: &[usize], pause: f64, avalanche: bool) -> usize {
+    let z = vec![0.0; groups.len()];
+    let p = plan(groups, avalanche.then_some(&z[..]));
     ((p.end + pause * p.stops.len() as f64) * FPS).ceil() as usize
 }
 
 /// 区切りの時刻の表（実際の時刻）
-pub fn scenes(groups: &[usize], pause: f64) -> Vec<Scene> {
-    let p = plan(groups);
+pub fn scenes(groups: &[usize], pause: f64, avalanche: bool) -> Vec<Scene> {
+    let z = vec![0.0; groups.len()];
+    let p = plan(groups, avalanche.then_some(&z[..]));
     let r = |t: f64| real(t, &p.stops, pause);
     // 止める所から始まる場面は、止める前の時刻から（止めている間はその場面）
     let rs = |t: f64| real(t, &p.stops, pause) - if p.stops.iter().any(|&(q, _)| q == t) { pause } else { 0.0 };
     let names = ["特大", "大", "中", "小", "極小"];
     let mut out = Vec::new();
     for g in 0..G {
-        if p.members[g].is_empty() {
+        if p.members[g].is_empty() || p.box_in[g].is_nan() {
             continue;
         }
         let first = p.members[g].iter().map(|&i| p.launch[i]).fold(f64::MAX, f64::min);
+        if let Some(av) = p.av.as_ref().filter(|av| av.g == g) {
+            out.push(Scene { name: format!("箱 {}（{}・{} 個）: 入る〜抜ける（運び始め {:.1}）", g + 1, names[g], p.members[g].len(), r(first)), start: r(p.box_in[g]), end: r(p.box_out[g] + SLIDE) });
+            // 雪崩: 文言を出す席ごとに区間を等分（席がなければ 1 行）
+            let k = av.seats.len().max(1);
+            for j in 0..k {
+                let (a, b) = (av.ta + (av.end - av.ta) * j as f64 / k as f64, av.ta + (av.end - av.ta) * (j + 1) as f64 / k as f64);
+                let label = av.seats.get(j).map_or("雪崩".to_string(), |&s| format!("雪崩（席 {}）", s + 1));
+                out.push(Scene { name: label, start: if j == 0 { rs(a) } else { r(a) }, end: r(b) });
+            }
+            continue;
+        }
         let land = p.members[g].iter().map(|&i| p.launch[i] + p.dur[i]).fold(0.0, f64::max);
         out.push(Scene { name: format!("箱 {}（{}・{} 個）: 入る〜抜ける（運び始め {:.1}・最後が着く {:.1}）", g + 1, names[g], p.members[g].len(), r(first), r(land)), start: r(p.box_in[g]), end: r(p.box_out[g] + SLIDE) });
     }
@@ -360,10 +420,12 @@ pub fn groups(shapes: &[Shape], w: usize, h: usize) -> Vec<usize> {
 pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String> {
     let n = inp.shapes.len();
     let grp = groups(inp.shapes, inp.w, inp.h);
-    let p = plan(&grp);
-    let pause = inp.pause;
-    let total = frames(&grp, pause);
     let (w, h) = (inp.w as f64, inp.h as f64);
+    // 雪崩の斜めの位置（図形の中心。0 = 左上・1 = 右下）
+    let diag: Vec<f64> = inp.shapes.iter().map(|s| { let (x, y) = s.e.center(); ((x / w + y / h) / 2.0).clamp(0.0, 1.0) }).collect();
+    let p = plan(&grp, inp.avalanche.then_some(&diag[..]));
+    let pause = inp.pause;
+    let total = frames(&grp, pause, inp.avalanche);
     // 絵の場所: 上の枠（672×850）に縦横比を保って収める
     let sc = (672.0 / w).min(850.0 / h);
     let (pw, ph) = ((w * sc).round(), (h * sc).round());
@@ -434,10 +496,17 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
     }
     // 文言の絵
     let (mut labels, mut bigs): (Vec<Option<Overlay>>, Vec<Option<Overlay>>) = (Vec::new(), Vec::new());
+    let mut av_labels: Vec<Option<Overlay>> = Vec::new();
     if let Some(t) = &inp.texts {
         for g in 0..G {
             let dark = lum(BOXES[boxc[g]].1) > 128.0;
             labels.push(if t[g].is_empty() || p.members[g].is_empty() { None } else { Some(quiz::render_svg(&label_svg(&t[g], dark), W, LH)?) });
+        }
+        if let Some(av) = &p.av {
+            let dark = lum(BOXES[boxc[av.g]].1) > 128.0;
+            for &sg in &av.seats {
+                av_labels.push(if t[sg].is_empty() { None } else { Some(quiz::render_svg(&label_svg(&t[sg], dark), W, LH)?) });
+            }
         }
         for k in 0..2 {
             let s = &t[G + k];
@@ -512,8 +581,16 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
             }
         } else {
             for i in 0..n {
-                if t >= p.launch[i] + p.dur[i] {
-                    let (c, _, _) = &geo[i];
+                let (c, _, _) = &geo[i];
+                if p.aval[i] {
+                    // 雪崩: 少し大きく薄い状態から収まる（描いた順の位置で。GDR-ANIM-007）
+                    if t >= p.launch[i] {
+                        let u = ((t - p.launch[i]) / p.dur[i]).clamp(0.0, 1.0);
+                        let e = ease_out(u);
+                        let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc * (1.25 - 0.25 * e));
+                        fill(&mut buf, &pts, col(i), al * e, Some(clip), 0.0);
+                    }
+                } else if t >= p.launch[i] + p.dur[i] {
                     let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc);
                     fill(&mut buf, &pts, col(i), al, Some(clip), 0.0);
                 }
@@ -530,7 +607,7 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
         }
         // 箱（横に滑って入れ替わる）とラベル
         for g in 0..G {
-            if p.members[g].is_empty() {
+            if p.members[g].is_empty() || p.box_in[g].is_nan() {
                 continue;
             }
             let dx = if t < p.box_in[g] {
@@ -546,7 +623,15 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
             };
             let bcol = BOXES[boxc[g]].1;
             rect(&mut buf, bx0 + dx, by0, bx1 + dx, by1, bcol, 1.0);
-            if let Some(Some(lab)) = labels.get(g) {
+            // ラベル: 雪崩の間は、後ろの箱の席の文言を区間を等分して順に（GDR-ANIM-007）
+            let lab = match &p.av {
+                Some(av) if av.g == g && t >= av.ta && !av.seats.is_empty() => {
+                    let j = (((t - av.ta) / (av.end - av.ta)) * av.seats.len() as f64).floor().clamp(0.0, (av.seats.len() - 1) as f64) as usize;
+                    av_labels.get(j).and_then(|o| o.as_ref())
+                }
+                _ => labels.get(g).and_then(|o| o.as_ref()),
+            };
+            if let Some(lab) = lab {
                 rect(&mut buf, bx0 + dx, ly, bx1 + dx, ly + LH as f64, bcol, 1.0);
                 blit(&mut buf, lab, W, dx, ly as usize, 1.0);
             }
@@ -567,7 +652,7 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
         }
         // 飛んでいる図形（描いた順）。箱と飛び始めは不透明、着くにつれて作風の不透明度へ
         for i in 0..n {
-            if t < p.launch[i] || t >= p.launch[i] + p.dur[i] {
+            if p.aval[i] || t < p.launch[i] || t >= p.launch[i] + p.dur[i] {
                 continue;
             }
             let (c, _, _) = &geo[i];
@@ -600,7 +685,7 @@ pub fn write<Wr: Write>(inp: &Input, out: Wr) -> Result<(Wr, Vec<Scene>), String
         mov.push(&bytes).map_err(|e| format!("部品箱: {e}"))?;
     }
     let out = mov.finish().map_err(|e| format!("部品箱: {e}"))?;
-    Ok((out, scenes(&grp, pause)))
+    Ok((out, scenes(&grp, pause, inp.avalanche)))
 }
 
 #[cfg(test)]
@@ -613,20 +698,44 @@ mod tests {
         assert_eq!([5.0, 3.0, 1.0, 0.2, 0.05, 0.01].map(group), [0, 0, 1, 2, 3, 4]);
         // 空のグループは箱を出さず、時刻は場面の順に増える
         let grp = vec![0, 0, 2, 2, 2, 4];
-        let s = scenes(&grp, PAUSE);
+        let s = scenes(&grp, PAUSE, false);
         assert_eq!(s.len(), 3 + 3);
         assert!(s.windows(2).all(|w| w[0].start < w[1].start && w[0].start <= w[0].end));
         // 場面はすき間なく続く（しめの間 → はじける → 完成形）。終わりは全体の長さ
         let k = s.len();
         assert!((s[k - 2].start - s[k - 3].end).abs() < 1e-9 && (s[k - 1].start - s[k - 2].end).abs() < 1e-9);
-        assert!((s[k - 1].end * FPS).ceil() as usize == frames(&grp, PAUSE));
+        assert!((s[k - 1].end * FPS).ceil() as usize == frames(&grp, PAUSE, false));
         // 止める所ごとにコマが増える（箱 3 つ・しめの間・完成形 = 5 か所）
-        assert_eq!(frames(&grp, 0.5) - frames(&grp, 0.0), 75);
+        assert_eq!(frames(&grp, 0.5, false) - frames(&grp, 0.0, false), 75);
         // 止めている間は時刻が進まない
-        let p = plan(&grp);
+        let p = plan(&grp, None);
         let (s0, _) = p.stops[0];
         assert_eq!(warp(s0 + 0.2, &p.stops, 0.5), s0);
         assert!((warp(s0 + 0.7, &p.stops, 0.5) - (s0 + 0.2)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn avalanche_plan() {
+        // 中の箱の半ばで雪崩。半分は運び、残りと後ろの箱は右下ほど早く現れる。小・極小の箱は出さない（GDR-ANIM-007）
+        let grp = vec![0, 0, 2, 2, 2, 2, 3, 3, 4];
+        let d = vec![0.5, 0.5, 0.1, 0.9, 0.2, 0.8, 0.0, 1.0, 0.5];
+        let p = plan(&grp, Some(&d));
+        let av = p.av.as_ref().unwrap();
+        assert_eq!((av.g, av.seats.clone()), (2, vec![3, 4]));
+        assert!(!p.aval[2] && !p.aval[3] && p.aval[4] && p.aval[8]);
+        assert!(p.launch[3] + p.dur[3] <= av.ta + 1e-9);
+        assert!(p.launch[7] < p.launch[6]);
+        assert!((0..9).filter(|&i| p.aval[i]).all(|i| p.launch[i] >= av.ta && p.launch[i] + p.dur[i] <= av.end + 1e-9));
+        assert!(p.box_in[3].is_nan() && p.box_in[4].is_nan());
+        // 中が空なら小から。中も小も空なら雪崩なし。k = 1 でも落ちない
+        assert_eq!(plan(&[0, 3, 3, 4], Some(&[0.5; 4])).av.unwrap().g, 3);
+        assert!(plan(&[0, 1, 4], Some(&[0.5; 3])).av.is_none());
+        assert!(plan(&[2], Some(&[0.5])).av.is_some());
+        // 雪崩なしの計画は今のまま。区切りの表は止める所とつながる
+        assert!(plan(&grp, None).av.is_none());
+        let s = scenes(&grp, PAUSE, true);
+        assert!(s.iter().any(|x| x.name == "雪崩（席 4）") && s.iter().all(|x| x.start.is_finite() && x.end >= x.start));
+        assert_eq!((s.last().unwrap().end * FPS).ceil() as usize, frames(&grp, PAUSE, true));
     }
 
     #[test]
