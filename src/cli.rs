@@ -38,11 +38,13 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --anim FILE    層の動き（層の設定の move=blink・nod）の動画（6 秒。--layers と一緒に使う）
       --morph FILE --to B  入力の絵から B の絵へ、図形が動いて変わる動画（6 秒。B も同じ設定で描く）
       --parts FILE   部品箱から図形を運んで絵を完成させる動画（720×1280・75 秒ほど。図形 6000 枚まで。3000 枚を超えると超極小の箱が加わる）
-      --parts-texts 文言,…|quiz  部品箱の動画の文言（箱 1〜5・しめの間・完成形の 7 つ。quiz で基本の組。quiz の完成形は文字なしで写真を画面いっぱいに）
+      --parts-texts 文言,…|quiz  部品箱の動画の文言（箱 1〜5・しめの間・完成形の 7 つ。quiz で基本の組とクイズの演出）
+      --parts-quiz   部品箱の動画をクイズの演出に（雪崩が既定・完成形は文字なしで写真を画面いっぱいに）。
+                    文言は --parts-texts で（付けなければ文字なし。自分の文言の 7 つ目は出さない）
       --parts-pause 秒  部品箱の動画で場面ごとに止める長さ（既定 0.5）
       --parts-reverse  部品箱の動画を逆向きに: 写真 → 集まる → 雪崩で部品が箱へ戻る → キャンバス（文言なし。雪崩が既定）
       --parts-avalanche  部品箱の動画で、大の箱の後に残りの部品をまとめ、中・小・極小の 3 つの雪崩を重ねて運ぶ
-                    （--parts-texts quiz のときは既定。--no-parts-avalanche で雪崩なし）
+                    （--parts-quiz・--parts-texts quiz のときは既定。--no-parts-avalanche で雪崩なし）
       --quiz-from lines|shapes  クイズの始まり方（lines: 線画が描かれてから色が重なる ／ shapes: 既定）
       --quiz-color-len 倍率     線画のクイズの、色が付いていく区間の長さ（0.5〜3。既定 1 = 6 秒）
       --title 文字   クイズの題（既定「これは何でしょう？」）。部品箱の動画では絵のまわりの余白に出す（「上の行|下の行」で 2 行）
@@ -105,6 +107,8 @@ struct Opt {
     /// --parts-avalanche（Some(true)）・--no-parts-avalanche（Some(false)）の指定
     parts_av: Option<bool>,
     parts_reverse: bool,
+    /// クイズの演出（雪崩が既定・全画面の完成形）。--parts-quiz か --parts-texts quiz（GDR-ANIM-016）
+    parts_quiz: bool,
     paper: Option<([f64; 3], [f64; 3])>,
     morph: Option<String>,
     to: Option<String>,
@@ -279,6 +283,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         parts_avalanche: false,
         parts_av: None,
         parts_reverse: false,
+        parts_quiz: false,
         paper: None,
         morph: None,
         to: None,
@@ -351,6 +356,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "--quiz" => o.quiz = Some(it.next().ok_or("--quiz に値がありません")?),
             "--parts" => o.parts = Some(it.next().ok_or("--parts に値がありません")?),
             "--parts-reverse" => o.parts_reverse = true,
+            "--parts-quiz" => o.parts_quiz = true,
             "--parts-avalanche" | "--no-parts-avalanche" => {
                 let v = a == "--parts-avalanche";
                 if o.parts_av == Some(!v) {
@@ -596,14 +602,19 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             return Err(format!("--parts は図形 {} 枚までです（今は {n} 枚。--style mosaic -n 2000 などで描いてください。3000 枚を超えると超極小の部品の箱が加わります）", parts::MAX_SHAPES));
         }
     }
-    if (o.parts_texts.is_some() || o.parts_pause != parts::PAUSE || o.parts_av.is_some() || o.parts_reverse) && o.parts.is_none() {
-        return Err("--parts-texts・--parts-pause・--parts-avalanche・--no-parts-avalanche・--parts-reverse は --parts と一緒に使います".into());
+    if (o.parts_texts.is_some() || o.parts_pause != parts::PAUSE || o.parts_av.is_some() || o.parts_reverse || o.parts_quiz) && o.parts.is_none() {
+        return Err("--parts-texts・--parts-pause・--parts-avalanche・--no-parts-avalanche・--parts-reverse・--parts-quiz は --parts と一緒に使います".into());
     }
     if o.parts_reverse && o.parts_texts.is_some() {
         return Err("--parts-reverse は文言なしです（--parts-texts とは一緒に使えません）".into());
     }
-    // 雪崩にするか: 指定があればそれ、なければ文言 quiz のときだけ（GDR-ANIM-009）
-    o.parts_avalanche = o.parts_av.unwrap_or(o.parts_texts.as_deref() == Some("quiz") || o.parts_reverse);
+    if o.parts_reverse && o.parts_quiz {
+        return Err("--parts-reverse は写真から始まり、全画面の完成形がないので --parts-quiz とは一緒に使えません".into());
+    }
+    // クイズの演出: --parts-quiz か、文言 quiz（GDR-ANIM-016）
+    o.parts_quiz |= o.parts_texts.as_deref() == Some("quiz");
+    // 雪崩にするか: 指定があればそれ、なければクイズの演出と逆向きのとき（GDR-ANIM-009・016）
+    o.parts_avalanche = o.parts_av.unwrap_or(o.parts_quiz || o.parts_reverse);
     if let Some(t) = &o.parts_texts
         && t != "quiz"
         && t.split(',').count() != parts::SEATS
@@ -624,8 +635,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     if o.quiz_words.is_some() && o.quiz.is_none() {
         return Err("--quiz-texts は --quiz と一緒に使います".into());
     }
-    if o.answer.is_some() && o.quiz.is_none() && o.parts_texts.as_deref() != Some("quiz") {
-        return Err("--answer は --quiz か --parts-texts quiz と一緒に使います".into());
+    if o.answer.is_some() && o.quiz.is_none() && !o.parts_quiz {
+        return Err("--answer は --quiz か --parts-quiz（--parts-texts quiz）と一緒に使います".into());
     }
     if let Some(q) = &o.quiz {
         if !q.to_ascii_lowercase().ends_with(".mp4") {
@@ -652,6 +663,11 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     o.output = pos.pop().unwrap();
     o.input = pos.pop().unwrap();
     Ok(o)
+}
+
+/// クイズの演出で、自分の文言の 7 つ目（完成形の席）が空でなく、出さないことになるか（GDR-ANIM-016）
+fn hides_last_text(o: &Opt) -> bool {
+    o.parts_quiz && o.parts_texts.as_deref().is_some_and(|t| t != "quiz" && t.rsplit(',').next().is_some_and(|x| !x.trim().is_empty()))
 }
 
 /// `--quiz-texts` の値を 3 つの席に分ける（半角のカンマ区切り・前後の空白を削る。GDR-IO-015）
@@ -855,7 +871,7 @@ fn run(o: &Opt) -> Result<(), String> {
         prep::apply(&mut work.px, work.w, work.h, st.prep);
     }
     // 部品箱の全画面の完成形は、入力が評価の大きさより大きければ元の解像度から作る（不透明な絵だけ。GDR-ANIM-013）
-    if o.parts.is_some() && o.parts_texts.as_deref() == Some("quiz") && src.opaque.is_none() && src.w > work.w {
+    if o.parts.is_some() && o.parts_quiz && src.opaque.is_none() && src.w > work.w {
         // src はこの後使わないので、写さずに移す（レビュー B-1）
         work.hi = Some((src.w, src.h, std::mem::take(&mut src.px).into_flattened()));
     }
@@ -1191,8 +1207,11 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     }
     if let Some(mp4) = &o.parts {
         // 部品箱の動画（GDR-ANIM-005・006）
-        if o.answer.is_some() && o.quiz.is_none() && o.parts_texts.as_deref() == Some("quiz") {
+        if o.answer.is_some() && o.quiz.is_none() && o.parts_quiz {
             eprintln!("--answer は部品箱の動画では使いません（最後は文字なしで写真を画面いっぱいに見せます。GDR-ANIM-011）");
+        }
+        if hides_last_text(o) {
+            eprintln!("--parts-texts の 7 つ目（完成形）は --parts-quiz では出しません（最後は文字なしで写真を画面いっぱいに見せます。GDR-ANIM-016）");
         }
         let texts = o.parts_texts.as_ref().map(|t| {
             let v: Vec<String> = if t == "quiz" {
@@ -1203,7 +1222,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             std::array::from_fn(|i| v[i].clone())
         });
         let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
-        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_texts.as_deref() == Some("quiz"), hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) } };
+        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) } };
         let scenes = parts::write(&inp, movie::open(mp4))?.1;
         let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
         let txt = format!("{}.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4));
@@ -1506,6 +1525,22 @@ mod tests {
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-reverse --parts-texts quiz").is_err());
         assert!(args("a b.svg -n 2000 --parts-reverse").is_err());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-reverse --aspect 16:9").is_ok());
+        // クイズの演出（GDR-ANIM-016）: 雪崩が既定・--parts が要る・逆向きとは誤り・--answer が通る・7 つの数はそのまま
+        let pq = |s: &str| args(s).unwrap().parts_quiz;
+        assert!(pq("a b.svg -n 2000 --parts p.mp4 --parts-quiz") && av("a b.svg -n 2000 --parts p.mp4 --parts-quiz"));
+        assert!(pq("a b.svg -n 2000 --parts p.mp4 --parts-texts quiz"));
+        assert!(pq("a b.svg -n 2000 --parts p.mp4 --parts-quiz --parts-texts quiz"));
+        assert!(!pq("a b.svg -n 2000 --parts p.mp4 --parts-texts a,b,c,d,e,f,g"));
+        assert!(!av("a b.svg -n 2000 --parts p.mp4 --parts-quiz --no-parts-avalanche"));
+        assert!(args("a b.svg -n 2000 --parts-quiz").unwrap_err().contains("--parts と一緒"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-reverse --parts-quiz").unwrap_err().contains("全画面"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-quiz --answer X").is_ok());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-quiz --parts-texts a,b,c").unwrap_err().contains("7"));
+        let hide = |s: &str| hides_last_text(&args(s).unwrap());
+        assert!(hide("a b.svg -n 2000 --parts p.mp4 --parts-quiz --parts-texts a,b,c,d,e,f,g"));
+        assert!(!hide("a b.svg -n 2000 --parts p.mp4 --parts-quiz --parts-texts a,b,c,d,e,f,"));
+        assert!(!hide("a b.svg -n 2000 --parts p.mp4 --parts-quiz --parts-texts quiz"));
+        assert!(!hide("a b.svg -n 2000 --parts p.mp4 --parts-texts a,b,c,d,e,f,g"));
         // 題（GDR-ANIM-015）: --parts でも使える・逆向きとは誤り
         assert!(args("a b.svg -n 2000 --parts p.mp4 --title 上|下").is_ok());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-reverse --title 上").is_err());

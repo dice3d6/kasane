@@ -254,7 +254,7 @@ pub struct Input<'a> {
     pub avalanche: bool,
     /// 横長（1280×720。GDR-ANIM-010）
     pub landscape: bool,
-    /// 完成形を答えの文字なしで画面いっぱいの写真にする（文言 quiz。GDR-ANIM-011）
+    /// 完成形を答えの文字なしで画面いっぱいの写真にする（クイズの演出。GDR-ANIM-011・016）
     pub full_finale: bool,
     /// 元の解像度の写真（RGB を並べたもの・幅・高さ）。あれば全画面の完成形に使う（GDR-ANIM-013）
     pub hi: Option<(&'a [f64], usize, usize)>,
@@ -764,7 +764,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         }
         for k in 0..2 {
             let s = &t[SEAT_GAP + k];
-            // 全画面の完成形では答えの文字を出さない（GDR-ANIM-011）
+            // 全画面の完成形では完成形の席の文字を出さない（GDR-ANIM-011・016）
             bigs.push(if s.is_empty() || (k == 1 && inp.full_finale) { None } else { Some(quiz::render(&big_items(s, txw), txw, BH)?) });
         }
     }
