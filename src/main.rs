@@ -64,7 +64,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --palette 色   図形の色を指定の色から選ぶ（rrggbb をカンマで並べる。# は付けなくてよい）
       --style 名前   作風（poster・woodcut・lowpoly・mosaic・abstract・icon・brush・placeholder・
                      sketch・pencil・pointillism・watercolor・mono・sepia・blueprint・chalk・popart・comic・
-                     stainedglass・colorpencil・neon）。明示したオプションが勝つ
+                     stainedglass・colorpencil・neon・pixelart）。明示したオプションが勝つ
       --region FILE  描く範囲（多角形か白黒の絵。外は描かず、SVG でも切り抜く）
       --holes FILE   穴（多角形か白黒の絵。まわりの色で埋めてから描く。手前の層に隠れる所）
       --fill h|v|s   穴の埋め方（h：左右から混ぜる・既定 ／ v：下から写す ／ s：まわりからなめらかに）
