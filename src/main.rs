@@ -48,6 +48,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --quiz FILE    クイズの演出の動画（21 秒ほど。題 → 図形が飛んできて収まる → 白黒から色へ鮮明に → ヒント → 正解は… → 写真へ）
       --aspect 幅:高さ 動画の画面の比（例 9:16・1:1・4:5。余白はぼかした絵で埋める。既定は絵の形）
       --camera FILE  層の奥行きで横に流れ、ゆっくり寄るカメラの動画（8 秒ほど。--layers と一緒に使う）
+      --no-paper     地を透明にして線だけ残す（sketch・pencil・blueprint・chalk の作風）
       --anim FILE    層の動き（層の設定の move=blink・nod）の動画（6 秒。--layers と一緒に使う）
       --morph FILE --to B  入力の絵から B の絵へ、図形が動いて変わる動画（6 秒。B も同じ設定で描く）
       --title 文字   クイズの題（既定「これは何でしょう？」）
@@ -92,6 +93,9 @@ struct Opt {
     /// 層のカメラの動画（GDR-IO-007）
     camera: Option<String>,
     anim: Option<String>,
+    /// 地を透明にする（GDR-IO-010）: 指定と、決まった地の色・線の色
+    no_paper: bool,
+    paper: Option<([f64; 3], [f64; 3])>,
     morph: Option<String>,
     to: Option<String>,
     /// プレビューをスクロールで動かす（GDR-LAYER-003）
@@ -249,6 +253,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         aspect: None,
         camera: None,
         anim: None,
+        no_paper: false,
+        paper: None,
         morph: None,
         to: None,
         scroll: false,
@@ -327,6 +333,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             }
             "--camera" => o.camera = Some(it.next().ok_or("--camera に値がありません")?),
             "--anim" => o.anim = Some(it.next().ok_or("--anim に値がありません")?),
+            "--no-paper" => o.no_paper = true,
             "--morph" => o.morph = Some(it.next().ok_or("--morph に値がありません")?),
             "--to" => o.to = Some(it.next().ok_or("--to に値がありません")?),
             "--aspect" => {
@@ -403,6 +410,18 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         o.size = o.size.or(st.size);
         o.min_r = st.min_r;
         o.elong = st.elong.unwrap_or(1.0);
+        if o.no_paper {
+            // 地を透明にできるのは、地の色と線の色の 2 色が決まった作風だけ（GDR-IO-010）
+            let two = st.palette.map(|p| palette::parse(p)).transpose()?.filter(|p| p.len() == 2);
+            match (two, st.base) {
+                (Some(p), Some(b)) if o.colors.is_none() && o.palette.is_none() => {
+                    let bg = b.map(|v| v as f64);
+                    let fg = if p[0] == bg { p[1] } else { p[0] };
+                    o.paper = Some((bg, fg));
+                }
+                _ => return Err("--no-paper は sketch・pencil・blueprint・chalk の作風で、--colors・--palette を付けないときだけ使えます".into()),
+            }
+        }
         if o.colors.is_none() && o.palette.is_none() && let Some(p) = st.palette {
             o.palette = Some(palette::parse(p)?);
         }
@@ -436,6 +455,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     }
     if o.preview.is_some() && o.layers.is_none() {
         return Err("--preview は --layers と一緒に使います".into());
+    }
+    if o.no_paper && o.style.is_none() {
+        return Err("--no-paper は sketch・pencil・blueprint・chalk の作風と一緒に使います".into());
     }
     if o.scroll && o.preview.is_none() {
         return Err("--preview-mode は --preview と一緒に使います".into());
@@ -1084,6 +1106,9 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
             if let Some(st) = o.style {
                 write!(m, " style={}", st.name).unwrap();
             }
+            if o.no_paper {
+                m.push_str(" no-paper");
+            }
             if !layers[0].1.palette.is_empty() {
                 write!(m, " palette={}", layers[0].1.palette).unwrap();
             }
@@ -1126,6 +1151,13 @@ fn svg(cm: &Common, work: &Work, layers: &[(&Layer, &Drawn)]) -> String {
             d.shapes
         )
         .unwrap();
+    }
+    // 地を透明にする（GDR-IO-010）: 線の色の図形を白・地の色の図形（と下地）を黒にした mask を、線の色の長方形に掛ける
+    if let Some((bg, fg)) = cm.o.paper {
+        let (b, f) = (format!(r#"fill="{}""#, rgb(bg)), format!(r#"fill="{}""#, rgb(fg)));
+        let m = body.replace(&f, "fill=\u{1}").replace(&b, r##"fill="#000""##).replace("fill=\u{1}", r##"fill="#fff""##);
+        write!(defs, r#"<mask id="paper" maskUnits="userSpaceOnUse" x="0" y="0" width="{vw}" height="{vh}">{m}</mask>"#).unwrap();
+        body = format!(r#"<rect width="{vw}" height="{vh}" fill="{}" mask="url(#paper)"/>"#, rgb(fg));
     }
     // 透明のある絵: 全体を不透明の切り抜きで囲む（GDR-IO-008）
     if let Some(op) = &work.opaque {
@@ -1253,6 +1285,11 @@ mod tests {
         assert_eq!(args("a b --style sketch").unwrap().palette.map(|p| p.len()), Some(2));
         assert!(args("a b --style sketch --colors 4").unwrap().palette.is_none());
         assert!(STYLES.iter().all(|st| STYLES.iter().filter(|t| t.name == st.name).count() == 1));
+        // 地を透明に（GDR-IO-010）: 2 色の作風だけ・色の明示で止める
+        assert_eq!(args("a b --style blueprint --no-paper").unwrap().paper, Some(([31.0, 78.0, 140.0], [255.0, 255.0, 255.0])));
+        assert!(args("a b --no-paper").is_err());
+        assert!(args("a b --style poster --no-paper").is_err());
+        assert!(args("a b --style sketch --no-paper --colors 3").is_err());
         assert_eq!(args("a b").unwrap().elong, 1.0);
         assert!(args("a b.svg --quiz q.mov").unwrap_err().contains(".mp4"));
         assert!(args("a b.svg --aspect 9:16").unwrap_err().contains("動画"));
