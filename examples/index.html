@@ -193,6 +193,15 @@ kasane in_00.jpg in_00/effect.svg -q low \
         <p class="meta">15 秒（一度きり）・左は、写真 → 描いた絵 → 左下に竜巻が立ち、近い細かい図形から剥がれて吸い込まれる → キャンバス。右はその逆再生で、竜巻が図形を吐き出して絵を組み上げ、最後に写真になる。<code>--effect-at</code> で竜巻の足元を選ぶ（見本の動画は 2 本を 640 幅に縮めて並べている）</p></div>
     </div>
     <div class="card wide">
+      <video src="in_00/effect_sway.mp4" controls muted playsinline preload="metadata" loop></video>
+      <div class="body"><h3>エフェクト・そよぐ（<code>--effect-type sway</code>）</h3>
+        <pre>kasane in_00.jpg in_00/effect.svg \
+  --effect in_00/effect_sway.mp4 --effect-type sway --effect-len 12 \
+  --effect-sway d8665e,c85a55:tol=55:speed=0.75 \
+  --effect-sway 2f8597,3f95a0,2a7d8c:tol=62:amp=1.2:speed=1.5:near=0.008</pre>
+        <p class="meta">12 秒のループ・赤い花はゆっくり、茎は速く風にそよぐ。<code>--effect-sway</code> で色の組を何組でも指定でき、組ごとに <code>tol</code>（色の差）・<code>amp</code>（強さ）・<code>speed</code>（速さ）・<code>near</code>（一緒に動く近くの範囲）・<code>region</code>（その組だけの範囲。<code>region=a.txt+b.txt</code> でいくつでも）を決められる。近くの図形も一緒に動くので、花は白いふちごとまとまって揺れる。描いた絵を 1280 幅で描き直す（見本の動画は 800 幅に縮めている）</p></div>
+    </div>
+    <div class="card wide">
       <video src="in_00/effect_sand_alpha.mp4" controls muted playsinline preload="metadata"></video>
       <div class="body"><h3>エフェクト・砂になって描いた絵へ（<code>--effect-type sand</code>・エフェクトだけは <code>--effect-alpha</code>）</h3>
         <pre># 写真が崩れて描いた絵（線画）が現れる
