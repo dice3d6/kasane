@@ -65,6 +65,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
                     lightning 雷・sparkle 光の粒・stars 星空・moon 月・sun 太陽・butterflies 蝶 ／ 揺らす: mirage 蜃気楼・ripple 波紋 ／
                     崩す（一度きり）: tornado-away 竜巻で崩れる・tornado-build 竜巻が組み上げる・sand 砂になって描いた絵へ・sand-away 砂になって消える・
                     wildfire 野火で描いた絵へ・wildfire-away 野火で燃え尽きる（値は --effect-fire-*。使い方の終わり））
+      --effect-under FILE  野火で下に現れる絵（描いた絵・焼け野原の代わり。写真の縦横比に真ん中で切り抜く。--effect-alpha とは使えない）
       --effect-region FILE  範囲（--region と同じ形）。散る: 写しにする図形を選ぶ範囲 ／ 光る・揺らす: 出る所（既定は種類ごと。空は絵の上半分など）
                     （降る族は使わない）
       --effect-color 色  色（rrggbb をカンマで）。散る: 写しにする図形の色（塗りの色との差 48 以内。既定は種類の色）／
@@ -192,6 +193,8 @@ struct Opt {
     effect_slide: Option<(f64, f64)>,
     /// 野火の値（`--effect-fire-*`。GDR-ANIM-031）
     fire_set: opts::Set,
+    /// 野火で下に現れる絵（GDR-ANIM-031 の追記）
+    effect_under: Option<String>,
     paper: Option<([f64; 3], [f64; 3])>,
     morph: Option<String>,
     to: Option<String>,
@@ -401,6 +404,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         effect_alpha: false,
         effect_slide: None,
         fire_set: effect::fire::defaults(),
+        effect_under: None,
         effect_count: None,
         effect_sway: Vec::new(),
         paper: None,
@@ -570,6 +574,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "--no-paper" => o.no_paper = true,
             "--morph" => o.morph = Some(it.next().ok_or("--morph に値がありません")?),
             "--to" => o.to = Some(it.next().ok_or("--to に値がありません")?),
+            "--effect-under" => o.effect_under = Some(it.next().ok_or("--effect-under に値がありません")?),
             "--aspect" => {
                 let v = it.next().ok_or("--aspect に値がありません（例 9:16）")?;
                 let bad = || format!("--aspect は 幅:高さ（例 9:16・1:1・4:5。比は 1:3〜3:1）です: {v}");
@@ -765,6 +770,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         return Err(format!("--parts の --aspect は 9:16（縦長 720×1280。既定）か 16:9（横長 1280×720）です: {}:{}", a.0, a.1));
     }
     // エフェクト（GDR-ANIM-017）
+    if o.effect_under.is_some() && o.effect.is_none() {
+        return Err("--effect-under は --effect と一緒に使います（--effect-type wildfire・wildfire-away）".into());
+    }
     if let Some(k) = o.fire_set.given()
         && o.effect.is_none()
     {
@@ -799,6 +807,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             return Err(format!("{name} は写真ごと動かすので --effect-alpha は使えません（使えるのは散る・降る・光る族と砂・野火）"));
         }
         // 野火（GDR-ANIM-031）
+        if o.effect_under.is_some() && !name.starts_with("wildfire") {
+            return Err(format!("{name} は --effect-under を使いません（下に現れる絵。wildfire・wildfire-away）"));
+        }
         if let Some(k) = o.fire_set.given()
             && !name.starts_with("wildfire")
         {
@@ -811,6 +822,12 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             }
             if name == "wildfire" && o.fire_set.is_given("ground") {
                 return Err("--effect-fire-ground は wildfire-away の焼け野原の色です（wildfire では描いた絵が現れる）".into());
+            }
+            if o.effect_under.is_some() && o.effect_alpha {
+                return Err("--effect-under は --effect-alpha と一緒に使えません（透明では下のものを入れない。編集ソフトで下に置く）".into());
+            }
+            if o.effect_under.is_some() && o.fire_set.is_given("ground") {
+                return Err("--effect-under と --effect-fire-ground は一緒に使えません（どちらも下に現れるもの）".into());
             }
             // 長さと燃え広がる時間（GDR-ANIM-031 の追記）
             effect::FireParams::from(&o.fire_set).len(o.effect_len)?;
@@ -1947,6 +1964,22 @@ fn hi_photo(work: &Work, photo: &[f64]) -> (usize, usize, f64, Vec<f64>) {
     (iw, ih, ks, img)
 }
 
+/// 絵を、縦横比 w:h に真ん中で切り抜き、w×h へ伸び縮みさせる（透明な所は白。--effect-under。GDR-ANIM-031 の追記）
+fn cover(src: &bmp::Image, w: usize, h: usize) -> Vec<f64> {
+    let (sw, sh) = (src.w as f64, src.h as f64);
+    let (cw, ch) = if sw / sh > w as f64 / h as f64 { ((sh * w as f64 / h as f64).round() as usize, src.h) } else { (src.w, (sw * h as f64 / w as f64).round() as usize) };
+    let (cw, ch) = (cw.clamp(1, src.w), ch.clamp(1, src.h));
+    let (x0, y0) = ((src.w - cw) / 2, (src.h - ch) / 2);
+    let mut px = Vec::with_capacity(cw * ch * 3);
+    for y in y0..y0 + ch {
+        for x in x0..x0 + cw {
+            let i = y * src.w + x;
+            px.extend(if src.opaque.as_ref().is_some_and(|o| !o[i]) { [255.0; 3] } else { src.px[i] });
+        }
+    }
+    if (cw, ch) == (w, h) { px } else { movie::resample(&px, cw, ch, w, h) }
+}
+
 /// 描いた絵を 1280 の大きさで描き直す（図形を ks 倍。砂・野火）
 fn drawn_hi(placed: &[Shape], t: &Target, avg: [f64; 3], iw: usize, ih: usize, ks: f64) -> Vec<f64> {
     let tt = fit::Target { w: iw, h: ih, px: Vec::new(), mask: vec![true; iw * ih], params: t.params.clone(), palette: Vec::new() };
@@ -2002,7 +2035,13 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
                 say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}・透明。燃え尽きた所は透明・下のものは入れない・重ね方は通常・ProRes 4444。絵は左上 ({}, {}) に {}×{}）", opts.frames().1, scr.fw, scr.fh, scr.ox, scr.oy, iw, ih);
                 return Ok(());
             }
-            let under = if name == "wildfire" { drawn_hi(placed, t, avg, iw, ih, ks) } else { (0..iw * ih * 3).map(|i| fp.ground[i % 3]).collect() };
+            let under = if let Some(path) = &o.effect_under {
+                cover(&bmp::load(path)?, iw, ih)
+            } else if name == "wildfire" {
+                drawn_hi(placed, t, avg, iw, ih, ks)
+            } else {
+                (0..iw * ih * 3).map(|i| fp.ground[i % 3]).collect()
+            };
             let fx = effect::Wildfire::new(&front, &img, under, scr, &fp, flame, wind, opts.amount, o.seed);
             let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
             say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fx.note());
@@ -2729,6 +2768,13 @@ mod tests {
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-region r.txt").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-burn 1 --effect-fire-burn 1").is_err());
         assert_eq!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-flame 1").unwrap().fire_set.num("flame"), 1.0);
+        // 下に現れる絵（GDR-ANIM-031 の追記）
+        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-under u.png").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire-away --effect-under u.png").is_ok());
+        assert!(args("a b.svg --effect-under u.png").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type sand --effect-under u.png").is_err());
+        assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type wildfire --effect-under u.png").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire-away --effect-under u.png --effect-fire-ground 101010").is_err());
         // 燃え広がる時間（GDR-ANIM-031 の追記）
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-spread 25").is_ok());
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-spread 25 --effect-len 20").is_err());
