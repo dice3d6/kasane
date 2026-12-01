@@ -705,6 +705,43 @@ pub fn write_alpha<S: Sink>(pl: &Place, fx: &dyn Fx, o: &Opts, threads: usize, o
     mov.finish()
 }
 
+/// 画面のコマ: 絵（w×h）を (ox, oy) に置き、余白を色 m で埋める（透明で書くとき。余白をぼかした絵にしない。GDR-ANIM-024）
+pub fn render_margin(scr: &crate::movie::Screen, pic: &[f64], m: [f64; 3], buf: &mut [u8]) {
+    let (fw, ox, oy, w, h) = (scr.fw, scr.ox, scr.oy, scr.w, scr.h);
+    let to = |v: f64| v.round().clamp(0.0, 255.0) as u8;
+    for (i, p) in buf.chunks_exact_mut(3).enumerate() {
+        let (x, y) = (i % fw, i / fw);
+        let c = if x >= ox && x < ox + w && y >= oy && y < oy + h {
+            let o = ((y - oy) * w + x - ox) * 3;
+            [pic[o], pic[o + 1], pic[o + 2]]
+        } else {
+            m
+        };
+        p.copy_from_slice(&c.map(to));
+    }
+}
+
+/// 透明の動画を、下のものを黒にした fx_black と白にした fx_white の 2 つから書く（砂。GDR-ANIM-024）
+pub fn write_matte<S: Sink>(pl: &Place, fx_black: &dyn Fx, fx_white: &dyn Fx, o: &Opts, threads: usize, open: impl Open<S>) -> std::io::Result<S::Out> {
+    let (n, _) = o.frames();
+    let len = pl.fw * pl.fh * 3;
+    let mut mov = open(pl.fw, pl.fh, n)?;
+    let chunk = threads.max(1) * 2;
+    let mut f = 0;
+    while f < n {
+        let ids: Vec<usize> = (f..(f + chunk).min(n)).collect();
+        let imgs: Vec<Vec<u8>> = std::thread::scope(|sc| {
+            let hs: Vec<_> = ids.iter().map(|&k| sc.spawn(move || matte(&frame(&vec![0u8; len], fx_black, k), &frame(&vec![0u8; len], fx_white, k)))).collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for im in &imgs {
+            mov.push(im)?;
+        }
+        f += ids.len();
+    }
+    mov.finish()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

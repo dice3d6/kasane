@@ -67,7 +67,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --effect-amount 倍率  量（0.1〜5。既定 1）
       --effect-len 秒  長さ（10〜60。既定 15。頭と終わりがつながる。崩す族は一度きり）。散り方は --seed で変わる
       --effect-dim 割合  背景を暗くする（0〜1。既定 0。光る族を明るい写真で見せるとき）
-      --effect-alpha  エフェクトだけを透明付きの動画で（--effect は .mov。ProRes 4444。写真は入れない。編集ソフトで写真と重ねる。散る・降る・光る族）
+      --effect-alpha  エフェクトだけを透明付きの動画で（--effect は .mov。ProRes 4444。写真は入れない。編集ソフトで写真と重ねる。散る・降る・光る族と砂。砂は崩れた所が透明）
       --effect-slide 向き[,速さ]|none  砂で絵が流れる向き（度。0 右へ・90 上へ・180 左へ・270 下へ）と速さ（絵の幅の割合毎秒。0〜0.5。既定 180,0.09。
                     none で流れない。sand・sand-away。砂の粒は、--effect-wind を付けなければ流れの向きへ飛ぶ）
       --effect-at X,Y  竜巻の足元（元の絵の座標。tornado・tornado-away・tornado-build。崩す族の既定は下の端の真ん中）
@@ -694,8 +694,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         if o.effect_color.is_some() && !inf.color {
             return Err(format!("{name} は --effect-color を使いません"));
         }
-        if o.effect_alpha && matches!(inf.family, effect::Family::Warp | effect::Family::Sweep) {
-            return Err(format!("{name} は写真ごと動かすので --effect-alpha は使えません（使えるのは散る・降る・光る族）"));
+        if o.effect_alpha && (inf.family == effect::Family::Warp || inf.family == effect::Family::Sweep && !name.starts_with("sand")) {
+            return Err(format!("{name} は写真ごと動かすので --effect-alpha は使えません（使えるのは散る・降る・光る族と砂）"));
         }
         if o.effect_at.is_some() && !effect::uses_at(name) {
             return Err(format!("{name} は --effect-at を使いません（竜巻の足元。tornado・tornado-away・tornado-build）"));
@@ -1399,10 +1399,6 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
     if inf.family == effect::Family::Sweep {
         let photo = photo0();
         let opts = effect::Opts { wind: 180.0, amount: 1.0, len: o.effect_len.unwrap_or(15.0), seed: o.seed, dim: 0.0 };
-        if placed.is_empty() {
-            say!("エフェクト: 図形がないので、動画は書きません");
-            return Ok(());
-        }
         let (scr, pl, region) = effect::sweep_place(w, h, o.aspect);
         let base = scr.render(&photo);
         // 砂（GDR-ANIM-023）: 写真が 1 点から砂になって崩れ、描いた絵（sand）か地（sand-away）が現れる。長い辺 1280 で描く
@@ -1433,11 +1429,36 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
                 (0..iw * ih * 3).map(|i| c[i % 3]).collect()
             };
             let glow = (name == "sand").then(|| o.effect_color.as_ref().map_or([255.0, 150.0, 60.0], |c| c[0]));
-            let fx = effect::Sand::new(&img, under, iw, ih, scr, g, glow, (sdir, sspd * iw as f64), &opts);
-            let extra = if o.effect_dim.is_some() { "・使わない指定: --effect-dim" } else { "" };
+            let slide = (sdir, sspd * iw as f64);
+            let mut unused = Vec::new();
+            if o.effect_dim.is_some() {
+                unused.push("--effect-dim");
+            }
+            // 透明（GDR-ANIM-024）: 下のものを黒と白にした 2 つの砂の差から透明を求める（下のものは入れない）
+            if o.effect_alpha {
+                if name == "sand-away" && o.effect_color.is_some() {
+                    unused.push("--effect-color");
+                }
+                let mk = |c: f64| effect::Sand::new(&img, vec![c; iw * ih * 3], iw, ih, scr, g, glow, slide, &opts).with_margin([c; 3]);
+                let (fb, fwh) = (mk(0.0), mk(255.0));
+                let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
+                say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fb.note());
+                effect::write_matte(&pl, &fb, &fwh, &opts, o.threads, movie::open_alpha(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+                say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}・透明。崩れた所は透明・下のものは入れない・ProRes 4444。絵は左上 ({}, {}) に {}×{}）", opts.frames().1, scr.fw, scr.fh, scr.ox, scr.oy, iw, ih);
+                if sspd > 0.0 {
+                    say!("  絵が流れるので、編集ソフトで下に置いた絵とは崩れた後の位置がずれます（同じ絵にするなら --effect-slide none）");
+                }
+                return Ok(());
+            }
+            let fx = effect::Sand::new(&img, under, iw, ih, scr, g, glow, slide, &opts);
+            let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
             say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fx.note());
             effect::write(&base, &pl, &fx, &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
             say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}）", opts.frames().1, scr.fw, scr.fh);
+            return Ok(());
+        }
+        if placed.is_empty() {
+            say!("エフェクト: 竜巻で動かす図形がないので、動画は書きません");
             return Ok(());
         }
         let g = o.effect_at.map_or((0.5 * w as f64, 0.95 * h as f64), |(x, y)| (x * k, y * k));
@@ -1878,6 +1899,8 @@ mod tests {
         assert!(args("a b.svg --effect e.mov").is_err());
         assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type ripple").is_err());
         assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type tornado-away").is_err());
+        assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type sand").is_ok());
+        assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type sand-away --effect-slide none").is_ok());
         assert!(args("a b.svg --effect-alpha").is_err());
         // 砂の流れ（GDR-ANIM-023）
         assert_eq!(args("a b.svg --effect e.mp4 --effect-type sand --effect-slide none").unwrap().effect_slide, Some((0.0, 0.0)));

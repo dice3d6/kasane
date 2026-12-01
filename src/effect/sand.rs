@@ -38,6 +38,8 @@ pub struct Sand<'a> {
     front: f64,
     u: f64,
     seed: u64,
+    /// 余白をこの色で埋める（透明で書くとき。なければぼかした絵。GDR-ANIM-024）
+    margin: Option<[f64; 3]>,
 }
 
 impl<'a> Sand<'a> {
@@ -79,7 +81,13 @@ impl<'a> Sand<'a> {
         let mut grains: Vec<(f64, u32)> = (0..ww * wh).filter(|&i| seen(i) && rnd(o.seed, i as u64, 402) < keep).map(|i| (tc[i] + 0.15 * rnd(o.seed, i as u64, 407), i as u32)).collect();
         grains.sort_by(|a, b| a.0.total_cmp(&b.0));
         let tw = o.wind.to_radians();
-        Sand { photo, under, w, h, scr, wx0, wy0, ww, wh, vel, tc, grains, glow, dir: (tw.cos(), -tw.sin()), front, u, seed: o.seed }
+        Sand { photo, under, w, h, scr, wx0, wy0, ww, wh, vel, tc, grains, glow, dir: (tw.cos(), -tw.sin()), front, u, seed: o.seed, margin: None }
+    }
+
+    /// 余白を色 c で埋める（透明で書くとき。GDR-ANIM-024）
+    pub fn with_margin(mut self, c: [f64; 3]) -> Self {
+        self.margin = Some(c);
+        self
     }
 
     /// 絵の座標 x（はみ出してよい）が、絵のどの列か（隣の絵は裏返す。行も同じ）
@@ -142,8 +150,11 @@ impl<'a> Sand<'a> {
 
 impl Fx for Sand<'_> {
     fn draw(&self, buf: &mut [u8], t: f64) {
-        let img = self.scr.render(&self.picture(t));
-        buf.copy_from_slice(&img);
+        let pic = self.picture(t);
+        match self.margin {
+            None => buf.copy_from_slice(&self.scr.render(&pic)),
+            Some(m) => super::render_margin(&self.scr, &pic, m, buf),
+        }
         // 粒（元の試作の動き）: 風の向きへ加速しながら飛び、いったん上がってから落ち、揺れる。3 → 2 → 1 画素の四角。余白へも出る。流れと一緒に動く
         let (fw, fh) = (self.scr.fw, self.scr.fh);
         let (ox, oy) = (self.scr.ox as f64, self.scr.oy as f64);
@@ -217,6 +228,49 @@ mod tests {
             v.draw(&mut b, (n - 1) as f64 / 30.0);
             assert!(b == scr.render(&under));
             assert_eq!((Sand::fold(w as i64, w), Sand::fold(-1, w), Sand::fold(2 * w as i64, w)), (w - 1, 0, 0));
+        }
+    }
+
+    #[test]
+    fn alpha_matches() {
+        // 透明（GDR-ANIM-024）: 下のものを黒・白にした 2 つの差から求めた透明のコマを、下のものに重ねると付けないときと合う
+        let (w, h) = (64, 40);
+        let photo: Vec<f64> = (0..w * h * 3).map(|i| ((i * 37) % 251) as f64).collect();
+        let under: Vec<f64> = (0..w * h * 3).map(|i| ((i * 11) % 200 + 30) as f64).collect();
+        let scr = Screen::new(w, h, Some((16, 9)));
+        let o = Opts { len: 10.0, ..Opts::default() };
+        let glow = Some([255.0, 150.0, 60.0]);
+        // 流れると下のものも一緒に流れるので、比べやすいよう流れなしで（流れの端数の混ぜも下のものについて 1 次）
+        let mk = |u: Vec<f64>| Sand::new(&photo, u, w, h, scr, (30.0, 20.0), glow, (180.0, 0.0), &o);
+        let (fx, fb, fw) = (mk(under.clone()), mk(vec![0.0; w * h * 3]).with_margin([0.0; 3]), mk(vec![255.0; w * h * 3]).with_margin([255.0; 3]));
+        let len = scr.fw * scr.fh * 3;
+        for f in [0usize, 90, 150, 299] {
+            let (mut a, mut b, mut c) = (vec![0u8; len], vec![0u8; len], vec![0u8; len]);
+            fx.draw(&mut a, f as f64 / 30.0);
+            fb.draw(&mut b, f as f64 / 30.0);
+            fw.draw(&mut c, f as f64 / 30.0);
+            let m = super::super::matte(&b, &c);
+            let mut worst = 0;
+            let mut opaque = 0;
+            for y in 0..h {
+                for x in 0..w {
+                    let i = (y + scr.oy) * scr.fw + x + scr.ox;
+                    let p = &m[i * 4..i * 4 + 4];
+                    opaque += (p[3] == 255) as usize;
+                    for k in 0..3 {
+                        let v = (p[k] as f64 * p[3] as f64 / 255.0 + under[(y * w + x) * 3 + k] * (1.0 - p[3] as f64 / 255.0)).round() as i32;
+                        worst = worst.max((v - a[i * 3 + k] as i32).abs());
+                    }
+                }
+            }
+            assert!(worst <= 3, "frame {f}: {worst}");
+            // 始めは全部不透明（写真）・終わりは全部透明
+            if f == 0 {
+                assert_eq!(opaque, w * h);
+            }
+            if f == 299 {
+                assert!(m.chunks(4).all(|p| p[3] == 0));
+            }
         }
     }
 }
