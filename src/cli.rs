@@ -1,7 +1,7 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
 
 use crate::effect::Fx as _;
-use crate::{anim, bmp, camera, effect, fit, hype, layers, mask, morph, movie, opts, palette, parts, prep, quiz};
+use crate::{anim, audio, bmp, camera, effect, fit, hype, layers, mask, morph, movie, opts, palette, parts, prep, quiz};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -46,6 +46,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --parts-reverse  部品箱の動画を逆向きに: 写真 → 集まる → 雪崩で部品が箱へ戻る → キャンバス（文言なし。雪崩が既定）
       --parts-avalanche  部品箱の動画で、大の箱の後に残りの部品をまとめ、中・小・極小の 3 つの雪崩を重ねて運ぶ
                     （--parts-quiz・--parts-texts quiz のときは既定。--no-parts-avalanche で雪崩なし）
+      --parts-music FILE  部品箱の動画に曲を差し込む（始まり・音量・フェード・ループは --parts-music-*。終わりの節）
       --parts-hype   部品箱の動画に刺激の演出（ポップ・揺れ・溜め・メーター・札・正解前の集中線・閃光と紙吹雪。値は --parts-hype-*。終わりの節）
       --no-parts-burst  部品箱の動画の終わりで図形をはじけさせず、その場で薄れて写真へ（時刻は同じ。--parts-burst ではじける。既定）
       --quiz-from lines|shapes  クイズの始まり方（lines: 線画が描かれてから色が重なる ／ shapes: 既定）
@@ -140,6 +141,11 @@ struct Opt {
     /// 刺激の演出（GDR-ANIM-028）: --parts-hype と、--parts-hype-* の値
     hype: bool,
     hype_set: opts::Set,
+    /// 差し込む曲（GDR-IO-017）: ファイル・ループ・--parts-music-* と --parts-audio-* の値
+    music: Option<String>,
+    music_loop: bool,
+    music_set: opts::Set,
+    audio_set: opts::Set,
     /// エフェクトの動画（GDR-ANIM-017）: 出力・種類・範囲・色・共通の指定
     effect: Option<String>,
     effect_type: Option<String>,
@@ -337,6 +343,10 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         parts_quiz: false,
         hype: false,
         hype_set: hype::defaults(),
+        music: None,
+        music_loop: false,
+        music_set: opts::Set::new(audio::MUSIC_PREFIX, audio::MUSIC_SPECS),
+        audio_set: opts::Set::new(audio::AUDIO_PREFIX, audio::AUDIO_SPECS),
         effect: None,
         effect_type: None,
         effect_region: None,
@@ -424,6 +434,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "--parts-reverse" => o.parts_reverse = true,
             "--parts-quiz" => o.parts_quiz = true,
             "--parts-hype" => o.hype = true,
+            "--parts-music" => o.music = Some(it.next().ok_or("--parts-music に値がありません")?),
+            "--parts-music-loop" => o.music_loop = true,
             "--effect-alpha" => o.effect_alpha = true,
             "--effect" => o.effect = Some(it.next().ok_or("--effect に値がありません")?),
             "--effect-type" => o.effect_type = Some(it.next().ok_or("--effect-type に値がありません")?),
@@ -546,6 +558,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "--layers" => o.layers = Some(it.next().ok_or("--layers に値がありません")?),
             "--preview" => o.preview = Some(it.next().ok_or("--preview に値がありません")?),
             s if o.hype_set.take(s, &mut it)? => {}
+            s if o.music_set.take(s, &mut it)? => {}
+            s if o.audio_set.take(s, &mut it)? => {}
             s if s.starts_with('-') && s.len() > 1 => {
                 let hint = if s.starts_with("--shape") { "（図形の種類は --shape、数は -n / --shapes）" } else { "" };
                 return Err(format!("知らないオプション: {s}{hint}"));
@@ -787,6 +801,38 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     {
         return Err(format!("{k} は --parts-hype と一緒に使います"));
     }
+    // 差し込む曲（GDR-IO-017）
+    if o.music.is_some() && o.parts.is_none() {
+        return Err("--parts-music は --parts と一緒に使います".into());
+    }
+    if let Some(k) = o.music_set.given().or(o.music_loop.then(|| "--parts-music-loop".to_string()))
+        && o.music.is_none()
+    {
+        return Err(format!("{k} は --parts-music と一緒に使います"));
+    }
+    if !o.music_loop {
+        for k in ["loop-end", "loop-xfade", "loop-xfade-curve"] {
+            if o.music_set.is_given(k) {
+                return Err(format!("--parts-music-{k} は --parts-music-loop と一緒に使います"));
+            }
+        }
+    }
+    if let Some(k) = o.audio_set.given()
+        && o.music.is_none()
+    {
+        return Err(format!("{k} は --parts-music と一緒に使います"));
+    }
+    if o.audio_set.str("limiter") != "lookahead" {
+        for k in ["lookahead", "release"] {
+            if o.audio_set.is_given(k) {
+                return Err(format!("--parts-audio-{k} は --parts-audio-limiter lookahead のときだけ使えます"));
+            }
+        }
+    }
+    let le = o.music_set.num("loop-end");
+    if !le.is_nan() && le <= o.music_set.num("start") {
+        return Err("--parts-music-loop-end は --parts-music-start より後にします".into());
+    }
     if o.hype && o.parts_reverse {
         return Err("--parts-hype は --parts-reverse とは一緒に使えません（逆向きの型は完成へ向かう流れがなく、メーター・溜めが成り立たない）".into());
     }
@@ -863,7 +909,12 @@ fn quiz_words(v: &str) -> Result<[String; 3], String> {
 
 /// 使い方の文（表から読むオプションの節を足す。GDR-ANIM-028）
 fn usage() -> String {
-    format!("{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}", hype::defaults().usage())
+    let music = opts::Set::new(audio::MUSIC_PREFIX, audio::MUSIC_SPECS).usage();
+    let au = opts::Set::new(audio::AUDIO_PREFIX, audio::AUDIO_SPECS).usage();
+    format!(
+        "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}",
+        hype::defaults().usage()
+    )
 }
 
 /// 引数（コマンドの名前を除く）で kasane を走らせる。戻り値は終了コード（0 成功・1 失敗・2 使い方の誤り）と、
@@ -1029,7 +1080,63 @@ struct Common<'a> {
     searches: usize,
 }
 
+/// 差し込む曲を、描き始める前に確かめる（読めるか・使う所が曲の中か・書き手が音の設定を受け付けるか。GDR-IO-017）
+fn check_music(o: &Opt) -> Result<(), String> {
+    let Some(path) = &o.music else { return Ok(()) };
+    let dur = crate::platform::audio_duration(path)?;
+    let m = audio::music(&o.music_set, o.music_loop);
+    if m.start >= dur {
+        return Err(format!("--parts-music-start {} は曲の長さ {dur:.2} 秒より前にします", m.start));
+    }
+    if let Some(le) = m.loop_end
+        && le > dur + 1e-6
+    {
+        return Err(format!("--parts-music-loop-end {le} は曲の長さ {dur:.2} 秒以下にします"));
+    }
+    if m.looped && m.loop_end.unwrap_or(dur) - m.start < 2.0 * m.xfade {
+        return Err(format!("ループする区間（{:.2} 秒）が、継ぎ目のクロスフェードの 2 倍（{:.2} 秒）より短いです", m.loop_end.unwrap_or(dur) - m.start, 2.0 * m.xfade));
+    }
+    let (fmt, br, _) = audio::common(&o.audio_set);
+    // 書き手が音の設定で書けるか、小さな動画に無音を実際に書いて確かめる（canApply だけでは、AAC で書けない
+    // ビットレートの組を描いた後まで見逃す）
+    let probe = std::env::temp_dir().join(format!("kasane-audio-probe-{}.mp4", std::process::id()));
+    let r = (|| {
+        let mut m = crate::platform::Mp4::open(&probe.to_string_lossy(), 64, 64, 30, 100_000, false, Some((fmt.rate, fmt.ch, br)))?;
+        m.push_audio(&vec![0.0f32; fmt.rate as usize * fmt.ch / 10])?;
+        m.end_audio()?;
+        m.push(&vec![0u8; 64 * 64 * 3])?;
+        m.finish()
+    })();
+    let _ = std::fs::remove_file(&probe);
+    r.map_err(|e| format!("音の設定（AAC・{} Hz・{} ch・{} kbps）で書けません: {e}", fmt.rate, fmt.ch, br / 1000))
+}
+
+/// 部品箱の動画に入れる音を作る関数（コマの数を受け取る。GDR-IO-017）
+fn music_fn(o: &Opt) -> Option<movie::AudioFn<'_>> {
+    let path = o.music.as_ref()?;
+    let m = audio::music(&o.music_set, o.music_loop);
+    let (fmt, br, lim) = audio::common(&o.audio_set);
+    Some(Box::new(move |total: usize| {
+        let n = total * fmt.rate as usize / 30;
+        let len = n as f64 / fmt.rate as f64;
+        let dur = crate::platform::audio_duration(path)?;
+        let play = len - m.delay;
+        if play <= 0.0 {
+            eprintln!("--parts-music-delay {} は動画の長さ {len:.1} 秒より後なので、曲は鳴りません", m.delay);
+        }
+        let (st, ln) = audio::read_range(&m, dur, play.max(0.0));
+        let src = if ln > 0.0 { crate::platform::audio_read(path, st, ln, fmt.rate, fmt.ch)? } else { Vec::new() };
+        let (mut buf, short) = audio::music_track(&src, fmt, &m, n);
+        if short {
+            eprintln!("曲（{dur:.1} 秒）が動画より先に終わります。その後は無音です（繰り返すなら --parts-music-loop）");
+        }
+        audio::limit(&mut buf, fmt, lim);
+        Ok((fmt, br, buf))
+    }))
+}
+
 fn run(o: &Opt) -> Result<(), String> {
+    check_music(o)?;
     let mut src = bmp::load(&o.input)?;
     if src.opaque.is_some() {
         if o.morph.is_some() {
@@ -1420,7 +1527,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         });
         let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
         let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), hype: o.hype.then(|| hype::Hype::from(&o.hype_set)), title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) } };
-        let scenes = parts::write(&inp, movie::open(mp4))?.1;
+        let scenes = parts::write(&inp, movie::open_with_audio(mp4, music_fn(o)))?.1;
         let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
         let txt = format!("{}.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4));
         write_file(&txt, &format!("始まり（秒）\t終わり（秒）\t場面\n{table}"))?;
@@ -2009,6 +2116,7 @@ mod tests {
             .map(|x| {
                 let v = match &x.ty {
                     opts::Ty::Num(_, _, d) => d.to_string(),
+                    opts::Ty::NumOr(..) => unreachable!(),
                     opts::Ty::Choice(_, d) | opts::Ty::Text(d) | opts::Ty::Color(d) | opts::Ty::Colors(d) | opts::Ty::List(_, d) => d.replace(' ', "\u{1}"),
                 };
                 format!(" {}{} {v}", hype::PREFIX, x.name)
@@ -2018,6 +2126,27 @@ mod tests {
         let o = parse_args(&mut it).unwrap();
         assert_eq!(hype::Hype::from(&o.hype_set), d);
         assert!(usage().contains("--parts-hype-confetti-wind"));
+        // 差し込む曲（GDR-IO-017）: --parts が要る・*-* は --parts-music が要る・ループの値はループが要る・抑えの組み合わせ
+        let pm = "a b.svg -n 2000 --parts p.mp4";
+        assert!(args("a b.svg --parts-music m.wav").unwrap_err().contains("--parts と一緒"));
+        assert!(args(&format!("{pm} --parts-music-volume 0.5")).unwrap_err().contains("--parts-music と一緒"));
+        assert!(args(&format!("{pm} --parts-music-loop")).unwrap_err().contains("--parts-music と一緒"));
+        assert!(args(&format!("{pm} --parts-audio-limit 0.8")).unwrap_err().contains("--parts-music と一緒"));
+        assert!(args(&format!("{pm} --parts-music m.wav --parts-music-loop-end 9")).unwrap_err().contains("--parts-music-loop と一緒"));
+        assert!(args(&format!("{pm} --parts-music m.wav --parts-audio-limiter soft --parts-audio-release 0.3")).unwrap_err().contains("lookahead のときだけ"));
+        assert!(args(&format!("{pm} --parts-music m.wav --parts-music-loop --parts-music-start 5 --parts-music-loop-end 4")).unwrap_err().contains("より後"));
+        assert!(args(&format!("{pm} --parts-music m.wav --parts-music-volume 3")).is_err());
+        assert!(args(&format!("{pm} --parts-music m.wav --parts-audio-rate 22050")).is_err());
+        assert!(args(&format!("{pm} --parts-reverse --parts-music m.wav --parts-music-loop --parts-audio-limiter clip")).is_ok());
+        // 既定の値を書いても、書かないのと同じ設定（fade-in は start で既定が変わる）
+        let mu = |s: &str| { let o = args(&format!("{pm} --parts-music m.wav {s}")).unwrap(); (audio::music(&o.music_set, o.music_loop), audio::common(&o.audio_set)) };
+        let d = mu("");
+        assert_eq!(mu("--parts-music-start 0 --parts-music-volume 1 --parts-music-fade-in 0 --parts-music-fade-out 2 --parts-music-fade-curve sine --parts-music-delay 0 --parts-audio-rate 48000 --parts-audio-channels 2 --parts-audio-bitrate 192 --parts-audio-limiter lookahead --parts-audio-limit 0.9 --parts-audio-lookahead 0.005 --parts-audio-release 0.2"), d);
+        assert_eq!((d.0.fade_in, mu("--parts-music-start 3").0.fade_in, mu("--parts-music-start 3 --parts-music-fade-in 1").0.fade_in), (0.0, 0.3, 1.0));
+        let lp = mu("--parts-music-loop");
+        assert!(lp.0.looped && lp.0.loop_end.is_none() && lp.0.xfade == 0.5 && lp.0.xfade_sine);
+        assert_eq!(d.1, (audio::Fmt { rate: 48000, ch: 2 }, 192_000, audio::Limiter::Lookahead { limit: 0.9, look: 0.005, release: 0.2 }));
+        assert!(usage().contains("--parts-music-loop-xfade-curve") && usage().contains("--parts-audio-release"));
         let hide = |s: &str| hides_last_text(&args(s).unwrap());
         assert!(hide("a b.svg -n 2000 --parts p.mp4 --parts-quiz --parts-texts a,b,c,d,e,f,g"));
         assert!(!hide("a b.svg -n 2000 --parts p.mp4 --parts-quiz --parts-texts a,b,c,d,e,f,"));

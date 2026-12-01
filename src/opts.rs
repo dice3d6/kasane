@@ -5,6 +5,8 @@
 pub enum Ty {
     /// 数（下限・上限・既定）
     Num(f64, f64, f64),
+    /// 数（下限・上限）。既定は場合で決まる（説明の語）。付けなければ値は NaN
+    NumOr(f64, f64, &'static str),
     /// 決まった語のどれか（語・既定）
     Choice(&'static [&'static str], &'static str),
     /// 文字（既定。空も書ける）
@@ -53,7 +55,7 @@ pub fn color(v: &str) -> Option<[f64; 3]> {
 fn parse(prefix: &str, s: &Spec, v: &str) -> Result<Val, String> {
     let k = format!("{prefix}{}", s.name);
     match &s.ty {
-        Ty::Num(lo, hi, _) => {
+        Ty::Num(lo, hi, _) | Ty::NumOr(lo, hi, _) => {
             let x: f64 = v.trim().parse().map_err(|_| format!("{k} の値が読めません: {v}"))?;
             if !x.is_finite() || x < *lo || x > *hi {
                 return Err(format!("{k} は {}〜{} です: {v}", fmt(*lo), fmt(*hi)));
@@ -91,6 +93,7 @@ fn parse(prefix: &str, s: &Spec, v: &str) -> Result<Val, String> {
 fn default(s: &Spec) -> Val {
     match &s.ty {
         Ty::Num(_, _, d) => Val::Num(*d),
+        Ty::NumOr(..) => Val::Num(f64::NAN),
         Ty::Choice(_, d) | Ty::Text(d) => Val::Str(d.to_string()),
         Ty::Color(d) => Val::Colors(vec![color(d).expect("表の既定の色")]),
         Ty::Colors(d) => Val::Colors(if d.is_empty() { Vec::new() } else { d.split(',').map(|w| color(w).expect("表の既定の色")).collect() }),
@@ -111,7 +114,11 @@ impl std::fmt::Debug for Set {
 /// 値と、指定したかどうかで比べる（表は同じもの）
 impl PartialEq for Set {
     fn eq(&self, o: &Set) -> bool {
-        self.prefix == o.prefix && self.vals == o.vals && self.given == o.given
+        let same = |a: &Val, b: &Val| match (a, b) {
+            (Val::Num(x), Val::Num(y)) => x.to_bits() == y.to_bits(),
+            _ => a == b,
+        };
+        self.prefix == o.prefix && self.vals.len() == o.vals.len() && self.vals.iter().zip(&o.vals).all(|(a, b)| same(a, b)) && self.given == o.given
     }
 }
 
@@ -136,6 +143,11 @@ impl Set {
     /// どれかを指定したか（指定したオプションの名前）
     pub fn given(&self) -> Option<String> {
         self.given.iter().position(|&g| g).map(|i| format!("{}{}", self.prefix, self.specs[i].name))
+    }
+
+    /// その名前を指定したか
+    pub fn is_given(&self, name: &str) -> bool {
+        self.given[self.specs.iter().position(|s| s.name == name).unwrap_or_else(|| panic!("表にないオプション: {name}"))]
     }
 
     fn get(&self, name: &str) -> &Val {
@@ -182,6 +194,7 @@ impl Set {
             .map(|s| {
                 let (val, def) = match &s.ty {
                     Ty::Num(lo, hi, d) => (format!("{}〜{}", fmt(*lo), fmt(*hi)), fmt(*d)),
+                    Ty::NumOr(lo, hi, d) => (format!("{}〜{}", fmt(*lo), fmt(*hi)), d.to_string()),
                     Ty::Choice(ws, d) => (ws.join("|"), d.to_string()),
                     Ty::Text(d) => ("文字".into(), format!("「{d}」")),
                     Ty::Color(d) => ("rrggbb".into(), d.to_string()),

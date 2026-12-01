@@ -7,7 +7,11 @@ mod sys {
     unsafe extern "C" {
         pub fn kp_image_load(bytes: *const u8, len: usize, w: *mut usize, h: *mut usize) -> *mut u8;
         pub fn kp_free(p: *mut c_void);
-        pub fn kp_video_open(path: *const std::ffi::c_char, w: usize, h: usize, fps: i32, bitrate: usize, mode: i32) -> *mut c_void;
+        pub fn kp_video_open(path: *const std::ffi::c_char, w: usize, h: usize, fps: i32, bitrate: usize, mode: i32, arate: i32, ach: i32, abitrate: usize) -> *mut c_void;
+        pub fn kp_video_push_audio(e: *mut c_void, p: *const f32, frames: usize) -> i32;
+        pub fn kp_video_end_audio(e: *mut c_void) -> i32;
+        pub fn kp_audio_duration(path: *const std::ffi::c_char, err: *mut *mut std::ffi::c_char) -> f64;
+        pub fn kp_audio_read(path: *const std::ffi::c_char, start: f64, len: f64, rate: i32, ch: i32, frames: *mut usize, err: *mut *mut std::ffi::c_char) -> *mut f32;
         pub fn kp_video_push(e: *mut c_void, rgb: *const u8) -> i32;
         pub fn kp_video_close(e: *mut c_void, cancel: i32, err: *mut *mut std::ffi::c_char) -> i32;
         pub fn kp_video_error(e: *mut c_void) -> *mut std::ffi::c_char;
@@ -66,22 +70,66 @@ pub fn text_render(_spec: &str, _w: usize, _h: usize) -> Result<Vec<[u8; 4]>, St
     Err("文字の絵はこの OS では作れません（macOS か iOS が要ります）".into())
 }
 
+/// 音のファイルの長さ（秒。GDR-IO-017）
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub fn audio_duration(path: &str) -> Result<f64, String> {
+    let c = std::ffi::CString::new(path).map_err(|_| format!("{path}: 名前に NUL があります"))?;
+    let mut err = std::ptr::null_mut();
+    // SAFETY: 誤りの文は malloc で返り、ここで放す
+    let d = unsafe { sys::kp_audio_duration(c.as_ptr(), &mut err) };
+    let e = unsafe { sys::take(err) };
+    if d > 0.0 { Ok(d) } else { Err(e.unwrap_or_else(|| format!("{path}: 音として読めません"))) }
+}
+
+/// 音のファイルの start 秒から len 秒を、rate Hz・ch ch の f32（左右を交互）に読む（GDR-IO-017）
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub fn audio_read(path: &str, start: f64, len: f64, rate: u32, ch: usize) -> Result<Vec<f32>, String> {
+    let c = std::ffi::CString::new(path).map_err(|_| format!("{path}: 名前に NUL があります"))?;
+    let (mut frames, mut err) = (0usize, std::ptr::null_mut());
+    // SAFETY: 戻りは frames*ch 個の f32 の malloc の領域で、写した後に放す。誤りの文も放す
+    unsafe {
+        let p = sys::kp_audio_read(c.as_ptr(), start, len, rate as i32, ch as i32, &mut frames, &mut err);
+        let e = sys::take(err);
+        if p.is_null() {
+            return Err(e.unwrap_or_else(|| format!("{path}: 音を読めません")));
+        }
+        let v = std::slice::from_raw_parts(p, frames * ch).to_vec();
+        sys::kp_free(p.cast());
+        Ok(v)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub fn audio_duration(_path: &str) -> Result<f64, String> {
+    Err("音はこの OS では読めません（macOS か iOS が要ります）".into())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub fn audio_read(_path: &str, _start: f64, _len: f64, _rate: u32, _ch: usize) -> Result<Vec<f32>, String> {
+    Err("音はこの OS では読めません（macOS か iOS が要ります）".into())
+}
+
 /// MP4 の書き手（GDR-IO-013）。finish せずに放すと書くのをやめる
 pub struct Mp4 {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     h: *mut std::ffi::c_void,
     len: usize,
+    /// 音の ch の数（音なしは 1）
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    ch: usize,
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 impl Mp4 {
     /// path に w×h・fps コマ毎秒・bitrate ビット毎秒の H.264 の MP4 で書き始める。
     /// alpha なら ProRes 4444 の QuickTime（コマは RGBA・straight。GDR-IO-016）
-    pub fn open(path: &str, w: usize, h: usize, fps: i32, bitrate: usize, alpha: bool) -> Result<Mp4, String> {
+    /// audio は音の入力（周波数・ch の数・ビットレート（ビット毎秒）。GDR-IO-017）。None なら音なし（今までと同じ設定）
+    pub fn open(path: &str, w: usize, h: usize, fps: i32, bitrate: usize, alpha: bool, audio: Option<(u32, usize, usize)>) -> Result<Mp4, String> {
         let c = std::ffi::CString::new(path).map_err(|_| format!("{path}: 名前に NUL があります"))?;
         let mode = i32::from(alpha);
+        let (ar, ac, ab) = audio.map_or((0, 0, 0), |(r, c, b)| (r as i32, c as i32, b));
         // SAFETY: c は呼び出しの間だけ生きていればよい。戻りは必ず放す（Drop）
-        let m = Mp4 { h: unsafe { sys::kp_video_open(c.as_ptr(), w, h, fps, bitrate, mode) }, len: w * h * if alpha { 4 } else { 3 } };
+        let m = Mp4 { h: unsafe { sys::kp_video_open(c.as_ptr(), w, h, fps, bitrate, mode, ar, ac, ab) }, len: w * h * if alpha { 4 } else { 3 }, ch: ac.max(1) as usize };
         match unsafe { sys::take(sys::kp_video_error(m.h)) } {
             Some(e) => Err(e),
             None => Ok(m),
@@ -96,6 +144,26 @@ impl Mp4 {
             Ok(())
         } else {
             Err(unsafe { sys::take(sys::kp_video_error(self.h)) }.unwrap_or_else(|| "コマを足せません".into()))
+        }
+    }
+
+    /// 音を足す（ch の数ぶん交互の f32。GDR-IO-017）
+    pub fn push_audio(&mut self, pcm: &[f32]) -> Result<(), String> {
+        // SAFETY: pcm は frames*ch 個の f32
+        if unsafe { sys::kp_video_push_audio(self.h, pcm.as_ptr(), pcm.len() / self.ch) } == 1 {
+            Ok(())
+        } else {
+            Err(unsafe { sys::take(sys::kp_video_error(self.h)) }.unwrap_or_else(|| "音を足せません".into()))
+        }
+    }
+
+    /// 音を全部渡し終えた（GDR-IO-017）
+    pub fn end_audio(&mut self) -> Result<(), String> {
+        // SAFETY: open で得た書き手
+        if unsafe { sys::kp_video_end_audio(self.h) } == 1 {
+            Ok(())
+        } else {
+            Err(unsafe { sys::take(sys::kp_video_error(self.h)) }.unwrap_or_else(|| "音を足せません".into()))
         }
     }
 
@@ -126,10 +194,16 @@ impl Drop for Mp4 {
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 impl Mp4 {
-    pub fn open(_path: &str, _w: usize, _h: usize, _fps: i32, _bitrate: usize, _alpha: bool) -> Result<Mp4, String> {
+    pub fn open(_path: &str, _w: usize, _h: usize, _fps: i32, _bitrate: usize, _alpha: bool, _audio: Option<(u32, usize, usize)>) -> Result<Mp4, String> {
         Err("動画はこの OS では書けません（macOS か iOS が要ります）".into())
     }
     pub fn push(&mut self, _rgb: &[u8]) -> Result<(), String> {
+        unreachable!()
+    }
+    pub fn push_audio(&mut self, _pcm: &[f32]) -> Result<(), String> {
+        unreachable!()
+    }
+    pub fn end_audio(&mut self) -> Result<(), String> {
         unreachable!()
     }
     pub fn finish(self) -> Result<(), String> {

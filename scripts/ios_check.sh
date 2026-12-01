@@ -1,7 +1,8 @@
 #!/bin/zsh
 # iOS 向けに作れること・動くことを確かめる（GDR-DEV-003）。
 # Rust のライブラリ（staticlib）と Swift の層を iOS シミュレータ向けに作ってつなぎ、起動中のシミュレータで kasane を走らせる。
-# 使い方: scripts/ios_check.sh 入力の絵 出力の場所（例: /tmp/ios）  … 起動中のシミュレータが要る（xcrun simctl boot …）
+# 使い方: scripts/ios_check.sh 入力の絵 出力の場所（例: /tmp/ios） [足す引数…]  … 起動中のシミュレータが要る（xcrun simctl boot …）
+# 足す引数は kasane にそのまま渡す（例: --parts-music 曲.wav。ファイルは出力の場所に写して渡す）
 set -e
 cd ${0:A:h}/..
 IN=${1:?入力の絵}; OUT=${2:?出力の場所}
@@ -24,4 +25,4 @@ xcrun --sdk iphonesimulator clang -target arm64-apple-ios15.0-simulator -Iplatfo
   -L$SDK/usr/lib/swift -L$TC/lib/swift/iphonesimulator -framework Foundation -framework CoreGraphics -framework ImageIO -framework CoreText \
   -framework AVFoundation -framework CoreMedia -framework CoreVideo -o $OUT/kasane_sim
 cp $IN $OUT/in.${IN:e}
-xcrun simctl spawn booted $OUT/kasane_sim $OUT/in.${IN:e} $OUT/out.svg --style mosaic -n 150 --parts $OUT/parts.mp4 --parts-texts quiz --aspect 16:9 --title "何の絵でしょう？|当ててみて"
+xcrun simctl spawn booted $OUT/kasane_sim $OUT/in.${IN:e} $OUT/out.svg --style mosaic -n 150 --parts $OUT/parts.mp4 --parts-texts quiz --aspect 16:9 --title "何の絵でしょう？|当ててみて" "${@:3}"

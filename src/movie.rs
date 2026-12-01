@@ -53,7 +53,7 @@ pub fn bitrate(w: usize, h: usize) -> usize {
 /// 動画のファイルの出口: ふだんは MP4（出力と同じ場所の一時の名前に書き、成功で名前を替える）、
 /// `KASANE_RAW_MOV=1` なら出力の名前に `.raw.mov` を足した所に圧縮しない `.mov`
 pub enum Video {
-    Mp4 { enc: crate::platform::Mp4, tmp: TempFile, dest: String },
+    Mp4 { enc: crate::platform::Mp4, tmp: TempFile, dest: String, audio: Option<Pcm> },
     Raw(MovWriter<std::io::BufWriter<std::fs::File>>),
 }
 
@@ -63,24 +63,50 @@ fn err(e: String) -> std::io::Error {
 
 /// 出力 mp4 への出口を開く関数
 pub fn open(mp4: &str) -> impl Open<Video> + '_ {
-    open_as(mp4, false)
+    open_as(mp4, false, None)
+}
+
+/// 動画に入れる音（GDR-IO-017）: 全部の音の列・形式・渡した標本の数
+pub struct Pcm {
+    data: Vec<f32>,
+    fmt: crate::audio::Fmt,
+    pos: usize,
+}
+
+/// 音の作り方: コマの数を受け取り、音の形式・AAC のビットレート（ビット毎秒）と、動画の長さぶんの音の列を返す
+pub type AudioFn<'a> = Box<dyn FnOnce(usize) -> Result<(crate::audio::Fmt, usize, Vec<f32>), String> + 'a>;
+
+/// 音付きの出力 mp4 への出口を開く関数（audio が None なら open と同じ。GDR-IO-017）。
+/// `KASANE_RAW_MOV=1` の圧縮しない `.mov` には音を入れず、1 行知らせる
+pub fn open_with_audio<'a>(mp4: &'a str, audio: Option<AudioFn<'a>>) -> impl Open<Video> + 'a {
+    open_as(mp4, false, audio)
 }
 
 /// 透明付きの出力 mov への出口を開く関数（コマは RGBA・straight。ProRes 4444。GDR-IO-016）。`KASANE_RAW_MOV=1` なら 32 bit の圧縮しない `.mov`
 pub fn open_alpha(mov: &str) -> impl Open<Video> + '_ {
-    open_as(mov, true)
+    open_as(mov, true, None)
 }
 
-fn open_as(path: &str, alpha: bool) -> impl Open<Video> + '_ {
+fn open_as<'a>(path: &'a str, alpha: bool, audio: Option<AudioFn<'a>>) -> impl Open<Video> + 'a {
     move |w, h, total| {
         if std::env::var_os("KASANE_RAW_MOV").is_some() {
+            if audio.is_some() {
+                eprintln!("KASANE_RAW_MOV=1 の圧縮しない .mov には音を入れません（GDR-IO-017）");
+            }
             let f = std::fs::File::create(format!("{path}.raw.mov"))?;
             return Ok(Video::Raw(MovWriter::with_alpha(std::io::BufWriter::new(f), w, h, total, alpha)?));
         }
         let ext = if alpha { "mov" } else { "mp4" };
         let tmp = TempFile(std::path::PathBuf::from(format!("{path}.kasane-{}.tmp.{ext}", std::process::id())));
-        let enc = crate::platform::Mp4::open(&tmp.0.to_string_lossy(), w, h, 30, bitrate(w, h), alpha).map_err(err)?;
-        Ok(Video::Mp4 { enc, tmp, dest: path.to_string() })
+        let pcm = match audio {
+            Some(f) => {
+                let (fmt, br, data) = f(total).map_err(err)?;
+                Some((Pcm { data, fmt, pos: 0 }, br))
+            }
+            None => None,
+        };
+        let enc = crate::platform::Mp4::open(&tmp.0.to_string_lossy(), w, h, 30, bitrate(w, h), alpha, pcm.as_ref().map(|(p, br)| (p.fmt.rate, p.fmt.ch, *br))).map_err(err)?;
+        Ok(Video::Mp4 { enc, tmp, dest: path.to_string(), audio: pcm.map(|p| p.0) })
     }
 }
 
@@ -88,13 +114,32 @@ impl Sink for Video {
     type Out = ();
     fn push(&mut self, rgb: &[u8]) -> std::io::Result<()> {
         match self {
-            Video::Mp4 { enc, .. } => enc.push(rgb).map_err(err),
+            Video::Mp4 { enc, audio, .. } => {
+                // 最初のコマの前に、音を全部 1 秒ずつの塊で渡す（音は描く前にできている）。書き手は映像と音を交互に取るので、
+                // 音が足りないと映像が待ち続ける。Swift の層は音を待ち行列に入れ、映像が待つ間に流す（GDR-IO-017）
+                if let Some(a) = audio
+                    && a.pos == 0
+                {
+                    let step = a.fmt.rate as usize * a.fmt.ch;
+                    for c in a.data.chunks(step) {
+                        enc.push_audio(c).map_err(err)?;
+                    }
+                    a.pos = a.data.len() / a.fmt.ch;
+                    enc.end_audio().map_err(err)?;
+                }
+                enc.push(rgb).map_err(err)
+            }
             Video::Raw(m) => m.push(rgb),
         }
     }
     fn finish(self) -> std::io::Result<()> {
         match self {
-            Video::Mp4 { enc, tmp, dest } => {
+            Video::Mp4 { mut enc, tmp, dest, audio } => {
+                if let Some(a) = audio
+                    && a.pos * a.fmt.ch < a.data.len()
+                {
+                    enc.push_audio(&a.data[a.pos * a.fmt.ch..]).map_err(err)?;
+                }
                 enc.finish().map_err(err)?;
                 std::fs::rename(&tmp.0, &dest)?;
                 Ok(())

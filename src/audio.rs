@@ -3,6 +3,65 @@
 
 use std::f64::consts::FRAC_PI_2;
 
+use crate::opts::{Set, Spec, Ty};
+
+/// 曲のオプションの頭の名前と表（GDR-IO-017。`--parts-music ファイル` と値なしの `--parts-music-loop` は表の外）
+pub const MUSIC_PREFIX: &str = "--parts-music-";
+pub const MUSIC_SPECS: &[Spec] = &[
+    Spec { name: "start", ty: Ty::Num(0.0, 1.0e6, 0.0), help: "曲のどこから使うか（秒）" },
+    Spec { name: "volume", ty: Ty::Num(0.0, 2.0, 1.0), help: "曲の音量の倍率" },
+    Spec { name: "fade-in", ty: Ty::NumOr(0.0, 10.0, "start が 0 なら 0、ほかは 0.3"), help: "鳴り始めからのフェードインの長さ（秒。0 でなし）" },
+    Spec { name: "fade-out", ty: Ty::Num(0.0, 10.0, 2.0), help: "動画の終わりで 0 になるフェードアウトの長さ（秒。0 でなし）" },
+    Spec { name: "fade-curve", ty: Ty::Choice(&["sine", "linear"], "sine"), help: "フェードの曲線" },
+    Spec { name: "delay", ty: Ty::Num(0.0, 1.0e5, 0.0), help: "動画のどこから曲を鳴らすか（秒。それまでは無音）" },
+    Spec { name: "loop-end", ty: Ty::NumOr(0.0, 1.0e6, "曲の終わり"), help: "ループで折り返す所（曲の頭からの秒。--parts-music-loop と）" },
+    Spec { name: "loop-xfade", ty: Ty::Num(0.0, 5.0, 0.5), help: "ループの継ぎ目のクロスフェード（秒。0 でそのまま継ぐ。--parts-music-loop と）" },
+    Spec { name: "loop-xfade-curve", ty: Ty::Choice(&["sine", "linear"], "sine"), help: "継ぎ目の曲線（sine 力が等しい・linear 振幅の和が一定。--parts-music-loop と）" },
+];
+
+/// 音の共通のオプション（GDR-IO-017）
+pub const AUDIO_PREFIX: &str = "--parts-audio-";
+pub const AUDIO_SPECS: &[Spec] = &[
+    Spec { name: "rate", ty: Ty::Choice(&["44100", "48000"], "48000"), help: "標本化の周波数（Hz）" },
+    Spec { name: "channels", ty: Ty::Choice(&["1", "2"], "2"), help: "ch の数（1 はモノラル）" },
+    Spec { name: "bitrate", ty: Ty::Num(64.0, 320.0, 192.0), help: "AAC のビットレート（kbps）" },
+    Spec { name: "limiter", ty: Ty::Choice(&["lookahead", "soft", "clip"], "lookahead"), help: "最後の抑え方（先読みのリミッター・柔らかい曲線・切る）" },
+    Spec { name: "limit", ty: Ty::Num(0.5, 1.0, 0.9), help: "抑え始める大きさ（clip では切る大きさ）" },
+    Spec { name: "lookahead", ty: Ty::Num(0.001, 0.05, 0.005), help: "先読みの長さ（秒。lookahead のとき）" },
+    Spec { name: "release", ty: Ty::Num(0.01, 2.0, 0.2), help: "下げた音量を戻す長さ（秒。lookahead のとき）" },
+];
+
+/// 表の値から曲の使い方を作る
+pub fn music(s: &Set, looped: bool) -> Music {
+    let start = s.num("start");
+    let fi = s.num("fade-in");
+    let le = s.num("loop-end");
+    Music {
+        start,
+        volume: s.num("volume"),
+        fade_in: if fi.is_nan() { if start > 0.0 { 0.3 } else { 0.0 } } else { fi },
+        fade_out: s.num("fade-out"),
+        fade_sine: s.str("fade-curve") == "sine",
+        delay: s.num("delay"),
+        looped,
+        loop_end: (!le.is_nan()).then_some(le),
+        xfade: s.num("loop-xfade"),
+        xfade_sine: s.str("loop-xfade-curve") == "sine",
+    }
+}
+
+/// 表の値から音の形式・ビットレート（ビット毎秒）・抑え方を作る
+pub fn common(s: &Set) -> (Fmt, usize, Limiter) {
+    let fmt = Fmt { rate: s.str("rate").parse().unwrap(), ch: s.str("channels").parse().unwrap() };
+    let limit = s.num("limit");
+    let l = match s.str("limiter") {
+        "soft" => Limiter::Soft { limit },
+        "clip" => Limiter::Clip { limit },
+        _ => Limiter::Lookahead { limit, look: s.num("lookahead"), release: s.num("release") },
+    };
+    (fmt, (s.num("bitrate") * 1000.0).round() as usize, l)
+}
+
 /// 音の形式（標本化の周波数・ch の数）
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fmt {
@@ -106,7 +165,8 @@ pub fn music_track(src: &[f32], f: Fmt, m: &Music, total: usize) -> (Vec<f32>, b
     (out, short)
 }
 
-/// 音の列を足す（長さは dst に合わせる）
+/// 音の列を足す（長さは dst に合わせる）。効果音・ジングル（GDR-IO-018・019）で使う
+#[allow(dead_code)]
 pub fn mix_into(dst: &mut [f32], src: &[f32]) {
     for (d, s) in dst.iter_mut().zip(src) {
         *d += *s;
