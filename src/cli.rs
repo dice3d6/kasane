@@ -66,6 +66,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --effect-amount 倍率  量（0.1〜5。既定 1）
       --effect-len 秒  長さ（10〜60。既定 15。頭と終わりがつながる。崩す族は一度きり）。散り方は --seed で変わる
       --effect-dim 割合  背景を暗くする（0〜1。既定 0。光る族を明るい写真で見せるとき）
+      --effect-alpha  エフェクトだけを透明付きの動画で（--effect は .mov。ProRes 4444。写真は入れない。編集ソフトで写真と重ねる。散る・降る・光る族）
       --effect-at X,Y  竜巻の足元（元の絵の座標。tornado・tornado-away・tornado-build。崩す族の既定は下の端の真ん中）
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
       --colors N     絵から N 色（2〜64）を選び、図形の色をその中から選ぶ
@@ -137,6 +138,8 @@ struct Opt {
     effect_dim: Option<f64>,
     /// 竜巻の足元（元の絵の座標。GDR-ANIM-020）
     effect_at: Option<(f64, f64)>,
+    /// エフェクトだけを透明付きの .mov で（GDR-ANIM-021）
+    effect_alpha: bool,
     paper: Option<([f64; 3], [f64; 3])>,
     morph: Option<String>,
     to: Option<String>,
@@ -321,6 +324,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         effect_len: None,
         effect_dim: None,
         effect_at: None,
+        effect_alpha: false,
         paper: None,
         morph: None,
         to: None,
@@ -394,6 +398,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "--parts" => o.parts = Some(it.next().ok_or("--parts に値がありません")?),
             "--parts-reverse" => o.parts_reverse = true,
             "--parts-quiz" => o.parts_quiz = true,
+            "--effect-alpha" => o.effect_alpha = true,
             "--effect" => o.effect = Some(it.next().ok_or("--effect に値がありません")?),
             "--effect-type" => o.effect_type = Some(it.next().ok_or("--effect-type に値がありません")?),
             "--effect-region" => o.effect_region = Some(it.next().ok_or("--effect-region に値がありません")?),
@@ -635,12 +640,13 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         return Err(format!("--parts の --aspect は 9:16（縦長 720×1280。既定）か 16:9（横長 1280×720）です: {}:{}", a.0, a.1));
     }
     // エフェクト（GDR-ANIM-017）
-    if (o.effect_type.is_some() || o.effect_region.is_some() || o.effect_color.is_some() || o.effect_wind.is_some() || o.effect_amount.is_some() || o.effect_len.is_some() || o.effect_dim.is_some() || o.effect_at.is_some()) && o.effect.is_none() {
-        return Err("--effect-type・--effect-region・--effect-color・--effect-wind・--effect-amount・--effect-len・--effect-dim・--effect-at は --effect と一緒に使います".into());
+    if (o.effect_type.is_some() || o.effect_region.is_some() || o.effect_color.is_some() || o.effect_wind.is_some() || o.effect_amount.is_some() || o.effect_len.is_some() || o.effect_dim.is_some() || o.effect_at.is_some() || o.effect_alpha) && o.effect.is_none() {
+        return Err("--effect-type・--effect-region・--effect-color・--effect-wind・--effect-amount・--effect-len・--effect-dim・--effect-at・--effect-alpha は --effect と一緒に使います".into());
     }
     if let Some(c) = &o.effect {
-        if !c.to_ascii_lowercase().ends_with(".mp4") {
-            return Err(format!("--effect は .mp4 のファイルです: {c}"));
+        let ext = if o.effect_alpha { ".mov" } else { ".mp4" };
+        if !c.to_ascii_lowercase().ends_with(ext) {
+            return Err(if o.effect_alpha { format!("--effect-alpha のときの --effect は .mov のファイルです: {c}") } else { format!("--effect は .mp4 のファイルです（透明で書くなら --effect-alpha と .mov）: {c}") });
         }
         if o.layers.is_some() || o.morph.is_some() {
             return Err("--effect は --layers・--morph と一緒に使えません".into());
@@ -658,6 +664,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         }
         if o.effect_color.is_some() && !inf.color {
             return Err(format!("{name} は --effect-color を使いません"));
+        }
+        if o.effect_alpha && matches!(inf.family, effect::Family::Warp | effect::Family::Sweep) {
+            return Err(format!("{name} は写真ごと動かすので --effect-alpha は使えません（使えるのは散る・降る・光る族）"));
         }
         if o.effect_at.is_some() && !effect::uses_at(name) {
             return Err(format!("{name} は --effect-at を使いません（竜巻の足元。tornado・tornado-away・tornado-build）"));
@@ -1442,8 +1451,13 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
     let cols = if matches!(name, "confetti" | "butterflies") && o.effect_color.is_none() { format!("・写真から取った色 {}", palette::label(&colors)) } else { String::new() };
     let picked = if inf.family == effect::Family::Scatter { format!("（{cond}）") } else { String::new() };
     say!("エフェクト {name}（{}）: {}{picked}{cols}{extra}", inf.ja, fx.note());
-    effect::write(&base, &pl, fx.as_ref(), &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
-    say!("→ {mp4}（エフェクト {name}。{:.1} 秒のループ・{}×{}）", opts.frames().1, scr.fw, scr.fh);
+    if o.effect_alpha {
+        effect::write_alpha(&pl, fx.as_ref(), &opts, o.threads, movie::open_alpha(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+        say!("→ {mp4}（エフェクト {name}。{:.1} 秒のループ・{}×{}・透明。写真なし・ProRes 4444。絵は左上 ({}, {}) に {}×{}）", opts.frames().1, scr.fw, scr.fh, scr.ox, scr.oy, iw, ih);
+    } else {
+        effect::write(&base, &pl, fx.as_ref(), &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+        say!("→ {mp4}（エフェクト {name}。{:.1} 秒のループ・{}×{}）", opts.frames().1, scr.fw, scr.fh);
+    }
     Ok(())
 }
 
@@ -1782,6 +1796,13 @@ mod tests {
         assert!(args("a b.svg --effect e.mp4 --effect-len 9").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-color xyz").is_err());
         assert!(args("a b.svg --effect e.mp4 --layers l.txt").is_err());
+        // 透明（GDR-ANIM-021）: .mov が要る・揺らす族と崩す族は誤り・--effect が要る
+        assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type snow").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-alpha").is_err());
+        assert!(args("a b.svg --effect e.mov").is_err());
+        assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type ripple").is_err());
+        assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type tornado-away").is_err());
+        assert!(args("a b.svg --effect-alpha").is_err());
         assert!(args("a b.svg --effect b.svg").is_err());
         assert!(args("a b.svg --effect e.mp4 --quiz e.mp4").is_err());
         assert!(args("a b.svg --effect e.mp4 --aspect 9:16").is_ok());

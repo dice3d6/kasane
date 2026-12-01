@@ -7,7 +7,7 @@ mod sys {
     unsafe extern "C" {
         pub fn kp_image_load(bytes: *const u8, len: usize, w: *mut usize, h: *mut usize) -> *mut u8;
         pub fn kp_free(p: *mut c_void);
-        pub fn kp_video_open(path: *const std::ffi::c_char, w: usize, h: usize, fps: i32, bitrate: usize) -> *mut c_void;
+        pub fn kp_video_open(path: *const std::ffi::c_char, w: usize, h: usize, fps: i32, bitrate: usize, mode: i32) -> *mut c_void;
         pub fn kp_video_push(e: *mut c_void, rgb: *const u8) -> i32;
         pub fn kp_video_close(e: *mut c_void, cancel: i32, err: *mut *mut std::ffi::c_char) -> i32;
         pub fn kp_video_error(e: *mut c_void) -> *mut std::ffi::c_char;
@@ -75,21 +75,23 @@ pub struct Mp4 {
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 impl Mp4 {
-    /// path に w×h・fps コマ毎秒・bitrate ビット毎秒の H.264 で書き始める
-    pub fn open(path: &str, w: usize, h: usize, fps: i32, bitrate: usize) -> Result<Mp4, String> {
+    /// path に w×h・fps コマ毎秒・bitrate ビット毎秒の H.264 の MP4 で書き始める。
+    /// alpha なら ProRes 4444 の QuickTime（コマは RGBA・straight。GDR-IO-016）
+    pub fn open(path: &str, w: usize, h: usize, fps: i32, bitrate: usize, alpha: bool) -> Result<Mp4, String> {
         let c = std::ffi::CString::new(path).map_err(|_| format!("{path}: 名前に NUL があります"))?;
+        let mode = i32::from(alpha);
         // SAFETY: c は呼び出しの間だけ生きていればよい。戻りは必ず放す（Drop）
-        let m = Mp4 { h: unsafe { sys::kp_video_open(c.as_ptr(), w, h, fps, bitrate) }, len: w * h * 3 };
+        let m = Mp4 { h: unsafe { sys::kp_video_open(c.as_ptr(), w, h, fps, bitrate, mode) }, len: w * h * if alpha { 4 } else { 3 } };
         match unsafe { sys::take(sys::kp_video_error(m.h)) } {
             Some(e) => Err(e),
             None => Ok(m),
         }
     }
 
-    /// コマを 1 つ足す（上の行から RGB）
+    /// コマを 1 つ足す（上の行から RGB。透明なら RGBA）
     pub fn push(&mut self, rgb: &[u8]) -> Result<(), String> {
         assert_eq!(rgb.len(), self.len);
-        // SAFETY: rgb は w×h×3 バイト
+        // SAFETY: rgb は w×h×3（透明なら ×4）バイト
         if unsafe { sys::kp_video_push(self.h, rgb.as_ptr()) } == 1 {
             Ok(())
         } else {
@@ -124,7 +126,7 @@ impl Drop for Mp4 {
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 impl Mp4 {
-    pub fn open(_path: &str, _w: usize, _h: usize, _fps: i32, _bitrate: usize) -> Result<Mp4, String> {
+    pub fn open(_path: &str, _w: usize, _h: usize, _fps: i32, _bitrate: usize, _alpha: bool) -> Result<Mp4, String> {
         Err("動画はこの OS では書けません（macOS か iOS が要ります）".into())
     }
     pub fn push(&mut self, _rgb: &[u8]) -> Result<(), String> {

@@ -63,14 +63,24 @@ fn err(e: String) -> std::io::Error {
 
 /// 出力 mp4 への出口を開く関数
 pub fn open(mp4: &str) -> impl Open<Video> + '_ {
+    open_as(mp4, false)
+}
+
+/// 透明付きの出力 mov への出口を開く関数（コマは RGBA・straight。ProRes 4444。GDR-IO-016）。`KASANE_RAW_MOV=1` なら 32 bit の圧縮しない `.mov`
+pub fn open_alpha(mov: &str) -> impl Open<Video> + '_ {
+    open_as(mov, true)
+}
+
+fn open_as(path: &str, alpha: bool) -> impl Open<Video> + '_ {
     move |w, h, total| {
         if std::env::var_os("KASANE_RAW_MOV").is_some() {
-            let f = std::fs::File::create(format!("{mp4}.raw.mov"))?;
-            return Ok(Video::Raw(MovWriter::new(std::io::BufWriter::new(f), w, h, total)?));
+            let f = std::fs::File::create(format!("{path}.raw.mov"))?;
+            return Ok(Video::Raw(MovWriter::with_alpha(std::io::BufWriter::new(f), w, h, total, alpha)?));
         }
-        let tmp = TempFile(std::path::PathBuf::from(format!("{mp4}.kasane-{}.tmp.mp4", std::process::id())));
-        let enc = crate::platform::Mp4::open(&tmp.0.to_string_lossy(), w, h, 30, bitrate(w, h)).map_err(err)?;
-        Ok(Video::Mp4 { enc, tmp, dest: mp4.to_string() })
+        let ext = if alpha { "mov" } else { "mp4" };
+        let tmp = TempFile(std::path::PathBuf::from(format!("{path}.kasane-{}.tmp.{ext}", std::process::id())));
+        let enc = crate::platform::Mp4::open(&tmp.0.to_string_lossy(), w, h, 30, bitrate(w, h), alpha).map_err(err)?;
+        Ok(Video::Mp4 { enc, tmp, dest: path.to_string() })
     }
 }
 
@@ -94,11 +104,13 @@ impl Sink for Video {
     }
 }
 
-/// 圧縮しない QuickTime（生の RGB 24 bit）を書く。コマの数と大きさは先に決める
+/// 圧縮しない QuickTime（生の RGB 24 bit。透明なら ARGB 32 bit）を書く。コマの数と大きさは先に決める
 pub struct MovWriter<W: Write> {
     out: W,
     w: usize,
     h: usize,
+    /// 1 画素のバイト数（3 か 4）
+    ch: usize,
     total: usize,
     written: usize,
     /// 画素のデータの始まり（ftyp と mdat の頭の後。mdat の大きさが 32 bit を超えるときは 64 bit の頭で 16 バイト）
@@ -116,10 +128,17 @@ const MATRIX: [u32; 9] = [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_000
 
 impl<W: Write> MovWriter<W> {
     /// 幅は 8 の倍数・高さは偶数にしておく（frame を参照）
-    pub fn new(mut out: W, w: usize, h: usize, total: usize) -> std::io::Result<Self> {
+    #[cfg(test)]
+    pub fn new(out: W, w: usize, h: usize, total: usize) -> std::io::Result<Self> {
+        Self::with_alpha(out, w, h, total, false)
+    }
+
+    /// alpha なら、コマを RGBA で受け取り ARGB 32 bit で書く（GDR-IO-016）
+    pub fn with_alpha(mut out: W, w: usize, h: usize, total: usize, alpha: bool) -> std::io::Result<Self> {
+        let ch = if alpha { 4 } else { 3 };
         let ftyp = atom(b"ftyp", &[b"qt  ".as_slice(), &0x2005_0300u32.to_be_bytes(), b"qt  "].concat());
         out.write_all(&ftyp)?;
-        let data = (total * w * h * 3) as u64;
+        let data = (total * w * h * ch) as u64;
         // mdat の大きさが 32 bit に収まらなければ、64 bit の大きさの頭（大きさ 1 + 8 バイトの大きさ）にする（GDR-ANIM-005）
         let big = data + 8 > u32::MAX as u64;
         if big {
@@ -131,14 +150,19 @@ impl<W: Write> MovWriter<W> {
             out.write_all(b"mdat")?;
         }
         let start = 20 + if big { 16 } else { 8 };
-        Ok(MovWriter { out, w, h, total, written: 0, start })
+        Ok(MovWriter { out, w, h, ch, total, written: 0, start })
     }
 
-    /// コマを 1 つ書く（上の行から、RGB の順）
+    /// コマを 1 つ書く（上の行から、RGB の順。透明なら RGBA）
     pub fn push(&mut self, rgb: &[u8]) -> std::io::Result<()> {
-        assert_eq!(rgb.len(), self.w * self.h * 3);
+        assert_eq!(rgb.len(), self.w * self.h * self.ch);
         assert!(self.written < self.total);
-        self.out.write_all(rgb)?;
+        if self.ch == 4 {
+            let argb: Vec<u8> = rgb.chunks(4).flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
+            self.out.write_all(&argb)?;
+        } else {
+            self.out.write_all(rgb)?;
+        }
         self.written += 1;
         Ok(())
     }
@@ -202,12 +226,12 @@ impl<W: Write> MovWriter<W> {
         raw.extend(be(0));
         raw.extend(be16(1));
         raw.extend([0u8; 32]); // 圧縮の名前（なし）
-        raw.extend(be16(24));
+        raw.extend(be16(self.ch as u16 * 8));
         raw.extend(be16(0xFFFF));
         let stsd = atom(b"stsd", &[vec![0u8; 4], be(1).to_vec(), atom(b"raw ", &raw)].concat());
         let stts = atom(b"stts", &[vec![0u8; 4], be(1).to_vec(), be(n).to_vec(), be(1).to_vec()].concat());
         let stsc = atom(b"stsc", &[vec![0u8; 4], be(1).to_vec(), be(1).to_vec(), be(n).to_vec(), be(1).to_vec()].concat());
-        let stsz = atom(b"stsz", &[vec![0u8; 4], be(w * h * 3).to_vec(), be(n).to_vec()].concat());
+        let stsz = atom(b"stsz", &[vec![0u8; 4], be(w * h * self.ch as u32).to_vec(), be(n).to_vec()].concat());
         let stco = atom(b"stco", &[vec![0u8; 4], be(1).to_vec(), be(self.start).to_vec()].concat());
         let stbl = atom(b"stbl", &[stsd, stts, stsc, stsz, stco].concat());
         let minf = atom(b"minf", &[vmhd, hdlr(b"dhlr", b"alis"), dinf, stbl].concat());
@@ -532,6 +556,34 @@ mod tests {
         drop(v);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn writes_alpha_mov() {
+        // 透明付きの .mov（ProRes 4444。GDR-IO-016）: 一時の名前は残らず、出力ができる
+        let dir = std::env::temp_dir().join(format!("kasane-test-mov-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("a.mov");
+        let mut v = open_alpha(out.to_str().unwrap())(64, 32, 10).unwrap();
+        for i in 0..10u8 {
+            v.push(&[200, 100, 50, i * 20].repeat(64 * 32)).unwrap();
+        }
+        v.finish().unwrap();
+        let head = std::fs::read(&out).unwrap();
+        assert!(head.len() > 100 && head.windows(4).any(|w| w == b"ap4h"));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn raw_mov_alpha() {
+        // 透明のときは 32 bit の ARGB
+        let mut m = MovWriter::with_alpha(Vec::new(), 8, 2, 1, true).unwrap();
+        m.push(&[1, 2, 3, 4].repeat(16)).unwrap();
+        let out = m.finish().unwrap();
+        assert_eq!(&out[28..32], &[4, 1, 2, 3]);
+        assert!(out.windows(2).any(|w| w == [0, 32]));
     }
 
     #[test]

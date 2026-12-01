@@ -644,6 +644,55 @@ pub fn write<S: Sink>(base: &[u8], pl: &Place, fx: &dyn Fx, o: &Opts, threads: u
     mov.finish()
 }
 
+/// 透明のコマ（GDR-ANIM-021）: 黒の地に描いた black と白の地に描いた white から RGBA（透明を掛けない色）を求める。
+/// 不透明さ A = 1 − min(白 − 黒) / 255・色 = 黒 ÷ A。半透明で重ねる描き方なら、写真 p に「色·A + p·(1 − A)」で重ねると元に戻る
+pub fn matte(black: &[u8], white: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(black.len() / 3 * 4);
+    for (b, w) in black.chunks(3).zip(white.chunks(3)) {
+        let d = (0..3).map(|k| w[k] as i32 - b[k] as i32).min().unwrap().clamp(0, 255);
+        let a = 255 - d;
+        if a == 0 {
+            out.extend_from_slice(&[0, 0, 0, 0]);
+            continue;
+        }
+        for &v in b {
+            out.push(((v as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8);
+        }
+        out.push(a as u8);
+    }
+    out
+}
+
+/// 透明のコマ f を描く（地は暗くする割合 dim のぶんだけ黒い膜。GDR-ANIM-021）
+pub fn frame_alpha(fx: &dyn Fx, len: usize, dim: f64, f: usize) -> Vec<u8> {
+    let mut white = vec![255u8; len];
+    self::dim(&mut white, dim);
+    let black = frame(&vec![0u8; len], fx, f);
+    let white = frame(&white, fx, f);
+    matte(&black, &white)
+}
+
+/// ループの動画を透明で書く（写真は入れない。GDR-ANIM-021）
+pub fn write_alpha<S: Sink>(pl: &Place, fx: &dyn Fx, o: &Opts, threads: usize, open: impl Open<S>) -> std::io::Result<S::Out> {
+    let (n, _) = o.frames();
+    let len = pl.fw * pl.fh * 3;
+    let mut mov = open(pl.fw, pl.fh, n)?;
+    let chunk = threads.max(1) * 2;
+    let mut f = 0;
+    while f < n {
+        let ids: Vec<usize> = (f..(f + chunk).min(n)).collect();
+        let imgs: Vec<Vec<u8>> = std::thread::scope(|sc| {
+            let hs: Vec<_> = ids.iter().map(|&k| sc.spawn(move || frame_alpha(fx, len, o.dim, k))).collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for im in &imgs {
+            mov.push(im)?;
+        }
+        f += ids.len();
+    }
+    mov.finish()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -766,6 +815,65 @@ pub(crate) mod tests {
         let out = write(&base, &pl, fx.as_ref(), &o, 2, crate::movie::mem).unwrap();
         let mdat = u32::from_be_bytes(out[20..24].try_into().unwrap()) as usize;
         assert_eq!(mdat, 8 + 300 * 16 * 8 * 3);
+    }
+
+    /// 透明のコマを地 base に重ねる
+    fn over(rgba: &[u8], base: &[u8]) -> Vec<u8> {
+        rgba.chunks(4).zip(base.chunks(3)).flat_map(|(c, p)| (0..3).map(move |k| (c[k] as f64 * c[3] as f64 / 255.0 + p[k] as f64 * (1.0 - c[3] as f64 / 255.0)).round() as u8)).collect()
+    }
+
+    #[test]
+    fn alpha_frames() {
+        // GDR-ANIM-021: 透明のコマを写真に重ねたものと、写真に描いたコマを比べる
+        let pl = place(216, 384);
+        let base: Vec<u8> = (0..216 * 384 * 3).map(|i| ((i / 3 % 216) * 5 + (i / 3 / 216) * 3 + i % 3 * 40) as u8).collect();
+        let seeds: Vec<Seed> = (0..40).map(|i| seed_of(&sh(10.0 + i as f64 * 5.0, 30.0 + i as f64 * 8.0, 4.0, PINK))).collect();
+        let make = |name: &str, dimv: f64| {
+            let inf = info(name).unwrap();
+            let o = Opts { len: 10.0, wind: inf.wind.unwrap_or(180.0), dim: dimv, ..Opts::default() };
+            let mut dimmed = base.clone();
+            dim(&mut dimmed, dimv);
+            let c = Ctx { name, seeds: &seeds, pl, o: o.clone(), region: Region::rect(&pl, inf.rect), colors: default_colors(name), base: &dimmed, at: None };
+            (build(&c), dimmed, o)
+        };
+        let frames = [0, 37, 150, 299];
+        // 半透明の種類（と dim）: 差は最大 4・平均 1 未満
+        for (name, dimv) in [("snow", 0.0), ("petals", 0.0), ("confetti", 0.0), ("tornado", 0.0), ("snow", 0.4)] {
+            let (fx, dimmed, _) = make(name, dimv);
+            let mut drawn = false;
+            for f in frames {
+                let want = frame(&dimmed, fx.as_ref(), f);
+                let a = frame_alpha(fx.as_ref(), base.len(), dimv, f);
+                drawn |= a.chunks(4).any(|p| p[3] > 0);
+                let d: Vec<i32> = want.iter().zip(&over(&a, &base)).map(|(x, y)| (*x as i32 - *y as i32).abs()).collect();
+                let (worst, mean) = (*d.iter().max().unwrap(), d.iter().sum::<i32>() as f64 / d.len() as f64);
+                assert!(worst <= 4 && mean < 1.0, "{name} dim {dimv} frame {f}: {worst} {mean}");
+            }
+            assert!(drawn, "{name} draws nothing");
+        }
+        // 光る種類に dim 0.5: 光が弱い所（黒の地の結果が 127 以下）は差 1 以内
+        for name in ["fireflies", "aurora"] {
+            let (fx, dimmed, _) = make(name, 0.5);
+            for f in frames {
+                let want = frame(&dimmed, fx.as_ref(), f);
+                let black = frame(&vec![0u8; base.len()], fx.as_ref(), f);
+                let got = over(&frame_alpha(fx.as_ref(), base.len(), 0.5, f), &base);
+                for i in (0..want.len()).filter(|&i| black[i / 3 * 3..i / 3 * 3 + 3].iter().all(|&v| v <= 127)) {
+                    assert!((want[i] as i32 - got[i] as i32).abs() <= 1, "{name} frame {f} at {i}: {} {}", want[i], got[i]);
+                }
+            }
+        }
+        // どの種類も: 何かを描く・ループ（コマ 0 と周期のコマが同じ）
+        for name in ["bubbles", "moon", "lightning", "fireflies", "snow"] {
+            let (fx, _, o) = make(name, 0.0);
+            let (n, _) = o.frames();
+            assert!((0..n).step_by(5).any(|f| frame_alpha(fx.as_ref(), base.len(), 0.0, f).chunks(4).any(|p| p[3] > 0)), "{name} draws nothing");
+            assert_eq!(frame_alpha(fx.as_ref(), base.len(), 0.0, 0), frame_alpha(fx.as_ref(), base.len(), 0.0, n), "{name} does not loop");
+        }
+        // 式の単体: 黒の地で 0・白の地で 255 なら透明。灰を 50% で重ねたもの
+        assert_eq!(matte(&[0, 0, 0], &[255, 255, 255]), vec![0, 0, 0, 0]);
+        assert_eq!(matte(&[64, 64, 64], &[191, 191, 191]), vec![128, 128, 128, 128]);
+        assert_eq!(matte(&[200, 100, 50], &[200, 100, 50]), vec![200, 100, 50, 255]);
     }
 
     #[test]
