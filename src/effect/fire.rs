@@ -1,0 +1,776 @@
+//! 崩す族の野火（GDR-ANIM-031）: 一度きり。写真に 1 点から火が付き、燃えやすさのむら・風・飛び火で不規則に燃え広がる。
+//! 前線の先は焦げ、前線は燃え、後ろは炭になり、炭が崩れて下のもの（描いた絵か地）が現れる。炎の舌・煙・火の粉を重ねる。
+//! 画素ごとに火が届く時刻を 1 度だけ決める（速さの場の最短の時間）ので、どのコマも時刻 t の式で単独に描ける。
+//! 値は表から読む `--effect-fire-*`（部品クイズの `--parts-hype-*` と同じ形。GDR-ANIM-028）。
+
+use super::{draw, rnd, Fx};
+use crate::movie::Screen;
+use crate::opts::{Set, Spec, Ty};
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
+use std::f64::consts::{PI, TAU};
+
+/// オプションの頭の名前
+pub const PREFIX: &str = "--effect-fire-";
+
+/// オプションの表（GDR-ANIM-031 の決定の表と同じ。名前・型と範囲・既定・説明）
+pub const SPECS: &[Spec] = &[
+    Spec { name: "hold", ty: Ty::Num(0.0, 5.0, 1.5), help: "火が付くまで写真のままの長さ（秒）" },
+    Spec { name: "fuel", ty: Ty::Num(0.0, 0.9, 0.6), help: "燃えやすさのむら（0 で丸く広がる）" },
+    Spec { name: "patch", ty: Ty::Num(20.0, 400.0, 160.0), help: "むらの大きさ（長い辺 1280 の画面の画素。大きいと太い舌・大きな島）" },
+    Spec { name: "bias", ty: Ty::Num(0.0, 0.9, 0.5), help: "風の強さ（--effect-wind の向きの風下へ速く広がる。0 で風なし）" },
+    Spec { name: "spots", ty: Ty::Num(0.0, 10.0, 3.0), help: "飛び火の数（整数。前線の先に火が飛ぶ）" },
+    Spec { name: "rough", ty: Ty::Num(0.0, 0.5, 0.08), help: "前線のぎざぎざ（秒。0 でなめらか）" },
+    Spec { name: "heat", ty: Ty::Num(0.0, 2.0, 0.6), help: "前線の先の焦げ（秒。0 で焦げない）" },
+    Spec { name: "burn", ty: Ty::Num(0.1, 3.0, 0.45), help: "燃えている長さ（秒）" },
+    Spec { name: "char", ty: Ty::Num(0.0, 5.0, 0.9), help: "炭の長さ（秒）" },
+    Spec { name: "fade", ty: Ty::Num(0.1, 3.0, 0.8), help: "炭が崩れて下のものへ移る長さ（秒）" },
+    Spec { name: "flame", ty: Ty::Num(0.0, 3.0, 1.0), help: "炎の高さの倍率（1 で長い辺 1280 の画面の 70 画素。0 で炎なし）" },
+    Spec { name: "smoke", ty: Ty::Num(0.0, 3.0, 1.0), help: "煙の量の倍率（0 で煙なし）" },
+    Spec { name: "sparks", ty: Ty::Num(0.0, 3.0, 1.0), help: "火の粉の量の倍率（--effect-amount と掛ける。0 でなし）" },
+    Spec { name: "char-color", ty: Ty::Color("1a1412"), help: "炭の色" },
+    Spec { name: "smoke-color", ty: Ty::Color("4a4542"), help: "煙の色" },
+    Spec { name: "ground", ty: Ty::Color("0f0d0c"), help: "wildfire-away の焼け野原の色（透明で書くときは使わない）" },
+];
+
+/// 既定の値の表
+pub fn defaults() -> Set {
+    Set::new(PREFIX, SPECS)
+}
+
+/// 煙の寿命・火の粉の寿命の上限・火の粉が前線から出るまでの遅れの上限（秒）
+const SMOKE_LIFE: f64 = 2.8;
+const SPARK_LIFE: f64 = 3.0;
+const SPARK_LAG: f64 = 0.3;
+/// 火の粉の割合（画素の。量 1 で）
+const SPARK_RATE: f64 = 0.0015;
+/// 炎の高さ（1280 の画面の画素。倍率 1 で）と、舌の幅・縦の波の長さ・上へ流れる速さ（画素・画素毎秒）
+const FLAME_H: f64 = 70.0;
+const TONGUE_W: f64 = 10.0;
+const TONGUE_L: f64 = 34.0;
+const TONGUE_V: f64 = 240.0;
+/// 終わりの最短（秒）と、広がる時間の最短（秒）
+const END_MIN: f64 = 4.0;
+pub const SPREAD_MIN: f64 = 3.0;
+
+/// 表の値
+#[derive(Clone, Debug, PartialEq)]
+pub struct Params {
+    pub hold: f64,
+    pub fuel: f64,
+    pub patch: f64,
+    pub bias: f64,
+    pub spots: usize,
+    pub rough: f64,
+    pub heat: f64,
+    pub burn: f64,
+    pub char_: f64,
+    pub fade: f64,
+    pub flame: f64,
+    pub smoke: f64,
+    pub sparks: f64,
+    pub char_color: [f64; 3],
+    pub smoke_color: [f64; 3],
+    pub ground: [f64; 3],
+}
+
+impl Default for Params {
+    fn default() -> Params {
+        Params::from(&defaults())
+    }
+}
+
+impl Params {
+    pub fn from(s: &Set) -> Params {
+        Params {
+            hold: s.num("hold"),
+            fuel: s.num("fuel"),
+            patch: s.num("patch"),
+            bias: s.num("bias"),
+            spots: s.num("spots").round() as usize,
+            rough: s.num("rough"),
+            heat: s.num("heat"),
+            burn: s.num("burn"),
+            char_: s.num("char"),
+            fade: s.num("fade"),
+            flame: s.num("flame"),
+            smoke: s.num("smoke"),
+            sparks: s.num("sparks"),
+            char_color: s.color("char-color"),
+            smoke_color: s.color("smoke-color"),
+            ground: s.color("ground"),
+        }
+    }
+
+    /// 終わりの長さ E（秒）: 最後に火が届いた画素が下のものになり、煙・火の粉も消えるまで（既定でちょうど 4 秒）
+    pub fn end(&self) -> f64 {
+        let mut e = END_MIN.max(self.burn + self.char_ + self.fade + 0.5);
+        if self.smoke > 0.0 {
+            e = e.max(self.burn + SMOKE_LIFE + 0.5);
+        }
+        if self.sparks > 0.0 {
+            e = e.max(SPARK_LAG + SPARK_LIFE + 0.5);
+        }
+        e
+    }
+
+    /// 広がる時間 S（秒。長さ total のとき）
+    pub fn spread(&self, total: f64) -> f64 {
+        total - self.hold - self.end()
+    }
+
+    /// 広がる時間が足りる最短の長さ（秒）
+    pub fn min_len(&self) -> f64 {
+        self.hold + self.end() + SPREAD_MIN
+    }
+}
+
+fn smooth(x: f64) -> f64 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+fn mix(a: [f64; 3], b: [f64; 3], k: f64) -> [f64; 3] {
+    [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
+}
+
+/// 場所で決まる値のノイズ（0〜1）。波の長さ l（画素）の格子の乱数をなめらかに補う
+fn value_noise(x: f64, y: f64, l: f64, seed: u64, k: u64) -> f64 {
+    let (fx, fy) = (x / l, y / l);
+    let (ix, iy) = (fx.floor(), fy.floor());
+    let (tx, ty) = (smooth(fx - ix), smooth(fy - iy));
+    let at = |dx: f64, dy: f64| {
+        let (a, b) = ((ix + dx) as i64, (iy + dy) as i64);
+        rnd(seed, ((a as u64) << 32) ^ (b as u64 & 0xffff_ffff), k)
+    };
+    let top = at(0.0, 0.0) + (at(1.0, 0.0) - at(0.0, 0.0)) * tx;
+    let bot = at(0.0, 1.0) + (at(1.0, 1.0) - at(0.0, 1.0)) * tx;
+    top + (bot - top) * ty
+}
+
+/// 燃えやすさのゆらぎ（0〜1）: 3 段（波の長さ l・l/2・l/4、重み 1・1/2・1/4）を重ね、真ん中から広げる
+fn fuel_noise(x: f64, y: f64, l: f64, seed: u64) -> f64 {
+    let v = (value_noise(x, y, l, seed, 511) + 0.5 * value_noise(x, y, l / 2.0, seed, 512) + 0.25 * value_noise(x, y, l / 4.0, seed, 513)) / 1.75;
+    (0.5 + (v - 0.5) * 2.2).clamp(0.0, 1.0)
+}
+
+/// 最短の時間の山の 1 つ（時刻の小さい順に出す）
+#[derive(PartialEq)]
+struct Item(f64, usize);
+impl Eq for Item {}
+impl Ord for Item {
+    fn cmp(&self, o: &Self) -> Ordering {
+        o.0.total_cmp(&self.0).then(o.1.cmp(&self.1))
+    }
+}
+impl PartialOrd for Item {
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
+}
+
+/// 16 方向（8 方向と桂馬の向き。GDR-ANIM-031 レビュー A-6）
+const DIRS: [(i64, i64); 16] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1), (1, 2), (2, 1), (-1, 2), (-2, 1), (1, -2), (2, -1), (-1, -2), (-2, -1)];
+
+/// 火が届く時刻の表（升と画素）。升の値はテストで見る
+#[cfg_attr(not(test), allow(dead_code))]
+pub struct Front {
+    pub w: usize,
+    pub h: usize,
+    /// 升の大きさ（画素）と数
+    cs: usize,
+    nx: usize,
+    ny: usize,
+    /// 升の時刻（秒）
+    pub cell: Vec<f64>,
+    /// 画素の時刻（秒）
+    pub tc: Vec<f64>,
+    /// 実際の飛び火の数
+    pub spots: usize,
+    /// 伸び縮みの掛け率（生の時刻 → 秒）
+    pub scale: f64,
+}
+
+impl Front {
+    /// w×h の絵。g は火の付く所（絵の座標）・wind は風の向き（度）・total は動画の長さ（秒）
+    pub fn new(w: usize, h: usize, g: (f64, f64), wind: f64, p: &Params, seed: u64, total: f64) -> Front {
+        let u = w.max(h) as f64 / 1280.0;
+        let cs = ((4.0 * u).round() as usize).max(1);
+        let (nx, ny) = (w.div_ceil(cs).max(1), h.div_ceil(cs).max(1));
+        let n = nx * ny;
+        let center = |i: usize| (((i % nx) as f64 + 0.5) * cs as f64, ((i / nx) as f64 + 0.5) * cs as f64);
+        // 升ごとの燃えやすさ
+        let speed: Vec<f64> = (0..n)
+            .map(|i| {
+                let (x, y) = center(i);
+                1.0 + p.fuel * (fuel_noise(x, y, p.patch * u, seed) - 0.5) * 2.0
+            })
+            .collect();
+        let th = wind.to_radians();
+        let wd = (th.cos(), -th.sin());
+        // 辺ごとの風の寄与（16 方向）
+        let wf: Vec<f64> = DIRS
+            .iter()
+            .map(|&(dx, dy)| {
+                let l = ((dx * dx + dy * dy) as f64).sqrt();
+                1.0 + p.bias * (dx as f64 * wd.0 + dy as f64 * wd.1) / l
+            })
+            .collect();
+        let dijkstra = |src: &[(usize, f64)]| -> Vec<f64> {
+            let mut t = vec![f64::INFINITY; n];
+            let mut heap = BinaryHeap::new();
+            for &(i, t0) in src {
+                if t0 < t[i] {
+                    t[i] = t0;
+                    heap.push(Item(t0, i));
+                }
+            }
+            while let Some(Item(ti, i)) = heap.pop() {
+                if ti > t[i] {
+                    continue;
+                }
+                let (x, y) = ((i % nx) as i64, (i / nx) as i64);
+                for (k, &(dx, dy)) in DIRS.iter().enumerate() {
+                    let (x2, y2) = (x + dx, y + dy);
+                    if x2 < 0 || y2 < 0 || x2 >= nx as i64 || y2 >= ny as i64 {
+                        continue;
+                    }
+                    let j = y2 as usize * nx + x2 as usize;
+                    let l = ((dx * dx + dy * dy) as f64).sqrt();
+                    let tj = ti + l / (0.5 * (speed[i] + speed[j]) * wf[k]);
+                    if tj < t[j] {
+                        t[j] = tj;
+                        heap.push(Item(tj, j));
+                    }
+                }
+            }
+            t
+        };
+        let gx = (g.0 / cs as f64).floor().clamp(0.0, (nx - 1) as f64) as usize;
+        let gy = (g.1 / cs as f64).floor().clamp(0.0, (ny - 1) as f64) as usize;
+        let g0 = gy * nx + gx;
+        let main = dijkstra(&[(g0, 0.0)]);
+        // 飛び火: 本火だけの表から、風下で遅く届く升を選ぶ（飛び火どうしは長い辺の 15% 以上離す）。時刻は本火の 0.55 倍
+        let tmax = main.iter().cloned().fold(0.0, f64::max);
+        let (cx0, cy0) = center(g0);
+        let far = 0.15 * w.max(h) as f64;
+        let mut picked: Vec<usize> = Vec::new();
+        for downwind in [true, false] {
+            if picked.len() >= p.spots || tmax <= 0.0 {
+                break;
+            }
+            let mut cand: Vec<usize> = (0..n)
+                .filter(|&i| {
+                    let (x, y) = center(i);
+                    let down = (x - cx0) * wd.0 + (y - cy0) * wd.1 > 0.0;
+                    (!downwind || down) && (0.5 * tmax..=0.9 * tmax).contains(&main[i])
+                })
+                .collect();
+            cand.sort_by(|&a, &b| rnd(seed, a as u64, 521).total_cmp(&rnd(seed, b as u64, 521)));
+            for i in cand {
+                if picked.len() >= p.spots {
+                    break;
+                }
+                let (x, y) = center(i);
+                if picked.iter().all(|&j| {
+                    let (a, b) = center(j);
+                    (x - a).hypot(y - b) >= far
+                }) && (x - cx0).hypot(y - cy0) >= far
+                {
+                    picked.push(i);
+                }
+            }
+        }
+        let raw = if picked.is_empty() {
+            main
+        } else {
+            let mut src = vec![(g0, 0.0)];
+            src.extend(picked.iter().map(|&i| (i, 0.55 * main[i])));
+            dijkstra(&src)
+        };
+        // 一律に伸び縮み: いちばん遅い升が S − rough 秒、火の付く所が hold 秒
+        let m = raw.iter().cloned().fold(0.0, f64::max);
+        let s = (p.spread(total) - p.rough).max(0.0);
+        let k = if m > 0.0 { s / m } else { 0.0 };
+        let cell: Vec<f64> = raw.iter().map(|&t| p.hold + t * k).collect();
+        // 画素へ双 1 次で補い、遅い側へぎざぎざを足す
+        let mut tc = Vec::with_capacity(w * h);
+        for y in 0..h {
+            let fy = ((y as f64 + 0.5) / cs as f64 - 0.5).clamp(0.0, (ny - 1) as f64);
+            let (y0, ty) = (fy.floor() as usize, fy - fy.floor());
+            let y1 = (y0 + 1).min(ny - 1);
+            for x in 0..w {
+                let fx = ((x as f64 + 0.5) / cs as f64 - 0.5).clamp(0.0, (nx - 1) as f64);
+                let (x0, tx) = (fx.floor() as usize, fx - fx.floor());
+                let x1 = (x0 + 1).min(nx - 1);
+                let a = cell[y0 * nx + x0] + (cell[y0 * nx + x1] - cell[y0 * nx + x0]) * tx;
+                let b = cell[y1 * nx + x0] + (cell[y1 * nx + x1] - cell[y1 * nx + x0]) * tx;
+                tc.push(a + (b - a) * ty + p.rough * rnd(seed, (y * w + x) as u64, 503));
+            }
+        }
+        Front { w, h, cs, nx, ny, cell, tc, spots: picked.len(), scale: k }
+    }
+
+    /// 絵の座標 (x, y) の時刻（秒。はみ出しは端の画素）
+    pub fn time_at(&self, x: f64, y: f64) -> f64 {
+        let (i, j) = ((x.max(0.0) as usize).min(self.w - 1), (y.max(0.0) as usize).min(self.h - 1));
+        self.tc[j * self.w + i]
+    }
+
+    /// 升の数（テスト用）
+    #[cfg(test)]
+    fn cells(&self) -> (usize, usize, usize) {
+        (self.cs, self.nx, self.ny)
+    }
+}
+
+/// 炎の舌の根元（絵の座標・時刻・乱数）
+struct Site {
+    x: f64,
+    y: f64,
+    t: f64,
+    r: f64,
+}
+
+pub struct Wildfire<'a> {
+    front: &'a Front,
+    photo: &'a [f64],
+    /// 下に現れるもの（描いた絵か地。photo と同じ大きさ）
+    under: Vec<f64>,
+    scr: Screen,
+    p: Params,
+    /// 炎の色と、芯（明るい成分ほど白へ。最大 0.55）・終わり（× 0.45）の色
+    flame: [f64; 3],
+    core: [f64; 3],
+    deep: [f64; 3],
+    /// 風の向き（単位の向き。画面の座標）
+    wd: (f64, f64),
+    u: f64,
+    seed: u64,
+    /// 煙・火の粉（始まる時刻の順）
+    puffs: Vec<Site>,
+    sparks: Vec<Site>,
+    /// 余白をこの色で埋める（透明で書くとき）
+    margin: Option<[f64; 3]>,
+}
+
+impl<'a> Wildfire<'a> {
+    /// photo・under は front と同じ w×h。flame は炎の色・wind は風の向き（度）・amount は火の粉の量
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(front: &'a Front, photo: &'a [f64], under: Vec<f64>, scr: Screen, p: &Params, flame: [f64; 3], wind: f64, amount: f64, seed: u64) -> Wildfire<'a> {
+        let (w, h) = (front.w, front.h);
+        let u = w.max(h) as f64 / 1280.0;
+        let th = wind.to_radians();
+        // 芯: 明るい成分ほど白へ寄せる（橙なら黄の芯。色の向きを保つ）
+        let mx = flame.iter().cloned().fold(1.0, f64::max);
+        let core = flame.map(|c| c + (255.0 - c) * 0.55 * c / mx);
+        let deep = flame.map(|c| c * 0.45);
+        // 間隔 step 画素ごとに 1 つ（升の中でずらす）。時刻は根元の画素の時刻
+        let sites = |step: f64, k: u64| -> Vec<Site> {
+            let step = (step * u).max(1.0);
+            let (mx, my) = ((w as f64 / step).ceil() as usize, (h as f64 / step).ceil() as usize);
+            let mut v = Vec::with_capacity(mx * my);
+            for j in 0..my {
+                for i in 0..mx {
+                    let id = (j * mx + i) as u64;
+                    let x = ((i as f64 + rnd(seed, id, k)) * step).min(w as f64 - 0.5);
+                    let y = ((j as f64 + rnd(seed, id, k + 1)) * step).min(h as f64 - 0.5);
+                    v.push(Site { x, y, t: front.time_at(x, y), r: rnd(seed, id, k + 2) });
+                }
+            }
+            v
+        };
+        // 煙: 燃え終わる少し前から上がる（量は 1 升に floor(smoke) か + 1 つ）
+        let mut puffs = Vec::new();
+        if p.smoke > 0.0 {
+            for (n, s) in sites(24.0, 611).into_iter().enumerate() {
+                let m = p.smoke.floor() as usize + (rnd(seed, n as u64, 614) < p.smoke.fract()) as usize;
+                for q in 0..m {
+                    let r = rnd(seed, (n * 4 + q) as u64, 615);
+                    puffs.push(Site { x: s.x, y: s.y, t: s.t + p.burn * (0.6 + 0.4 * r), r: rnd(seed, (n * 4 + q) as u64, 616) });
+                }
+            }
+        }
+        // 火の粉: 画素の 0.15% × 量。前線から 0〜0.3 秒で離れる
+        let keep = (SPARK_RATE * p.sparks * amount).min(1.0);
+        let mut sparks: Vec<Site> = if keep > 0.0 {
+            (0..w * h)
+                .filter(|&i| rnd(seed, i as u64, 621) < keep)
+                .map(|i| Site { x: (i % w) as f64 + 0.5, y: (i / w) as f64 + 0.5, t: front.tc[i] + SPARK_LAG * rnd(seed, i as u64, 622), r: rnd(seed, i as u64, 623) })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for v in [&mut puffs, &mut sparks] {
+            v.sort_by(|a, b| a.t.total_cmp(&b.t));
+        }
+        Wildfire { front, photo, under, scr, p: p.clone(), flame, core, deep, wd: (th.cos(), -th.sin()), u, seed, puffs, sparks, margin: None }
+    }
+
+    /// 余白を色 c で埋める（透明で書くとき。GDR-ANIM-024）
+    pub fn with_margin(mut self, c: [f64; 3]) -> Self {
+        self.margin = Some(c);
+        self
+    }
+
+    /// 画素 i（絵の座標 x, y）の時刻 t の色
+    fn at(&self, i: usize, x: usize, y: usize, t: f64) -> [f64; 3] {
+        let p = &self.p;
+        let a = t - self.front.tc[i];
+        let o = i * 3;
+        let photo = [self.photo[o], self.photo[o + 1], self.photo[o + 2]];
+        if a <= 0.0 {
+            // 焦げ: 火が付いてから heat 秒かけて前線の先へ広がる
+            let hw = p.heat.min(t - p.hold);
+            if hw > 0.0 && -a < hw {
+                let s = 1.0 - -a / hw;
+                return mix(photo.map(|c| c * (1.0 - 0.3 * s)), [70.0, 38.0, 16.0], 0.4 * s * s);
+            }
+            return photo;
+        }
+        let under = [self.under[o], self.under[o + 1], self.under[o + 2]];
+        if a < p.burn {
+            // 燃える: 芯 → 炎 → 終わりの色。ちらつく
+            // 揺らめき: 上へ流れる 2 段のノイズ（0〜1）。熱い所は芯の色へ、冷めた所は終わりの色へ
+            let (xs, ys) = (x as f64, y as f64);
+            let n = 0.6 * value_noise(xs, ys + 90.0 * t * self.u, 26.0 * self.u, self.seed, 651) + 0.4 * value_noise(xs, ys + 160.0 * t * self.u, 9.0 * self.u, self.seed, 652);
+            let f = a / p.burn;
+            let heat = (1.0 - f).powf(1.5) * (0.2 + 1.3 * n);
+            let c = if heat > 0.6 { mix(self.flame, self.core, ((heat - 0.6) / 0.5).min(1.0)) } else { mix(self.deep, self.flame, heat / 0.6) };
+            // 燃え始めは、焦げきった色から 0.08 秒で移る
+            let burnt = mix(photo.map(|v| v * 0.7), [70.0, 38.0, 16.0], 0.4);
+            return mix(burnt, c, (a / 0.08).min(1.0));
+        }
+        // 2〜3 画素の塊（熾火・崩れのまだら）
+        let blk = (((y as f64 / (2.5 * self.u.max(0.4))) as u64) << 20) ^ ((x as f64 / (2.5 * self.u.max(0.4))) as u64);
+        let b = a - p.burn;
+        let ch = p.char_color;
+        let charred = if b < p.char_ {
+            let r = rnd(self.seed, blk, 641);
+            if r < 0.06 {
+                let k = (1.0 - b / p.char_).powf(2.5) * (0.7 + 0.3 * (11.0 * t + 40.0 * r).sin());
+                mix(ch, self.flame, k * 0.9)
+            } else {
+                ch
+            }
+        } else {
+            ch
+        };
+        if b < p.char_ {
+            return charred;
+        }
+        // 炭が崩れる: 塊ごとに時刻をずらして、まだらに下のものへ
+        let c = b - p.char_;
+        if c >= p.fade {
+            return under;
+        }
+        let k = smooth((c / p.fade) * 1.6 - 0.6 * rnd(self.seed, blk, 642));
+        mix(ch, under, k)
+    }
+
+    /// 時刻 t の絵（炎の舌まで。煙・火の粉は除く）
+    fn picture(&self, t: f64) -> Vec<f64> {
+        let (w, h) = (self.front.w, self.front.h);
+        let mut out = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            for x in 0..w {
+                out.extend(self.at(y * w + x, x, y, t));
+            }
+        }
+        if self.p.flame > 0.0 {
+            self.tongues(&mut out, t);
+        }
+        out
+    }
+
+    /// 炎の舌: 燃えている画素から上（風の横の成分で傾ける）へ炎を伸ばす。高さは上へ流れる縦長のノイズで場所ごとにばらつき、
+    /// 隙間のある舌になる。傾けた線ごとに下から上へたどり、最後に通った燃えている画素からの距離 d と、その画素の熱で決める。
+    /// 半透明で重ねる（下のものについて 1 次。透明で書いても合う）
+    fn tongues(&self, pic: &mut [f64], t: f64) {
+        let (w, h, u, p) = (self.front.w as i64, self.front.h as i64, self.u, &self.p);
+        let lean = 0.6 * self.wd.0;
+        let hmax = p.flame * FLAME_H * u * 1.35;
+        let shift = (lean * h as f64).round() as i64;
+        let (x0, x1) = (shift.min(0) - 1, w + shift.max(0) + 1);
+        for xl in x0..x1 {
+            // 線の上の点: 下の端 y = h − 1 で x = xl、上へ 1 画素ごとに lean だけ横へ
+            let (mut d, mut heat) = (f64::INFINITY, 0.0);
+            for y in (0..h).rev() {
+                let x = xl + (lean * (h - 1 - y) as f64).round() as i64;
+                if x < 0 || x >= w {
+                    // 絵の外を通る間も距離は延びる
+                    d += 1.0;
+                    continue;
+                }
+                let i = (y * w + x) as usize;
+                let a = t - self.front.tc[i];
+                if a > 0.0 && a < p.burn {
+                    let f = a / p.burn;
+                    let hv = (1.0 - f).powf(0.7) * (a / 0.08).min(1.0);
+                    if hv >= heat * (1.0 - d / hmax).max(0.0) {
+                        heat = hv;
+                        d = 0.0;
+                    }
+                } else {
+                    d += 1.0;
+                }
+                // 燃えている画素そのものは帯の揺らめき（at）を見せる
+                if d == 0.0 || d >= hmax || heat <= 0.0 {
+                    continue;
+                }
+                // 舌の高さ: 横に細かく・縦に長く・上へ流れるノイズ
+                let (xs, ys) = (x as f64, y as f64);
+                let n = value_noise(xs * (TONGUE_L / TONGUE_W), ys + TONGUE_V * u * t, TONGUE_L * u, self.seed, 661);
+                let hl = p.flame * FLAME_H * u * (0.2 + 1.15 * n.powf(1.5)) * heat;
+                if d >= hl {
+                    continue;
+                }
+                let k = d / hl;
+                let al = (1.0 - k).powf(0.6) * (1.0 - 0.5 * d / hmax) * heat.min(1.0) * 0.95;
+                let c = if k < 0.2 { mix(self.core, self.flame, k / 0.2) } else { mix(self.flame, self.deep, (k - 0.2) / 0.8) };
+                let o = i * 3;
+                for q in 0..3 {
+                    pic[o + q] += (c[q] - pic[o + q]) * al;
+                }
+            }
+        }
+    }
+}
+
+impl Fx for Wildfire<'_> {
+    fn draw(&self, buf: &mut [u8], t: f64) {
+        let pic = self.picture(t);
+        match self.margin {
+            None => buf.copy_from_slice(&self.scr.render(&pic)),
+            Some(m) => super::render_margin(&self.scr, &pic, m, buf),
+        }
+        let (fw, fh) = (self.scr.fw, self.scr.fh);
+        let (ox, oy) = (self.scr.ox as f64, self.scr.oy as f64);
+        let (u, p) = (self.u, &self.p);
+        // 炎の舌（半透明の重ね + 根元の弱い光の加算）: 根元から先へ細くなる。風の横の成分で傾く
+        // 煙（半透明。炎の後に重ねる。透明で書いたときに暗い側にだけずれる順）: 上がり、風に流され、広がりながら消える
+        let lo = self.puffs.partition_point(|s| s.t < t - SMOKE_LIFE);
+        let hi = self.puffs.partition_point(|s| s.t <= t);
+        for s in &self.puffs[lo..hi] {
+            let e = t - s.t;
+            let k = e / SMOKE_LIFE;
+            let x = s.x + (self.wd.0 * 45.0 * e + 14.0 * (2.0 * e + 7.0 * s.r).sin()) * u;
+            let y = s.y - (55.0 + 25.0 * s.r) * e * u + self.wd.1 * 20.0 * e * u;
+            let r = (12.0 + 34.0 * k) * (0.7 + 0.6 * s.r) * u;
+            let al = 0.22 * smooth(e / 0.4) * (1.0 - k).powf(1.3);
+            draw::disc(buf, fw, fh, ox + x, oy + y, r, 1.0, p.smoke_color, al, false);
+        }
+        // 火の粉（加算）: 上がって揺れながら冷める
+        let lo = self.sparks.partition_point(|s| s.t < t - SPARK_LIFE);
+        let hi = self.sparks.partition_point(|s| s.t <= t);
+        for s in &self.sparks[lo..hi] {
+            let e = t - s.t;
+            let life = 1.5 + 1.5 * s.r;
+            if e >= life {
+                continue;
+            }
+            let k = e / life;
+            let ph = TAU * s.r;
+            let x = s.x + (self.wd.0 * 50.0 * e + 16.0 * (ph + 3.0 * e).sin()) * u;
+            let y = s.y - (80.0 + 120.0 * s.r) * e * u * (1.0 - 0.3 * k) + self.wd.1 * 30.0 * e * u;
+            let col = if k < 0.4 { mix(self.core, self.flame, k / 0.4) } else { mix(self.flame, self.deep, (k - 0.4) / 0.6) };
+            let al = (1.0 - k).powf(0.7) * (0.75 + 0.25 * (17.0 * e + 30.0 * s.r).sin());
+            let sz = (if k < 0.5 { 1.6 } else { 1.1 }) * u.max(0.5);
+            draw::rect(buf, fw, fh, (ox + x, oy + y, sz, sz, 45.0 * (ph / PI), al), col);
+            // 光る点に見えるよう同じ色を少し足す
+            draw::disc(buf, fw, fh, ox + x, oy + y, 2.2 * sz, 1.0, col, 0.25 * al, true);
+        }
+    }
+    fn note(&self) -> String {
+        format!(
+            "{}・飛び火 {}・煙 {}・火の粉 {}",
+            if self.margin.is_some() { "野火で燃える" } else { "野火" },
+            self.front.spots,
+            self.puffs.len(),
+            self.sparks.len()
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::effect::Opts;
+
+    fn set(args: &[(&str, &str)]) -> Params {
+        let mut s = defaults();
+        for (k, v) in args {
+            let mut it = std::iter::once(v.to_string());
+            assert!(s.take(&format!("{PREFIX}{k}"), &mut it).unwrap());
+        }
+        Params::from(&s)
+    }
+
+    #[test]
+    fn end_and_spread() {
+        let p = Params::default();
+        // 既定で終わりはちょうど 4 秒
+        assert!((p.end() - 4.0).abs() < 1e-9, "{}", p.end());
+        assert!((p.spread(15.0) - 9.5).abs() < 1e-9);
+        let q = set(&[("burn", "3"), ("char", "5"), ("fade", "3")]);
+        assert!((q.end() - 11.5).abs() < 1e-9);
+        assert!(q.min_len() > 10.0);
+    }
+
+    #[test]
+    fn round_without_fuel_wind() {
+        // むら・風・飛び火なしでは升の時刻 ÷ 距離が 1〜1.03 倍（16 方向）
+        let p = set(&[("fuel", "0"), ("bias", "0"), ("spots", "0"), ("rough", "0")]);
+        let (w, h) = (400, 300);
+        let f = Front::new(w, h, (200.0, 150.0), 90.0, &p, 1, 15.0);
+        let (cs, nx, ny) = f.cells();
+        let (gx, gy) = (200 / cs, 150 / cs);
+        let k = f.cell.iter().cloned().fold(0.0, f64::max) - p.hold;
+        let far = (0..nx * ny).map(|i| ((i % nx) as f64 - gx as f64).hypot((i / nx) as f64 - gy as f64)).fold(0.0, f64::max);
+        let mut ratios = Vec::new();
+        for i in 0..nx * ny {
+            let d = ((i % nx) as f64 - gx as f64).hypot((i / nx) as f64 - gy as f64);
+            if d > 5.0 {
+                ratios.push((f.cell[i] - p.hold) / k / (d / far));
+            }
+        }
+        let (lo, hi) = ratios.iter().fold((f64::MAX, 0.0f64), |(a, b), &r| (a.min(r), b.max(r)));
+        assert!(hi / lo < 1.03 + 1e-9, "{lo} {hi}");
+    }
+
+    #[test]
+    fn wind_and_spots_and_ends() {
+        let (w, h) = (200, 120);
+        // 風下（上へ）が風上より先
+        let p = set(&[("fuel", "0"), ("spots", "0"), ("rough", "0"), ("bias", "0.6")]);
+        let f = Front::new(w, h, (100.0, 60.0), 90.0, &p, 3, 15.0);
+        assert!(f.time_at(100.0, 20.0) < f.time_at(100.0, 100.0));
+        // 同じ種で同じ・違う種で違う
+        let d = Params::default();
+        let a = Front::new(w, h, (100.0, 108.0), 90.0, &d, 5, 15.0);
+        let b = Front::new(w, h, (100.0, 108.0), 90.0, &d, 5, 15.0);
+        let c = Front::new(w, h, (100.0, 108.0), 90.0, &d, 6, 15.0);
+        assert!(a.tc == b.tc && a.tc != c.tc);
+        // 両端: いちばん早いのは hold・いちばん遅い画素は T − E まで（10 秒と 30 秒・値の端でも）
+        for (len, q) in [(10.0, d.clone()), (30.0, d.clone()), (30.0, set(&[("fuel", "0.9"), ("bias", "0.9"), ("spots", "10"), ("heat", "0"), ("char", "0")]))] {
+            for at in [(0.0, 0.0), (w as f64, h as f64), (100.0, 108.0)] {
+                let f = Front::new(w, h, at, 0.0, &q, 9, len);
+                let lo = f.cell.iter().cloned().fold(f64::MAX, f64::min);
+                let hi = f.tc.iter().cloned().fold(0.0, f64::max);
+                assert!((lo - q.hold).abs() < 1e-9 && hi <= len - q.end() + 1e-9 && f.tc.iter().all(|t| t.is_finite()), "{len} {at:?} {lo} {hi}");
+            }
+        }
+    }
+
+    #[test]
+    fn spots_not_later() {
+        // 飛び火を足した表は、どの升も本火だけの表より遅くない（伸び縮みの前の時刻で）
+        let (w, h) = (240, 160);
+        let d = Params::default();
+        let a = Front::new(w, h, (120.0, 150.0), 90.0, &d, 2, 15.0);
+        let b = Front::new(w, h, (120.0, 150.0), 90.0, &Params { spots: 0, ..d.clone() }, 2, 15.0);
+        assert!(a.spots >= 1 && b.spots == 0);
+        let raw = |f: &Front, i: usize| (f.cell[i] - d.hold) / f.scale;
+        assert!((0..a.cell.len()).all(|i| raw(&a, i) <= raw(&b, i) + 1e-9));
+        assert!((0..a.cell.len()).any(|i| raw(&a, i) < raw(&b, i) - 1e-6));
+    }
+
+    fn frames(fx: &Wildfire, scr: Screen, fs: &[usize]) -> Vec<Vec<u8>> {
+        fs.iter()
+            .map(|&f| {
+                let mut b = vec![0u8; scr.fw * scr.fh * 3];
+                fx.draw(&mut b, f as f64 / 30.0);
+                b
+            })
+            .collect()
+    }
+
+    #[test]
+    fn starts_photo_ends_under() {
+        let (w, h) = (80, 50);
+        let photo: Vec<f64> = (0..w * h * 3).map(|i| (i % 251) as f64).collect();
+        let under = vec![10.0; w * h * 3];
+        for (len, p, aspect) in [(10.0, Params::default(), None), (30.0, set(&[("heat", "2"), ("burn", "3"), ("smoke", "3"), ("sparks", "3"), ("flame", "3")]), Some((9, 16)))] {
+            let o = Opts { len, ..Opts::default() };
+            let (n, total) = o.frames();
+            let scr = Screen::new(w, h, aspect);
+            let f = Front::new(w, h, (40.0, 45.0), 90.0, &p, 4, total);
+            let fx = Wildfire::new(&f, &photo, under.clone(), scr, &p, [255.0, 140.0, 40.0], 90.0, 1.0, 4);
+            let v = frames(&fx, scr, &[0, n - 1]);
+            assert!(v[0] == scr.render(&photo), "len {len}");
+            assert!(v[1] == scr.render(&under), "len {len}");
+            // 燃え尽きた画素は、その後どのコマでも下のもの
+            let t0 = f.tc[0] + p.burn + p.char_ + p.fade;
+            for t in [t0 + 0.01, t0 + 0.5] {
+                if t < total {
+                    assert_eq!(fx.at(0, 0, 0, t), [10.0; 3]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn alpha_matches() {
+        // 透明: 炎・火の粉なしなら下のものに重ねると付けないときと合う。ありなら暗い側にだけずれる（煙の丸めの分は許す）
+        let (w, h) = (64, 40);
+        let photo: Vec<f64> = (0..w * h * 3).map(|i| ((i * 37) % 251) as f64).collect();
+        let under: Vec<f64> = (0..w * h * 3).map(|i| ((i * 11) % 200 + 30) as f64).collect();
+        let scr = Screen::new(w, h, Some((16, 9)));
+        let o = Opts { len: 10.0, ..Opts::default() };
+        let (n, total) = o.frames();
+        // 煙は半透明の円を何枚も重ね、そのたびに 8 ビットに丸めるので、許しを 6 にする（丸めの積み重ね。式は 1 次）
+        for (exact, tol, p) in [(true, 3, set(&[("flame", "0"), ("sparks", "0"), ("smoke", "0")])), (true, 6, set(&[("flame", "0"), ("sparks", "0")])), (false, 3, Params::default())] {
+            let f = Front::new(w, h, (32.0, 36.0), 90.0, &p, 7, total);
+            let mk = |u: Vec<f64>| Wildfire::new(&f, &photo, u, scr, &p, [255.0, 140.0, 40.0], 90.0, 1.0, 7);
+            let (fx, fb, fw) = (mk(under.clone()), mk(vec![0.0; w * h * 3]).with_margin([0.0; 3]), mk(vec![255.0; w * h * 3]).with_margin([255.0; 3]));
+            let len = scr.fw * scr.fh * 3;
+            for fr in [0usize, 60, 100, 150, 200, n - 1] {
+                let (mut a, mut b, mut c) = (vec![0u8; len], vec![0u8; len], vec![0u8; len]);
+                let t = fr as f64 / 30.0;
+                fx.draw(&mut a, t);
+                fb.draw(&mut b, t);
+                fw.draw(&mut c, t);
+                let m = super::super::matte(&b, &c);
+                let mut opaque = 0;
+                for y in 0..h {
+                    for x in 0..w {
+                        let i = (y + scr.oy) * scr.fw + x + scr.ox;
+                        let px = &m[i * 4..i * 4 + 4];
+                        opaque += (px[3] == 255) as usize;
+                        for k in 0..3 {
+                            let v = (px[k] as f64 * px[3] as f64 / 255.0 + under[(y * w + x) * 3 + k] * (1.0 - px[3] as f64 / 255.0)).round() as i32;
+                            let d = v - a[i * 3 + k] as i32;
+                            if exact {
+                                assert!(d.abs() <= tol, "frame {fr}: {d}");
+                            } else {
+                                assert!(d <= tol + 3, "frame {fr}: {d}");
+                            }
+                        }
+                    }
+                }
+                if fr == 0 {
+                    assert_eq!(opaque, w * h);
+                }
+                if fr == n - 1 {
+                    assert!(m.chunks(4).all(|p| p[3] == 0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn small_and_edges() {
+        // 小さい絵・端の火・値の端でも落ちない
+        for (w, h) in [(3, 2), (60, 40)] {
+            for at in [(0.0, 0.0), (w as f64, h as f64)] {
+                let p = set(&[("fuel", "0.9"), ("bias", "0.9"), ("spots", "10"), ("heat", "0"), ("char", "0"), ("flame", "0"), ("smoke", "0"), ("sparks", "0")]);
+                let f = Front::new(w, h, at, 270.0, &p, 1, 15.0);
+                assert!(f.tc.iter().all(|t| t.is_finite()));
+                let scr = Screen::new(w, h, None);
+                let photo = vec![100.0; w * h * 3];
+                let fx = Wildfire::new(&f, &photo, vec![0.0; w * h * 3], scr, &p, [255.0, 140.0, 40.0], 270.0, 1.0, 1);
+                let _ = frames(&fx, scr, &[0, 100, 449]);
+            }
+        }
+    }
+}
