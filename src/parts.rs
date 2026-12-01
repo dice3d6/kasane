@@ -130,7 +130,7 @@ pub fn polygon(g: &Geom) -> Vec<(f64, f64)> {
     }
 }
 
-fn area(p: &[(f64, f64)]) -> f64 {
+pub fn area(p: &[(f64, f64)]) -> f64 {
     let n = p.len();
     (0..n).map(|i| p[i].0 * p[(i + 1) % n].1 - p[(i + 1) % n].0 * p[i].1).sum::<f64>().abs() / 2.0
 }
@@ -641,6 +641,8 @@ pub struct Cue {
     pub t: f64,
     pub kind: CueKind,
     pub strength: f64,
+    /// land・big の行でいちばん大きい図形の番号（置いた順。同じ面積なら先の物。表には書かない。GDR-IO-020）
+    pub shape: Option<usize>,
 }
 
 /// 合図の決め方（`--parts-cues-*`）
@@ -684,6 +686,7 @@ pub fn cue_table(q: &[Cue], digits: usize) -> String {
 /// 図形の位置で雪崩の着地が決まるので、図形を受け取る。逆向きの型には使わない
 pub fn cues(shapes: &[Shape], w: usize, h: usize, pause: f64, avalanche: bool, full_finale: bool, c: &CueCfg) -> Vec<Cue> {
     let grp = groups(shapes, w, h);
+    let areas: Vec<f64> = shapes.iter().map(|s| area(&polygon(&s.e))).collect();
     let (wf, hf) = (w as f64, h as f64);
     let diag: Vec<f64> = shapes.iter().map(|s| { let (x, y) = s.e.center(); ((x / wf + y / hf) / 2.0).clamp(0.0, 1.0) }).collect();
     let p = plan(&grp, avalanche.then_some(&diag[..]));
@@ -698,33 +701,35 @@ pub fn cues(shapes: &[Shape], w: usize, h: usize, pause: f64, avalanche: bool, f
     // 着地: land と big を別に、幅の中の着地を 1 行にまとめる
     let in_av = |g: usize| p.av.as_ref().is_some_and(|av| av.tiers.iter().any(|&(gg, _)| gg == g));
     for big in [false, true] {
-        let mut ls: Vec<(f64, bool)> = (0..grp.len())
+        let mut ls: Vec<(f64, bool, usize)> = (0..grp.len())
             .filter(|&i| Hype::upto(grp[i], c.big_to) == big)
-            .filter_map(|i| first(p.launch[i] + p.dur[i], false).map(|t| (t, in_av(grp[i]))))
+            .filter_map(|i| first(p.launch[i] + p.dur[i], false).map(|t| (t, in_av(grp[i]), i)))
             .collect();
-        ls.sort_by(|a, b| a.0.total_cmp(&b.0));
+        ls.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
         let mut k = 0;
         while k < ls.len() {
-            let (t0, av) = ls[k];
+            let (t0, av, _) = ls[k];
             let wd = if av { c.merge_av } else { c.merge };
             let mut j = k + 1;
             while j < ls.len() && (ls[j].0 - t0 < wd - 1e-9 || ls[j].0 == t0) {
                 j += 1;
             }
             let n = (j - k) as f64;
-            out.push(Cue { t: t0, kind: if big { CueKind::Big } else { CueKind::Land }, strength: if big { 1.0 } else { (n / c.full).min(1.0) } });
+            // その行でいちばん大きい図形（同じ面積なら置いた順で先の物）
+            let rep = ls[k..j].iter().map(|x| x.2).max_by(|&a, &b| areas[a].total_cmp(&areas[b]).then(b.cmp(&a)));
+            out.push(Cue { t: t0, kind: if big { CueKind::Big } else { CueKind::Land }, strength: if big { 1.0 } else { (n / c.full).min(1.0) }, shape: rep });
             k = j;
         }
     }
     for g in 0..G {
         if !p.box_in[g].is_nan() && let Some(t) = first(p.box_in[g], false) {
-            out.push(Cue { t, kind: CueKind::Box, strength: 1.0 });
+            out.push(Cue { t, kind: CueKind::Box, strength: 1.0, shape: None });
         }
     }
     let t_full = p.t_sc + SCATTER;
     for (x, strict, kind) in [(p.t_gap, false, CueKind::Charge), (p.t_sc, false, CueKind::Reveal), (t_full, full_finale, CueKind::Finale)] {
         if let Some(t) = first(x, strict) {
-            out.push(Cue { t, kind, strength: 1.0 });
+            out.push(Cue { t, kind, strength: 1.0, shape: None });
         }
     }
     out.sort_by(|a, b| a.t.total_cmp(&b.t).then((a.kind as u8).cmp(&(b.kind as u8))));

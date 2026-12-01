@@ -1,7 +1,7 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
 
 use crate::effect::Fx as _;
-use crate::{anim, audio, bmp, camera, effect, fit, hype, layers, mask, morph, movie, opts, palette, parts, prep, quiz};
+use crate::{anim, audio, bmp, camera, effect, fit, hype, layers, mask, morph, movie, opts, palette, parts, prep, quiz, synth};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -155,6 +155,8 @@ struct Opt {
     /// 効果音（GDR-IO-018）: 種類ごとのファイル・--parts-se-* の値
     se: Option<[Vec<audio::SeFile>; 6]>,
     se_set: opts::Set,
+    /// はまる音を図形から作る値（GDR-IO-020）
+    synth_set: opts::Set,
     /// ジングル（GDR-IO-019）: 場所ごとのファイル・完成形を延ばす・--parts-jingle-* の値
     jingle: Option<[Vec<audio::SeFile>; 5]>,
     jingle_extend: bool,
@@ -365,6 +367,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         cue_set: opts::Set::new(parts::CUE_PREFIX, parts::CUE_SPECS),
         se: None,
         se_set: opts::Set::new(audio::SE_PREFIX, audio::SE_SPECS),
+        synth_set: opts::Set::new(synth::PREFIX, synth::SPECS),
         jingle: None,
         jingle_extend: false,
         jingle_set: opts::Set::new(audio::JINGLE_PREFIX, audio::JINGLE_SPECS),
@@ -587,6 +590,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             s if o.music_set.take(s, &mut it)? => {}
             s if o.audio_set.take(s, &mut it)? => {}
             s if o.cue_set.take(s, &mut it)? => {}
+            s if o.synth_set.take(s, &mut it)? => {}
             s if o.se_set.take(s, &mut it)? => {}
             s if o.jingle_set.take(s, &mut it)? => {}
             s if s.starts_with('-') && s.len() > 1 => {
@@ -878,6 +882,14 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         }
     }
     audio::SeCfg::from(&o.se_set)?;
+    // はまる音を図形から作る（GDR-IO-020）
+    let uses_synth = o.se.as_ref().is_some_and(|se| audio::is_synth(&se[0]) || audio::is_synth(&se[1]));
+    if let Some(k) = o.synth_set.given()
+        && !uses_synth
+    {
+        return Err(format!("{k} は --parts-se の land か big に synth を書いたときに使います"));
+    }
+    synth::SynthCfg::from(&o.synth_set)?;
     // ジングル（GDR-IO-019）
     if o.jingle.is_some() && o.parts.is_none() {
         return Err("--parts-jingle は --parts と一緒に使います".into());
@@ -1006,9 +1018,10 @@ fn usage() -> String {
     let au = opts::Set::new(audio::AUDIO_PREFIX, audio::AUDIO_SPECS).usage();
     let cu = opts::Set::new(parts::CUE_PREFIX, parts::CUE_SPECS).usage();
     let se = opts::Set::new(audio::SE_PREFIX, audio::SE_SPECS).usage();
+    let sy = opts::Set::new(synth::PREFIX, synth::SPECS).usage();
     let ji = opts::Set::new(audio::JINGLE_PREFIX, audio::JINGLE_SPECS).usage();
     format!(
-        "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}\n部品箱の動画の合図の表（{{名前}}.cues.txt。時刻・種類 land big box charge reveal finale・強さ。GDR-ANIM-029）:\n      --parts-cues ファイル  書き先（既定は動画の名前.cues.txt）\n      --no-parts-cues  書かない\n{cu}\n部品箱の動画の効果音（合図の表の行の時刻に鳴らす。GDR-IO-018）:\n      --parts-se 種類=ファイル[@倍率]+ファイル…,…  種類は land big box charge reveal finale。+ で並べると選び方で替わる。big を書かなければ land の音\n{se}\n部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}",
+        "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}\n部品箱の動画の合図の表（{{名前}}.cues.txt。時刻・種類 land big box charge reveal finale・強さ。GDR-ANIM-029）:\n      --parts-cues ファイル  書き先（既定は動画の名前.cues.txt）\n      --no-parts-cues  書かない\n{cu}\n部品箱の動画の効果音（合図の表の行の時刻に鳴らす。GDR-IO-018）:\n      --parts-se 種類=ファイル[@倍率]+ファイル…,…  種類は land big box charge reveal finale。+ で並べると選び方で替わる。big を書かなければ land の音\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}",
         hype::defaults().usage()
     )
 }
@@ -1182,7 +1195,7 @@ fn check_audio(o: &Opt) -> Result<(), String> {
         return Ok(());
     }
     // 効果音・ジングルのファイルは並べた全部を確かめる（シリーズの途中で初めて誤りにならないように。GDR-IO-018・019）
-    for f in o.se.iter().flatten().flatten() {
+    for f in o.se.iter().flatten().flatten().filter(|f| f.path != audio::SYNTH) {
         crate::platform::audio_duration(&f.path).map_err(|e| format!("--parts-se: {e}"))?;
     }
     for f in o.jingle.iter().flatten().flatten() {
@@ -1264,7 +1277,18 @@ fn jingle_extra(o: &Opt, q: &[parts::Cue], len0: f64) -> Result<f64, String> {
     Ok((over.min(max) * 30.0).ceil() / 30.0)
 }
 
-fn audio_fn<'a>(o: &'a Opt, q: &'a [parts::Cue]) -> Option<movie::AudioFn<'a>> {
+/// 図形 1 つの音の材料（GDR-IO-020）: 形と細長さ・面積の割合（はみ出す分も含む）・色・中心の横の位置
+fn synth_tap(s: &Shape, w: usize, h: usize) -> synth::Tap {
+    let asp = |e: &fit::Ellipse| e.rx.max(e.ry) / e.rx.min(e.ry).max(1e-9);
+    let form = match &s.e {
+        Geom::Ellipse(e) => synth::Form::Ellipse(asp(e)),
+        Geom::Rect(e) => synth::Form::Rect(asp(e)),
+        Geom::Tri(_) => synth::Form::Tri,
+    };
+    synth::Tap { form, area_pct: parts::area(&parts::polygon(&s.e)) / (w * h) as f64 * 100.0, color: s.color, x: s.e.center().0 / w as f64 }
+}
+
+fn audio_fn<'a>(o: &'a Opt, q: &'a [parts::Cue], shapes: &'a [Shape], w: usize, h: usize) -> Option<movie::AudioFn<'a>> {
     if o.music.is_none() && o.se.is_none() && o.jingle.is_none() {
         return None;
     }
@@ -1295,13 +1319,39 @@ fn audio_fn<'a>(o: &'a Opt, q: &'a [parts::Cue]) -> Option<movie::AudioFn<'a>> {
             let cfg = audio::SeCfg::from(&o.se_set)?;
             let mut files: [Vec<(Vec<f32>, f64)>; 6] = Default::default();
             for (k, list) in se.iter().enumerate() {
+                if audio::is_synth(list) {
+                    files[k].push((Vec::new(), list[0].gain));
+                    continue;
+                }
                 for f in list {
                     let d = crate::platform::audio_duration(&f.path)?;
                     files[k].push((crate::platform::audio_read(&f.path, 0.0, d, fmt.rate, fmt.ch)?, f.gain));
                 }
             }
             let cq: Vec<audio::CueAt> = q.iter().map(|c| audio::CueAt { at: fmt.frames(c.t), kind: c.kind as usize, strength: c.strength }).collect();
-            let (se_buf, duck) = audio::render_se(&cq, &files, &cfg, fmt, n);
+            // はまる音を図形から作る（GDR-IO-020）: synth の種類（big を書かず land が synth なら big も）の合図ごとに
+            let syn_kind = |k: usize| audio::is_synth(&se[k]) || (k == 1 && se[1].is_empty() && audio::is_synth(&se[0]));
+            let mut voices: Vec<Option<Vec<f32>>> = vec![None; q.len()];
+            if syn_kind(0) || syn_kind(1) {
+                let sc = synth::SynthCfg::from(&o.synth_set)?;
+                let (mut lo, mut hi, mut folded, mut made) = (f64::MAX, 0.0f64, 0, 0);
+                for (i, c) in q.iter().enumerate() {
+                    if let Some(si) = c.shape
+                        && (c.kind as usize) <= 1
+                        && syn_kind(c.kind as usize)
+                    {
+                        let t = synth_tap(&shapes[si], w, h);
+                        let (f0, fo) = synth::pitch(&t, &sc);
+                        lo = lo.min(f0);
+                        hi = hi.max(f0);
+                        folded += fo as usize;
+                        made += 1;
+                        voices[i] = Some(synth::voice(&t, &sc, fmt.rate, fmt.ch));
+                    }
+                }
+                say!("はまる音を図形から {made} 個作りました（基音 {lo:.0}〜{hi:.0} Hz・範囲へ折り返した {folded} 個。GDR-IO-020）");
+            }
+            let (se_buf, duck) = audio::render_se(&cq, &files, &voices, &cfg, fmt, n);
             audio::min_into(&mut duck_all, &duck);
             audio::mix_into(&mut out, &se_buf);
         }
@@ -1730,7 +1780,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         let len0 = if o.parts_reverse { parts::frames_rev(&grp, o.parts_pause, o.parts_avalanche) } else { parts::frames(&grp, o.parts_pause, o.parts_avalanche) } as f64 / 30.0;
         let extra = jingle_extra(o, &q, len0)?;
         let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), hype: o.hype.then(|| hype::Hype::from(&o.hype_set)), extra, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) } };
-        let scenes = parts::write(&inp, movie::open_with_audio(mp4, audio_fn(o, &q)))?.1;
+        let scenes = parts::write(&inp, movie::open_with_audio(mp4, audio_fn(o, &q, &placed, w, h)))?.1;
         if inp.extra > 0.0 {
             say!("ジングルを鳴り終わるまで見せるため、完成形を {:.2} 秒延ばしました（--parts-jingle-extend）", inp.extra);
         }
@@ -2374,6 +2424,14 @@ mod tests {
         let jc = |x: &str| audio::JingleCfg::from(&args(&format!("{pj} --parts-jingle open=a.wav {x}")).unwrap().jingle_set).unwrap();
         assert_eq!(jc(""), jc("--parts-jingle-volume 1 --parts-jingle-switch-fade 0.1 --parts-jingle-fade-out 0.3 --parts-jingle-index 0 --parts-jingle-pick cycle --parts-jingle-seed 0"));
         assert_eq!((jc("").duck, jc("").attack, jc("").release), ([0.0; 5], [0.2; 5], [0.5; 5]));
+        // はまる音を図形から作る（GDR-IO-020）: --parts-se-synth-* は synth が要る・high < 2 low は誤り・既定の値を書いても同じ
+        let py = "a b.svg -n 2000 --parts p.mp4";
+        assert!(args(&format!("{py} --parts-se land=a.wav --parts-se-synth-high 500")).unwrap_err().contains("synth"));
+        assert!(args(&format!("{py} --parts-se big=synth --parts-se-synth-high 500 --parts-se-synth-key G")).is_ok());
+        assert!(args(&format!("{py} --parts-se land=synth --parts-se-synth-low 400 --parts-se-synth-high 600")).is_err());
+        assert!(args(&format!("{py} --parts-se land=synth --parts-se-synth-key H")).is_err());
+        let yc = |x: &str| synth::SynthCfg::from(&args(&format!("{py} --parts-se land=synth {x}")).unwrap().synth_set).unwrap();
+        assert_eq!(yc(""), yc("--parts-se-synth-ref-freq 330 --parts-se-synth-size-exp 0.5 --parts-se-synth-low 110 --parts-se-synth-high 660 --parts-se-synth-scale major-penta --parts-se-synth-key C --parts-se-synth-modes 6 --parts-se-synth-split 0.25 --parts-se-synth-aspect-max 4 --parts-se-synth-bright 1 --parts-se-synth-sat 1 --parts-se-synth-decay 0.5 --parts-se-synth-decay-size 0.3 --parts-se-synth-pan 0.7"));
         // 差し込む曲（GDR-IO-017）: --parts が要る・*-* は --parts-music が要る・ループの値はループが要る・抑えの組み合わせ
         let pm = "a b.svg -n 2000 --parts p.mp4";
         assert!(args("a b.svg --parts-music m.wav").unwrap_err().contains("--parts と一緒"));

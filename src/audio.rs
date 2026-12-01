@@ -49,6 +49,14 @@ pub const SE_SPECS: &[Spec] = &[
 /// 合図の種類の名前（合図の表と同じ順。GDR-ANIM-029）
 pub const KINDS: [&str; 6] = ["land", "big", "box", "charge", "reveal", "finale"];
 
+/// ファイルの代わりに書くと、kasane がはまる図形ごとに音を作る語（GDR-IO-020）
+pub const SYNTH: &str = "synth";
+
+/// その種類が synth か
+pub fn is_synth(list: &[SeFile]) -> bool {
+    list.len() == 1 && list[0].path == SYNTH
+}
+
 /// 効果音のファイル 1 本（パス・音量の倍率）
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeFile {
@@ -59,6 +67,17 @@ pub struct SeFile {
 /// `--parts-se` の値を読む: 種類ごとのファイルの並び（KINDS の順。書かなかった種類は空）
 pub fn parse_se(v: &str) -> Result<[Vec<SeFile>; 6], String> {
     let l = parse_files(v, &KINDS, "--parts-se", "種類")?;
+    // synth の語（GDR-IO-020）: land・big だけ・ほかと並べない
+    for (k, list) in l.iter().enumerate() {
+        if list.iter().any(|f| f.path == SYNTH) {
+            if k > 1 {
+                return Err(format!("--parts-se の synth は land・big にだけ書けます（{} は 1 枚の図形の着地ではありません）", KINDS[k]));
+            }
+            if list.len() > 1 {
+                return Err(format!("--parts-se の {} の synth は + でほかと並べられません（synth という名前のファイルは ./synth）", KINDS[k]));
+            }
+        }
+    }
     Ok(std::array::from_fn(|i| l[i].clone()))
 }
 
@@ -207,37 +226,44 @@ pub struct CueAt {
 }
 
 /// 効果音の音の列と、曲に掛ける大きさ（1 標本ごと。曲がなくても作る）を作る（GDR-IO-018）。
-/// files は種類ごとの（音の列（fmt の形）・倍率）の並び（KINDS の順）
-pub fn render_se(cues: &[CueAt], files: &[Vec<(Vec<f32>, f64)>; 6], c: &SeCfg, f: Fmt, total: usize) -> (Vec<f32>, Vec<f32>) {
+/// files は種類ごとの（音の列（fmt の形）・倍率）の並び（KINDS の順）。synth は合図ごとの作った音（GDR-IO-020。
+/// Some の合図はその音を鳴らし、倍率は files のその種類の 1 つ目。空の並びなら作った音はない）
+pub fn render_se(cues: &[CueAt], files: &[Vec<(Vec<f32>, f64)>; 6], synth: &[Option<Vec<f32>>], c: &SeCfg, f: Fmt, total: usize) -> (Vec<f32>, Vec<f32>) {
+    let syn = |i: usize| synth.get(i).and_then(|x| x.as_ref());
     let ch = f.ch;
     let mut out = vec![0.0f32; total * ch];
     let mut duck = vec![1.0f32; total];
     // 鳴らす音: big の音がなければ land の音（選ぶ順も land と一緒）
     let pool = |k: usize| if k == 1 && files[1].is_empty() { 0 } else { k };
     let mut count = [0usize; 6];
-    for q in cues {
-        if !files[pool(q.kind)].is_empty() {
+    for (i, q) in cues.iter().enumerate() {
+        if !files[pool(q.kind)].is_empty() && syn(i).is_none() {
             count[pool(q.kind)] += 1;
         }
     }
     let seqs: Vec<Vec<usize>> = (0..6).map(|k| picks(files[k].len(), count[k], c.pick, c.seed, k as u64)).collect();
     let mut used = [0usize; 6];
     // 声: (始まり・終わり・止め始め・ファイル・音量・種類)
-    let mut voices: Vec<(usize, usize, Option<usize>, (usize, usize), f64, usize)> = Vec::new();
+    let mut voices: Vec<(usize, usize, Option<usize>, &[f32], f64, usize)> = Vec::new();
     let mut active: Vec<usize> = Vec::new();
     let vf = f.frames(c.voice_fade).max(1);
-    for q in cues {
+    for (ci, q) in cues.iter().enumerate() {
         let pk = pool(q.kind);
         if files[pk].is_empty() || q.at >= total {
             continue;
         }
-        let fi = seqs[pk][used[pk]];
-        used[pk] += 1;
-        let (pcm, g) = &files[pk][fi];
+        let (pcm, g): (&[f32], f64) = match syn(ci) {
+            Some(v) => (v, files[pk][0].1),
+            None => {
+                let fi = seqs[pk][used[pk]];
+                used[pk] += 1;
+                (&files[pk][fi].0, files[pk][fi].1)
+            }
+        };
         let len = pcm.len() / ch;
         let st = if q.kind == 0 { q.strength.max(c.land_min) } else { q.strength };
         let id = voices.len();
-        voices.push((q.at, (q.at + len).min(total), None, (pk, fi), g * c.volume * st, q.kind));
+        voices.push((q.at, (q.at + len).min(total), None, pcm, g * c.volume * st, q.kind));
         // 同時の数の上限は land・big だけで数える（1 度きりの音は止めない）
         if q.kind <= 1 {
             active.retain(|&v| voices[v].1 > q.at && voices[v].2.is_none());
@@ -250,8 +276,7 @@ pub fn render_se(cues: &[CueAt], files: &[Vec<(Vec<f32>, f64)>; 6], c: &SeCfg, f
         }
     }
     let (att, rel) = (f.frames(c.attack).max(1), f.frames(c.release).max(1));
-    for &(s0, e, stop, (pk, fi), g, kind) in &voices {
-        let pcm = &files[pk][fi].0;
+    for &(s0, e, stop, pcm, g, kind) in &voices {
         for k in s0..e {
             let mut gg = g;
             if let Some(sa) = stop
@@ -746,6 +771,10 @@ mod tests {
         assert!(parse_se("land=a.wav++b.wav").unwrap_err().contains("空"));
         assert!(parse_se("land=a.wav@3").is_err());
         assert!(parse_se("land").is_err());
+        // synth（GDR-IO-020）: land・big だけ・並べない・./synth はファイル
+        assert!(is_synth(&parse_se("land=synth@0.35").unwrap()[0]));
+        assert!(parse_se("box=synth").is_err() && parse_se("land=synth+a.wav").is_err());
+        assert!(!is_synth(&parse_se("land=./synth").unwrap()[0]));
         assert_eq!(parse_duck("").unwrap(), [1.0, 0.6, 0.6, 0.6, 0.6, 0.6]);
         assert_eq!(parse_duck("0.3").unwrap(), [1.0, 0.3, 0.3, 0.3, 0.3, 0.3]);
         assert_eq!(parse_duck("charge=0.2,land=0.9").unwrap(), [0.9, 0.6, 0.6, 0.2, 0.6, 0.6]);
@@ -783,18 +812,18 @@ mod tests {
         files[2] = vec![(vec![1.0; 300], 1.0)];
         let c = |at, kind, strength| CueAt { at, kind, strength };
         // 合図の位置に鳴る・強さの下限・cycle で 2 本を交互・big は land の音で
-        let (o, d) = render_se(&[c(100, 0, 0.1), c(200, 0, 1.0), c(300, 1, 1.0)], &files, &cfg, F, 1000);
+        let (o, d) = render_se(&[c(100, 0, 0.1), c(200, 0, 1.0), c(300, 1, 1.0)], &files, &[], &cfg, F, 1000);
         assert_eq!((o[99], o[100], o[149], o[150]), (0.0, 0.4, 0.4, 0.0));
         assert_eq!((o[200], o[300]), (0.5, 1.0));
         // land では曲を下げない・big は 0.6 に下げる（attack 前から下がり始め、合図で下がりきり、鳴り終わりから戻す）
         assert_eq!(d[150], 1.0);
         assert!(d[199] == 1.0 && d[200] < 1.0 && d[250] > 0.6 && (d[299] - 0.6).abs() < 1e-6 && (d[349] - 0.6).abs() < 1e-6 && (d[449] - 0.798).abs() < 1e-3 && d[549] > 0.99 && d[550] == 1.0);
         // 同時の数の上限は land・big だけ: 3 つ目の land で 1 つ目を絞って止める。box は止めない
-        let (o, _) = render_se(&[c(10, 2, 1.0), c(100, 0, 1.0), c(110, 0, 1.0), c(120, 0, 1.0)], &files, &cfg, F, 1000);
+        let (o, _) = render_se(&[c(10, 2, 1.0), c(100, 0, 1.0), c(110, 0, 1.0), c(120, 0, 1.0)], &files, &[], &cfg, F, 1000);
         // 125: box 1 + 1 つ目（絞りの半ば 0.5）+ 2 つ目 0.5 + 3 つ目 1。131: 1 つ目は止まった
         assert!((o[125] - 3.0).abs() < 1e-6 && (o[131] - 2.5).abs() < 1e-6 && o[200] == 1.0 && o[305] == 1.0 && o[310] == 0.0);
         // 終わりで 0 まで絞る
-        let (o, _) = render_se(&[c(990, 2, 1.0)], &files, &cfg, F, 1000);
+        let (o, _) = render_se(&[c(990, 2, 1.0)], &files, &[], &cfg, F, 1000);
         assert_eq!(o[999], 0.0);
     }
 
