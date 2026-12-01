@@ -1997,6 +1997,13 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             }
         }
         let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), hype: o.hype.then(|| hype::Hype::from(&o.hype_set)), extra, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) }, digit: t.digit.clone() };
+        // 印の桁のスロー（GDR-FIT-016 の追記）: 合図の時刻も動画の時刻にずらす
+        let mut q = q;
+        if let Some(st) = parts::stretch(&inp) {
+            for c in &mut q {
+                c.t = st.to_video(c.t);
+            }
+        }
         let scenes = parts::write(&inp, movie::open_with_audio(mp4, audio_fn(o, &q, &placed, w, h)))?.1;
         if inp.extra > 0.0 {
             say!("完成形を {:.2} 秒延ばしました（ジングルを鳴り終わるまで・完成形の文字を読む時間まで。--parts-jingle-extend・--parts-finale-text-read）", inp.extra);

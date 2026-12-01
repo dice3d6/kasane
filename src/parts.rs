@@ -1039,6 +1039,100 @@ fn blurred_bg(photo: &[f64], w: usize, h: usize, sw: usize, sh: usize) -> Vec<f6
     out
 }
 
+/// 印の桁（GDR-FIT-016）: auto は円周率のときファインマン・ポイント（小数 762〜767 桁）
+fn mark_of(h: &Hype, dg: &crate::glyph::Digits) -> Vec<(usize, usize)> {
+    h.meter_mark.clone().unwrap_or_else(|| if dg.pi { vec![(762, 767)] } else { Vec::new() })
+}
+
+/// 印の範囲を列の添字（円周率は「3」が 0・小数の k 桁目が k。ほかは k 桁目が k − 1）の [始め, 終わり) にする
+fn mark_index(mark: &[(usize, usize)], pi: bool) -> Vec<(usize, usize)> {
+    let mut v: Vec<(usize, usize)> = mark.iter().map(|&(a, b)| if pi { (a, b + 1) } else { (a.saturating_sub(1), b) }).collect();
+    v.sort();
+    v
+}
+
+/// 印の桁のスロー（GDR-FIT-016 の追記）: 実際の時刻 u と動画の時刻 v の対応。区間 (u0, u1, v0, v1) の外は一定の差でずれる
+#[derive(Clone, Debug, Default)]
+pub struct Stretch {
+    segs: Vec<(f64, f64, f64, f64)>,
+}
+
+impl Stretch {
+    /// 延びた長さ（秒）
+    pub fn extra(&self) -> f64 {
+        self.segs.iter().map(|s| (s.3 - s.2) - (s.1 - s.0)).sum()
+    }
+
+    /// 実際の時刻 → 動画の時刻
+    pub fn to_video(&self, u: f64) -> f64 {
+        let mut add = 0.0;
+        for &(u0, u1, v0, v1) in &self.segs {
+            if u < u0 {
+                break;
+            }
+            if u < u1 {
+                return v0 + (u - u0) / (u1 - u0) * (v1 - v0);
+            }
+            add = v1 - u1;
+        }
+        u + add
+    }
+
+    /// 動画の時刻 → 実際の時刻（止める区間は同じ時刻のまま）
+    pub fn to_real(&self, v: f64) -> f64 {
+        let mut add = 0.0;
+        for &(u0, u1, v0, v1) in &self.segs {
+            if v < v0 {
+                break;
+            }
+            if v < v1 {
+                return if u1 > u0 { u0 + (v - v0) / (v1 - v0) * (u1 - u0) } else { u0 };
+            }
+            add = u1 - v1;
+        }
+        v + add
+    }
+}
+
+/// 印の桁の間だけ動画全体をスローにする対応（メーターに数字を並べ、印があり、video のとき。ほかは None）。
+/// 着いた数が印の始めに来てから、印の終わりが左の端で切れるまで（見える桁の数から数える）: 印の桁は 1 桁ごとに step 秒・出そろったら hold 秒止める・その後は 1 桁ごとに scroll 秒
+pub fn stretch(inp: &Input) -> Option<Stretch> {
+    let h = inp.hype.as_ref().filter(|h| h.meter && h.meter_mark_video && h.meter_digits != Some(false) && !inp.reverse)?;
+    let dg = inp.digit.as_ref()?;
+    let (a, e) = *mark_index(&mark_of(h, dg), dg.pi).first()?;
+    let grp = groups(inp.shapes, inp.w, inp.h);
+    let (w, hh) = (inp.w as f64, inp.h as f64);
+    let diag: Vec<f64> = inp.shapes.iter().map(|s| { let (x, y) = s.e.center(); ((x / w + y / hh) / 2.0).clamp(0.0, 1.0) }).collect();
+    let p = plan(&grp, inp.avalanche.then_some(&diag[..]));
+    let mut land: Vec<f64> = (0..inp.shapes.len()).map(|i| real(p.launch[i] + p.dur[i], &p.stops, inp.pause)).collect();
+    land.sort_by(f64::total_cmp);
+    // 見える桁の数: メーターの幅 ÷ 数字 1 つの幅（Glyphs::new と同じ幅）
+    let lay = layout_m(inp.w, inp.h, inp.landscape, inp.title.is_some(), Some((h.meter_pos, h.meter_h)));
+    let (mx0, _, mx1, _) = lay.meter?;
+    let pad = if lay.meter_over { 8.0 } else { 0.0 };
+    let vis = ((mx1 - mx0 - 2.0 * pad) / (h.meter_font * 0.62).ceil().max(1.0)).floor() as usize;
+    let last = (e + vis).min(land.len());
+    if a == 0 || a >= last {
+        return None;
+    }
+    // 着いた数が c になる時刻は land[c − 1]
+    let mut segs = Vec::new();
+    let mut v = land[a - 1];
+    for c in (a + 1)..=last {
+        let (u0, u1) = (land[c - 2], land[c - 1]);
+        let d = if c <= e { h.meter_mark_step } else { h.meter_mark_scroll };
+        if d > 0.0 || u1 > u0 {
+            segs.push((u0, u1, v, v + d.max(u1 - u0)));
+            v += d.max(u1 - u0);
+        }
+        if c == e && h.meter_mark_hold > 0.0 {
+            segs.push((u1, u1, v, v + h.meter_mark_hold));
+            v += h.meter_mark_hold;
+        }
+    }
+    Some(Stretch { segs })
+}
+
 /// 部品箱の動画のコマを .mov に書く。区切りの時刻の表を返す
 pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Scene>), String> {
     let n = inp.shapes.len();
@@ -1048,7 +1142,9 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     let diag: Vec<f64> = inp.shapes.iter().map(|s| { let (x, y) = s.e.center(); ((x / w + y / h) / 2.0).clamp(0.0, 1.0) }).collect();
     let p = plan(&grp, inp.avalanche.then_some(&diag[..]));
     let pause = inp.pause;
-    let total = if inp.reverse { frames_rev(&grp, pause, inp.avalanche) } else { frames(&grp, pause, inp.avalanche) } + (inp.extra * FPS).round() as usize;
+    // 印の桁のスロー（GDR-FIT-016 の追記）: 延びた分だけコマを足す
+    let slow_mo = stretch(inp);
+    let total = if inp.reverse { frames_rev(&grp, pause, inp.avalanche) } else { frames(&grp, pause, inp.avalanche) } + (inp.extra * FPS).round() as usize + slow_mo.as_ref().map_or(0, |s| (s.extra() * FPS).round() as usize);
     let rv = rev(&p);
     let lay = layout_m(inp.w, inp.h, inp.landscape, inp.title.is_some(), inp.hype.as_ref().filter(|h| h.meter).map(|h| (h.meter_pos, h.meter_h)));
     let Layout { dim, sc, pw, ph, ox, oy, ly, bx0, by0, bx1, by1, tx, tw: txw, meter: meter_box, meter_over } = lay;
@@ -1187,7 +1283,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     };
     // 数字の列で色を変える桁（GDR-FIT-016）: auto は円周率のときファインマン・ポイント（小数 762〜767 桁の 999999）
     let mark: Vec<(usize, usize)> = match (hyp, &inp.digit) {
-        (Some(h), Some(dg)) => h.meter_mark.clone().unwrap_or_else(|| if dg.pi { vec![(762, 767)] } else { Vec::new() }),
+        (Some(h), Some(dg)) => mark_of(h, dg),
         _ => Vec::new(),
     };
     let mark_gl = match hyp.filter(|h| h.meter && !mark.is_empty()) {
@@ -1320,20 +1416,17 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     // 止めた後に流している印の終わり（列の添字）と、前のコマで左の端に見えていた最初の添字
     let (mut trail, mut first_vis): (Option<usize>, usize) = (None, 0);
     // 印の範囲を列の添字（円周率は「3」が 0・小数の k 桁目が k。ほかは k 桁目が k − 1）の [始め, 終わり) にする
-    let mark_idx: Vec<(usize, usize)> = {
-        let pi = inp.digit.as_ref().is_some_and(|d| d.pi);
-        let mut v: Vec<(usize, usize)> = mark.iter().map(|&(a, b)| if pi { (a, b + 1) } else { (a.saturating_sub(1), b) }).collect();
-        v.sort();
-        v
-    };
+    let mark_idx = mark_index(&mark, inp.digit.as_ref().is_some_and(|d| d.pi));
     for f in 0..total {
         // 逆向きの型は、今の型の時刻を後ろから辿る（終わりは止める。GDR-ANIM-014）
-        let t = if inp.reverse { rv.a - warp(f as f64 / FPS, &rv.stops, pause).min(rv.end) } else { warp(f as f64 / FPS, &p.stops, pause) };
+        // 動画の時刻 → 実際の時刻（スローの間はゆっくり進む）
+        let fu = slow_mo.as_ref().map_or(f as f64 / FPS, |s| s.to_real(f as f64 / FPS));
+        let t = if inp.reverse { rv.a - warp(fu, &rv.stops, pause).min(rv.end) } else { warp(fu, &p.stops, pause) };
         for q in buf.chunks_exact_mut(3) {
             q.copy_from_slice(&PAGE);
         }
         // 演出の経過は実際の時刻で数える（止めている間も進む。GDR-ANIM-028）
-        let tr = f as f64 / FPS;
+        let tr = fu;
         let popk = |i: usize| -> f64 {
             match hy {
                 Some(h) if h.pop > 0.0 && h.pop_time > 0.0 && Hype::upto(grp[i], h.pop_to) => {
@@ -1576,7 +1669,8 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                     // 数字を並べる（GDR-FIT-016）: 着いた数字を右から詰め、あふれたら左から消す（折り返さない）
                     let tgt = landed.len();
                     let slow = hyp.map_or(0.0, |h| h.meter_mark_step);
-                    if tgt < shown {
+                    if tgt < shown || slow_mo.is_some() {
+                        // 動画全体をスローにするときは、メーターは着いた数どおり
                         shown = tgt;
                     } else if tr < hold_until {
                     } else if let Some(e) = trail {
@@ -1788,6 +1882,12 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     // 完成形を延ばした分は、区切りの表の最後の行だけに足す（GDR-IO-019）
     if let Some(last) = table.last_mut() {
         last.end += inp.extra;
+    }
+    if let Some(st) = &slow_mo {
+        for sc in &mut table {
+            sc.start = st.to_video(sc.start);
+            sc.end = st.to_video(sc.end);
+        }
     }
     Ok((out, if inp.burst { table } else { without_burst(table) }))
 }
@@ -2068,5 +2168,18 @@ mod tests {
         assert_eq!(at(10, 10), 0.0);
         assert_eq!(at(4, 10), 255.0);
         assert_eq!(at(0, 0), 0.0);
+    }
+
+    #[test]
+    fn stretch_maps_both_ways() {
+        // 10〜11 秒を 3 秒に延ばし、11 秒で 1 秒止める
+        let st = Stretch { segs: vec![(10.0, 11.0, 10.0, 13.0), (11.0, 11.0, 13.0, 14.0)] };
+        assert_eq!(st.extra(), 3.0);
+        assert_eq!(st.to_video(5.0), 5.0);
+        assert!((st.to_video(10.5) - 11.5).abs() < 1e-12);
+        assert_eq!(st.to_video(12.0), 15.0);
+        assert!((st.to_real(11.5) - 10.5).abs() < 1e-12);
+        assert_eq!(st.to_real(13.5), 11.0);
+        assert_eq!(st.to_real(15.0), 12.0);
     }
 }

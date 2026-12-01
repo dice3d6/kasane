@@ -37,6 +37,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "meter-text-color", ty: Ty::Color("ffffff"), help: "文字の色" },
     Spec { name: "meter-digits", ty: Ty::Choice(&["auto", "on", "off"], "auto"), help: "割合と数の文字の代わりに、着いた数字を右から詰めて並べる（あふれたら左から消える。--digit-order pi なら 3.14159…。auto は数字の図形のとき。GDR-FIT-016）" },
     Spec { name: "meter-digits-mark", ty: Ty::Text("auto"), help: "数字の列で色を変える桁（小数の桁の番号の範囲 762-767 をカンマで並べる。auto は --digit-order pi のときファインマン・ポイント 762-767。off でなし）" },
+    Spec { name: "meter-digits-mark-slow", ty: Ty::Choice(&["video", "meter"], "video"), help: "印の桁で遅くするもの（video 動画全体をスローにし、メーターは着いた数どおり・meter メーターの列だけ遅らせて後で追いつく）" },
     Spec { name: "meter-digits-mark-step", ty: Ty::Num(0.0, 2.0, 0.25), help: "色を変える桁を 1 桁ずつ出す間（秒。数字の流れをそこだけ遅くする。0 で遅くしない）" },
     Spec { name: "meter-digits-mark-hold", ty: Ty::Num(0.0, 10.0, 1.0), help: "色を変える桁が出そろってから止める長さ（秒）" },
     Spec { name: "meter-digits-mark-scroll", ty: Ty::Num(0.0, 2.0, 0.1), help: "止めた後、色を変えた桁が左の端で全部切れるまで 1 桁ずつ流す間（秒。0 ですぐ追いつく）" },
@@ -125,6 +126,8 @@ pub struct Hype {
     /// 印の桁を出す間・出そろってから止める長さ（秒）・追いつく速さ（桁/秒）
     pub meter_mark_step: f64,
     pub meter_mark_hold: f64,
+    /// 印の桁で動画全体をスローにするか（false ならメーターの列だけ遅らせる）
+    pub meter_mark_video: bool,
     pub meter_mark_scroll: f64,
     pub meter_catch: f64,
     pub rank: [String; 5],
@@ -208,6 +211,7 @@ impl Hype {
             meter_mark_color: s.color("meter-digits-mark-color"),
             meter_mark_step: n("meter-digits-mark-step"),
             meter_mark_hold: n("meter-digits-mark-hold"),
+            meter_mark_video: s.str("meter-digits-mark-slow") == "video",
             meter_mark_scroll: n("meter-digits-mark-scroll"),
             meter_catch: n("meter-digits-catch"),
             meter_hide: match s.str("meter-hide") {
