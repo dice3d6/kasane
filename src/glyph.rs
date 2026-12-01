@@ -178,6 +178,8 @@ pub struct Digits {
     pub glyphs: Glyphs,
     /// 置く順の数字（空なら数字も探す = free）
     pub seq: Vec<u8>,
+    /// 円周率の順か（メーターで 3 の後に小数点を書く）
+    pub pi: bool,
 }
 
 impl Digits {
@@ -189,7 +191,7 @@ impl Digits {
             s if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => s.bytes().map(|b| b - b'0').collect(),
             s => return Err(format!("--digit-order は free・pi・数字の列（0〜9）です: {s}")),
         };
-        Ok(Digits { glyphs, seq })
+        Ok(Digits { glyphs, seq, pi: order == "pi" })
     }
 
     /// 置いた数 placed の次に置く数字（free なら None）

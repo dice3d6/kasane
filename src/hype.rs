@@ -35,6 +35,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "meter-font", ty: Ty::Num(8.0, 60.0, 22.0), help: "文字の大きさ（画素）" },
     Spec { name: "meter-color", ty: Ty::Color("ffd84a"), help: "棒の色" },
     Spec { name: "meter-text-color", ty: Ty::Color("ffffff"), help: "文字の色" },
+    Spec { name: "meter-digits", ty: Ty::Choice(&["auto", "on", "off"], "auto"), help: "割合と数の文字の代わりに、着いた数字を右から詰めて並べる（あふれたら左から消える。--digit-order pi なら 3.14159…。auto は数字の図形のとき。GDR-FIT-016）" },
     Spec { name: "meter-hide", ty: Ty::Choice(&["gap", "reveal", "never"], "reveal"), help: "消える場面（しめの間・答えの始まり・消さない）" },
     Spec { name: "rank", ty: Ty::List(5, "SSR,SR,R,N,N"), help: "大きさごとの札（特大・大・中・小・極小。超極小は極小の札。空はその大きさで出さない）" },
     Spec { name: "rank-time", ty: Ty::Num(0.0, 2.0, 0.4), help: "札が大きく出て縮む長さ（秒）" },
@@ -110,6 +111,8 @@ pub struct Hype {
     pub meter_color: [f64; 3],
     pub meter_text_color: [f64; 3],
     pub meter_hide: MeterHide,
+    /// メーターに数字を並べる（auto は数字の図形のとき。GDR-FIT-016）
+    pub meter_digits: Option<bool>,
     pub rank: [String; 5],
     pub rank_time: f64,
     pub rank_size: f64,
@@ -182,6 +185,11 @@ impl Hype {
             meter_font: n("meter-font"),
             meter_color: s.color("meter-color"),
             meter_text_color: s.color("meter-text-color"),
+            meter_digits: match s.str("meter-digits") {
+                "on" => Some(true),
+                "off" => Some(false),
+                _ => None,
+            },
             meter_hide: match s.str("meter-hide") {
                 "gap" => MeterHide::Gap,
                 "never" => MeterHide::Never,

@@ -786,8 +786,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         return Err(format!("{k} は --shape digit と一緒に使います"));
     }
     if o.kinds.only() == Some(Kind::Digit) {
-        if o.layers.is_some() || o.parts.is_some() || o.morph.is_some() || o.effect.is_some() {
-            return Err("数字の図形（--shape digit）は --layers・--parts・--morph・--effect と一緒に使えません".into());
+        if o.layers.is_some() || o.morph.is_some() || o.effect.is_some() {
+            return Err("数字の図形（--shape digit）は --layers・--morph・--effect と一緒に使えません".into());
         }
         if o.style.is_some_and(|st| st.stroke.is_some() || st.grid.is_some()) {
             return Err("数字の図形（--shape digit）は縁の線・格子の作風（stainedglass・pixelart）と一緒に使えません".into());
@@ -796,6 +796,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         if !(ord == "free" || ord == "pi" || !ord.is_empty() && ord.bytes().all(|b| b.is_ascii_digit())) {
             return Err(format!("--digit-order は free・pi・数字の列（0〜9）です: {ord}"));
         }
+    }
+    if o.hype_set.str("meter-digits") == "on" && o.kinds.only() != Some(Kind::Digit) {
+        return Err("--parts-hype-meter-digits on は --shape digit と一緒に使います".into());
     }
     // エフェクト（GDR-ANIM-017）
     if !o.effect_under.is_empty() && o.effect.is_none() {
@@ -1992,7 +1995,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
                 }
             }
         }
-        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), hype: o.hype.then(|| hype::Hype::from(&o.hype_set)), extra, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) } };
+        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), hype: o.hype.then(|| hype::Hype::from(&o.hype_set)), extra, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) }, digit: t.digit.clone() };
         let scenes = parts::write(&inp, movie::open_with_audio(mp4, audio_fn(o, &q, &placed, w, h)))?.1;
         if inp.extra > 0.0 {
             say!("完成形を {:.2} 秒延ばしました（ジングルを鳴り終わるまで・完成形の文字を読む時間まで。--parts-jingle-extend・--parts-finale-text-read）", inp.extra);

@@ -204,6 +204,90 @@ fn fill(buf: &mut [f64], (sw, sh): (usize, usize), p: &[(f64, f64)], col: [f64; 
     }
 }
 
+/// 部品の形（凸の多角形 1 つか、数字の字形のいくつもの輪郭。GDR-FIT-016）
+#[derive(Clone)]
+struct Outline {
+    convex: bool,
+    cs: Vec<Vec<(f64, f64)>>,
+}
+
+/// 部品を塗る（凸なら fill、数字は非零の巻き数で塗る）
+fn fill_shape(buf: &mut [f64], dim: (usize, usize), o: &Outline, col: [f64; 3], alpha: f64, clip: Option<(f64, f64, f64, f64)>, out_a: f64) {
+    if o.convex {
+        fill(buf, dim, &o.cs[0], col, alpha, clip, out_a);
+    } else {
+        fill_nonzero(buf, dim, &o.cs, col, alpha, clip, out_a);
+    }
+}
+
+/// いくつもの輪郭で囲まれた所（非零の巻き数）を塗る。縁は画素を縦に 4 本の線に分け、線ごとの区間の重なりでぼかす
+fn fill_nonzero(buf: &mut [f64], (sw, sh): (usize, usize), cs: &[Vec<(f64, f64)>], col: [f64; 3], alpha: f64, clip: Option<(f64, f64, f64, f64)>, out_a: f64) {
+    if alpha <= 0.0 {
+        return;
+    }
+    let mut ed: Vec<(f64, f64, f64, f64)> = Vec::new();
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for c in cs.iter().filter(|c| c.len() >= 3) {
+        let mut prev = *c.last().unwrap();
+        for &q in c {
+            ed.push((prev.0, prev.1, q.0, q.1));
+            prev = q;
+            x0 = x0.min(q.0);
+            y0 = y0.min(q.1);
+            x1 = x1.max(q.0);
+            y1 = y1.max(q.1);
+        }
+    }
+    if ed.is_empty() || x1 < 0.0 || y1 < 0.0 || x0 > sw as f64 || y0 > sh as f64 {
+        return;
+    }
+    const L: usize = 4;
+    let (xa, ya) = (x0.floor().max(0.0) as usize, y0.floor().max(0.0) as usize);
+    let xb = (x1.ceil().max(0.0) as usize).min(sw);
+    let yb = (y1.ceil().max(0.0) as usize).min(sh);
+    let (mut xs, mut iv, mut row) = (Vec::new(), Vec::new(), vec![0.0f64; xb.saturating_sub(xa) + 1]);
+    for y in ya..yb {
+        iv.clear();
+        for k in 0..L {
+            crate::glyph::spans(&ed, y as f64 + (k as f64 + 0.5) / L as f64, &mut xs, &mut iv);
+        }
+        if iv.is_empty() {
+            continue;
+        }
+        row.iter_mut().for_each(|v| *v = 0.0);
+        for &(a, b) in &iv {
+            let (a, b) = (a.max(xa as f64), b.min(xb as f64));
+            if a >= b {
+                continue;
+            }
+            for x in (a.floor() as usize)..(b.ceil() as usize).min(xb) {
+                row[x - xa] += (b.min(x as f64 + 1.0) - a.max(x as f64)).max(0.0) / L as f64;
+            }
+        }
+        let py = y as f64 + 0.5;
+        for x in xa..xb {
+            let cov = row[x - xa].min(1.0);
+            if cov <= 0.0 {
+                continue;
+            }
+            let mut a = cov * alpha;
+            if let Some((cx0, cy0, cx1, cy1)) = clip {
+                let px = x as f64 + 0.5;
+                let inside = (px - cx0).min(cx1 - px).min(py - cy0).min(cy1 - py);
+                let k = (inside + 0.5).clamp(0.0, 1.0);
+                a *= k + (1.0 - k) * out_a;
+            }
+            if a <= 0.0 {
+                continue;
+            }
+            let o = (y * sw + x) * 3;
+            for c in 0..3 {
+                buf[o + c] = buf[o + c] * (1.0 - a) + col[c] * a;
+            }
+        }
+    }
+}
+
 fn rect(buf: &mut [f64], d: (usize, usize), x0: f64, y0: f64, x1: f64, y1: f64, col: [f64; 3], a: f64) {
     fill(buf, d, &[(x0, y0), (x1, y0), (x1, y1), (x0, y1)], col, a, None, 1.0);
 }
@@ -428,6 +512,8 @@ pub struct Input<'a> {
     pub extra: f64,
     /// 完成形に重ねる文字（GDR-ANIM-030）
     pub finale_text: Option<crate::finale::FinaleText>,
+    /// 数字の図形の字形と並び（数字の形で描く。メーターに数字を並べる。GDR-FIT-016）
+    pub digit: Option<std::sync::Arc<crate::glyph::Digits>>,
 }
 
 /// はじけないときの区切りの表の名前（時刻は同じ。GDR-ANIM-022）
@@ -971,16 +1057,26 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     let (tw, th) = (bx1 - bx0 - 16.0, by1 - by0 - 16.0);
 
     // 図形ごとの色・中心・相対の頂点・半径（評価の座標）
-    let geo: Vec<((f64, f64), Vec<(f64, f64)>, f64)> = inp
+    // 数字は字形の輪郭（いくつもの折れ線・凸でない）を中心からの相対で持つ（GDR-FIT-016）
+    let geo: Vec<((f64, f64), Outline, f64)> = inp
         .shapes
         .iter()
         .map(|s| {
-            let pts = polygon(&s.e);
-            let k = pts.len() as f64;
-            let c = (pts.iter().map(|q| q.0).sum::<f64>() / k, pts.iter().map(|q| q.1).sum::<f64>() / k);
-            let rel: Vec<(f64, f64)> = pts.iter().map(|q| (q.0 - c.0, q.1 - c.1)).collect();
-            let r = rel.iter().map(|q| (q.0 * q.0 + q.1 * q.1).sqrt()).fold(0.0, f64::max).max(1e-6);
-            (c, rel, r)
+            let (c, cs, convex) = match (&s.e, &inp.digit) {
+                (Geom::Digit { e, d }, Some(dg)) => {
+                    let (si, co) = e.a.sin_cos();
+                    let cs: Vec<Vec<(f64, f64)>> = dg.glyphs.g[*d as usize].contours.iter().map(|c| c.iter().map(|q| (e.ry * (q.0 * co - q.1 * si), e.ry * (q.0 * si + q.1 * co))).collect()).collect();
+                    ((e.x, e.y), cs, false)
+                }
+                _ => {
+                    let pts = polygon(&s.e);
+                    let k = pts.len() as f64;
+                    let c = (pts.iter().map(|q| q.0).sum::<f64>() / k, pts.iter().map(|q| q.1).sum::<f64>() / k);
+                    (c, vec![pts.iter().map(|q| (q.0 - c.0, q.1 - c.1)).collect()], true)
+                }
+            };
+            let r = cs.iter().flatten().map(|q| (q.0 * q.0 + q.1 * q.1).sqrt()).fold(0.0, f64::max).max(1e-6);
+            (c, Outline { convex, cs }, r)
         })
         .collect();
     let col = |i: usize| inp.shapes[i].color;
@@ -1084,7 +1180,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     let hyp = inp.hype.as_ref();
     let glyphs = match hyp.filter(|h| h.meter) {
         Some(h) => {
-            let chars: String = format!("{}{}0123456789", h.meter_pct, h.meter_cnt).replace("{p}", "").replace("{n}", "").replace("{N}", "");
+            let chars: String = format!("{}{}0123456789.", h.meter_pct, h.meter_cnt).replace("{p}", "").replace("{n}", "").replace("{N}", "");
             Some(Glyphs::new(chars.chars(), h.meter_font, h.meter_text_color)?)
         }
         None => None,
@@ -1204,9 +1300,10 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     let hy = inp.hype.as_ref();
     let land_r: Vec<f64> = if hy.is_some() { (0..n).map(|i| real(p.launch[i] + p.dur[i], &p.stops, pause)).collect() } else { Vec::new() };
     let amp0 = hy.map_or(0.0, |h| 0.01 * sw.min(sh) as f64 * h.shake);
-    let to_screen = |i: usize, px: f64, py: f64, ang: f64, scale: f64| -> Vec<(f64, f64)> {
+    let to_screen = |i: usize, px: f64, py: f64, ang: f64, scale: f64| -> Outline {
         let (ca, sa) = (ang.cos(), ang.sin());
-        geo[i].1.iter().map(|q| (px + (q.0 * ca - q.1 * sa) * scale, py + (q.0 * sa + q.1 * ca) * scale)).collect()
+        let o = &geo[i].1;
+        Outline { convex: o.convex, cs: o.cs.iter().map(|c| c.iter().map(|q| (px + (q.0 * ca - q.1 * sa) * scale, py + (q.0 * sa + q.1 * ca) * scale)).collect()).collect() }
     };
     for f in 0..total {
         // 逆向きの型は、今の型の時刻を後ろから辿る（終わりは止める。GDR-ANIM-014）
@@ -1234,7 +1331,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
             for i in 0..n {
                 let (c, _, _) = &geo[i];
                 let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc);
-                fill(&mut buf, dim, &pts, col(i), al, Some(clip), 0.0);
+                fill_shape(&mut buf, dim, &pts, col(i), al, Some(clip), 0.0);
             }
             for y in 0..phi {
                 for x in 0..pwi {
@@ -1266,7 +1363,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                     let dist = 0.6 * h * (0.4 + 0.6 * rnd(i, 7)) * e;
                     let ang = 0.6 * (rnd(i, 8) - 0.5) * 2.0 * e;
                     let pts = to_screen(i, ox + (c.0 + ddx * dist) * sc, oy + (c.1 + ddy * dist) * sc, ang, sc);
-                    fill(&mut buf, dim, &pts, col(i), al * (1.0 - su), Some(clip), 0.0);
+                    fill_shape(&mut buf, dim, &pts, col(i), al * (1.0 - su), Some(clip), 0.0);
                 }
             }
         } else {
@@ -1278,11 +1375,11 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                         let u = ((t - p.launch[i]) / p.dur[i]).clamp(0.0, 1.0);
                         let e = ease_out(u);
                         let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc * (1.25 - 0.25 * e) * popk(i));
-                        fill(&mut buf, dim, &pts, col(i), al * e, Some(clip), 0.0);
+                        fill_shape(&mut buf, dim, &pts, col(i), al * e, Some(clip), 0.0);
                     }
                 } else if t >= p.launch[i] + p.dur[i] {
                     let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc * popk(i));
-                    fill(&mut buf, dim, &pts, col(i), al, Some(clip), 0.0);
+                    fill_shape(&mut buf, dim, &pts, col(i), al, Some(clip), 0.0);
                 }
             }
             // 着いた図形の縁の光: 全部の図形を描いた後にまとめて（後の図形に隠れない。GDR-ANIM-028）
@@ -1292,7 +1389,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                     if Hype::upto(grp[i], h.glow_to) && (0.0..h.glow_time).contains(&e) {
                         let (c, _, _) = &geo[i];
                         let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc * popk(i));
-                        fill(&mut buf, dim, &pts, h.glow_color, (0.35 * h.glow * (1.0 - e / h.glow_time)).min(1.0), Some(clip), 0.0);
+                        fill_shape(&mut buf, dim, &pts, h.glow_color, (0.35 * h.glow * (1.0 - e / h.glow_time)).min(1.0), Some(clip), 0.0);
                     }
                 }
             }
@@ -1375,9 +1472,9 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                 if cdist(col(i), bcol) < 120.0 {
                     let k = 1.0 + 2.0 / (geo[i].2 * fitk[i] * pop).max(1.0);
                     let edge = if lum(col(i)) < 128.0 { [245.0, 245.0, 245.0] } else { [20.0, 20.0, 24.0] };
-                    fill(&mut buf, dim, &to_screen(i, cx, cy, 0.0, fitk[i] * pop * k), edge, 1.0, None, 1.0);
+                    fill_shape(&mut buf, dim, &to_screen(i, cx, cy, 0.0, fitk[i] * pop * k), edge, 1.0, None, 1.0);
                 }
-                fill(&mut buf, dim, &to_screen(i, cx, cy, 0.0, fitk[i] * pop), col(i), 1.0, None, 1.0);
+                fill_shape(&mut buf, dim, &to_screen(i, cx, cy, 0.0, fitk[i] * pop), col(i), 1.0, None, 1.0);
             }
             // ランクの札と箱の縁の光（GDR-ANIM-028）
             if let Some(h) = hyp {
@@ -1439,7 +1536,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
             let (px, py) = (u * u * sx + 2.0 * u * e * mx + e * e * ex, u * u * sy + 2.0 * u * e * my + e * e * ey);
             let scale = fitk[i] + (sc_end - fitk[i]) * e;
             let ang = (1.0 - e) * (rnd(i, 3) - 0.5) * 2.0 * PI;
-            fill(&mut buf, dim, &to_screen(i, px, py, ang, scale), col(i), 1.0 + (al - 1.0) * e, Some(clip), 1.0 - e);
+            fill_shape(&mut buf, dim, &to_screen(i, px, py, ang, scale), col(i), 1.0 + (al - 1.0) * e, Some(clip), 1.0 - e);
         }
         // 完成度のメーター（GDR-ANIM-028）
         if let (Some(h), Some((mx0, my0, mx1, my1))) = (hyp.filter(|h| h.meter), meter_box) {
@@ -1454,7 +1551,33 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                 let (bx_0, bx_1, by_1) = (mx0 + pad, mx1 - pad, my1 - pad.min(4.0));
                 rect(&mut buf, dim, bx_0, by_1 - h.meter_bar, bx_1, by_1, [70.0, 72.0, 80.0], ma);
                 rect(&mut buf, dim, bx_0, by_1 - h.meter_bar, bx_0 + (bx_1 - bx_0) * frac.min(1.0), by_1, h.meter_color, ma);
-                if let Some(gl) = &glyphs {
+                if let (Some(gl), Some(dg)) = (&glyphs, inp.digit.as_ref().filter(|_| h.meter_digits != Some(false))) {
+                    // 数字を並べる（GDR-FIT-016）: 着いた数字を右から詰め、あふれたら左から消す（折り返さない）
+                    let mut s = String::new();
+                    if dg.seq.is_empty() {
+                        let mut by_t = landed.clone();
+                        by_t.sort_by(|&a, &b| (p.launch[a] + p.dur[a]).total_cmp(&(p.launch[b] + p.dur[b])).then(a.cmp(&b)));
+                        for i in by_t {
+                            if let Geom::Digit { d, .. } = inp.shapes[i].e {
+                                s.push((b'0' + d) as char);
+                            }
+                        }
+                    } else {
+                        for k in 0..landed.len() {
+                            s.push((b'0' + dg.seq[k % dg.seq.len()]) as char);
+                            if k == 0 && dg.pi {
+                                s.push('.');
+                            }
+                        }
+                    }
+                    let room = bx_1 - bx_0;
+                    let mut cut = s.len().saturating_sub(400);
+                    while cut < s.len() && gl.width(&s[cut..]) > room {
+                        cut += 1;
+                    }
+                    let ty = (by_1 - h.meter_bar - 2.0 - gl.h as f64).max(my0);
+                    gl.draw(&mut buf, dim, &s[cut..], bx_1 - gl.width(&s[cut..]), ty, ma);
+                } else if let Some(gl) = &glyphs {
                     let pct = (frac * 100.0).floor().min(100.0) as usize;
                     let ty = (by_1 - h.meter_bar - 2.0 - gl.h as f64).max(my0);
                     if !h.meter_pct.is_empty() {
@@ -1859,5 +1982,18 @@ mod tests {
         assert!((area(&p) - PI * 8.0).abs() < 1.0);
         let t = Geom::Tri([(0.0, 0.0), (4.0, 0.0), (0.0, 3.0)]);
         assert_eq!(area(&polygon(&t)), 6.0);
+    }
+
+    #[test]
+    fn fill_nonzero_leaves_holes() {
+        // 外 2..18・穴 7..13（逆向き）。穴の真ん中は塗らず、輪の中は塗る
+        let mut buf = vec![0.0; 20 * 20 * 3];
+        let outer = vec![(2.0, 2.0), (18.0, 2.0), (18.0, 18.0), (2.0, 18.0)];
+        let hole = vec![(7.0, 7.0), (7.0, 13.0), (13.0, 13.0), (13.0, 7.0)];
+        fill_nonzero(&mut buf, (20, 20), &[outer, hole], [255.0; 3], 1.0, None, 1.0);
+        let at = |x: usize, y: usize| buf[(y * 20 + x) * 3];
+        assert_eq!(at(10, 10), 0.0);
+        assert_eq!(at(4, 10), 255.0);
+        assert_eq!(at(0, 0), 0.0);
     }
 }
