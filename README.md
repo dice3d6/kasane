@@ -209,7 +209,7 @@ kasane in.png out.svg --style mosaic -n 2000 --parts parts.mp4 --parts-texts qui
 ```sh
 kasane in.png out.svg -q low --effect sakura.mp4
 kasane in.png out.svg -q low --effect petals.mp4 --effect-type petals --effect-color d9655f
-kasane in.png out.svg -q low --effect fireworks.mp4 --effect-type fireworks --effect-dim 0.6
+kasane in.png out.svg -q low --effect aurora.mp4 --effect-type aurora --effect-dim 0.6
 kasane in.png out.svg -q low --effect away.mp4 --effect-type tornado-away --effect-at 300,700
 kasane in.png out.svg -q low --effect snow.mov --effect-alpha --effect-type snow
 ```
@@ -220,7 +220,7 @@ kasane in.png out.svg -q low --effect snow.mov --effect-alpha --effect-type snow
 |---|---|---|---|---|
 | 散る | `sakura` 桜・`petals` 花びら・`leaves` 落ち葉・`embers` 火の粉・`tornado` 竜巻 | 描いた図形のうち、範囲と色で選んだものの写し | 写しにする図形を選ぶ範囲 | 写しにする図形の色 |
 | 降る | `snow` 雪・`rain` 雨・`confetti` 紙吹雪・`sakura-storm` 桜吹雪・`bubbles` シャボン玉 | 画面全体に新しく作る粒 | 使わない（付けると誤り） | 紙吹雪の紙の色だけ |
-| 光る | `fireworks` 花火・`fireflies` 蛍・`aurora` オーロラ・`rainbow` 虹・`meteor` 流れ星・`meteor-shower` 流星群・`lightning` 雷・`sparkle` 光の粒・`stars` 星空・`moon` 月・`sun` 太陽・`butterflies` 蝶 | 範囲の中に新しく作る光（蝶・虹は半透明） | 出る所（既定は種類ごと。空のものは絵の上半分） | 光の色（使う種類だけ） |
+| 光る | `fireflies` 蛍・`aurora` オーロラ・`rainbow` 虹・`meteor` 流れ星・`meteor-shower` 流星群・`lightning` 雷・`sparkle` 光の粒・`stars` 星空・`moon` 月・`sun` 太陽・`butterflies` 蝶 | 範囲の中に新しく作る光（蝶・虹は半透明） | 出る所（既定は種類ごと。空のものは絵の上半分） | 光の色（使う種類だけ） |
 | 揺らす | `mirage` 蜃気楼（陽炎）・`ripple` 波紋 | 写真そのものをずらす | 揺らす所（既定は絵の下 1/3・下半分） | 使わない（付けると誤り） |
 | 崩す（一度きり） | `tornado-away` 竜巻で崩れる・`tornado-build` 竜巻が組み上げる | 描いた図形の全部 | 使わない（付けると誤り） | 使わない（付けると誤り） |
 
@@ -236,10 +236,10 @@ kasane in.png out.svg -q low --effect snow.mov --effect-alpha --effect-type snow
 - 1 枚で描くときだけ使えます（`--layers`・`--morph` とは一緒に使えません）。`--movie`・`--quiz`・`--parts` とは一緒に書けます
 - **透明で書き出す:** `--effect-alpha`（`--effect` は `.mov`）。写真を入れず、エフェクトだけを透明付きの ProRes 4444 で書きます（GDR-ANIM-021・GDR-IO-016）。編集ソフトで写真や人物の層と重ねれば、空を人物の後ろに、雪を前後に、といった重ね方ができます。散る・降る・光る族で使えます（揺らす族と崩す族は写真ごと動かすので使えません）
   - 画面の大きさと絵の置き場所は付けないときと同じで、知らせに「絵は左上 (x, y) に 幅×高さ」と出ます。`--aspect` の余白も透明です（ぼかした絵は入りません）
-  - 重ね方: 半透明の種類（散る族・降る族・月・虹・蝶）は**通常**で重ねます。光を足すだけの種類（`embers`・`fireworks`・`fireflies`・`aurora`・`meteor`・`meteor-shower`・`lightning`・`sparkle`・`stars`・`sun`）は**加算**で重ねると、付けないときと同じ明るさになります（通常で重ねると、明るい写真の上では光が弱く見えます）
+  - 重ね方: 半透明の種類（散る族・降る族・月・虹・蝶）は**通常**で重ねます。光を足すだけの種類（`embers`・`fireflies`・`aurora`・`meteor`・`meteor-shower`・`lightning`・`sparkle`・`stars`・`sun`）は**加算**で重ねると、付けないときと同じ明るさになります（通常で重ねると、明るい写真の上では光が弱く見えます）
   - `--effect-dim` は黒い半透明の膜として入ります（通常の重ね方でだけ効きます）
   - 透明は straight（透明を掛けない色）です。縁が白く飛ぶ・黒ずむときは、編集ソフトの素材の設定で straight を選んでください
-  - ProRes は大きく、縦長 1016×1804 の 15 秒で、雪 105MB・花火 39MB ほど。かかる時間は付けないときとほぼ同じです
+  - ProRes は大きく、縦長 1016×1804 の 15 秒で、雪 105MB ほど。かかる時間は付けないときとほぼ同じです
 - 作るのにかかる時間は、1016×766 の 15 秒で 5 秒ほど、縦長 1016×1804 の 60 秒で 11 秒ほど（`-q low`）。崩す族は図形 44,391 枚（`-q normal`）でも描く時間を含めて 30 秒ほど
 
 ## 透明な絵・止めどころ

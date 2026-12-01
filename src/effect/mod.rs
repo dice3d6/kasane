@@ -58,7 +58,7 @@ const ALL: (f64, f64, f64, f64) = (0.0, 0.0, 1.0, 1.0);
 const TOP: (f64, f64, f64, f64) = (0.0, 0.0, 1.0, 0.5);
 
 /// 種類の表（GDR-ANIM-019）
-pub const INFOS: [Info; 26] = [
+pub const INFOS: [Info; 25] = [
     Info { name: "sakura", ja: "桜", family: Family::Scatter, region: true, color: true, wind: Some(180.0), amount: true, rect: ALL },
     Info { name: "petals", ja: "花びら", family: Family::Scatter, region: true, color: true, wind: Some(180.0), amount: true, rect: ALL },
     Info { name: "leaves", ja: "落ち葉", family: Family::Scatter, region: true, color: true, wind: Some(200.0), amount: true, rect: ALL },
@@ -69,7 +69,6 @@ pub const INFOS: [Info; 26] = [
     Info { name: "confetti", ja: "紙吹雪", family: Family::Fall, region: false, color: true, wind: Some(220.0), amount: true, rect: ALL },
     Info { name: "sakura-storm", ja: "桜吹雪", family: Family::Fall, region: false, color: false, wind: Some(190.0), amount: true, rect: ALL },
     Info { name: "bubbles", ja: "シャボン玉", family: Family::Fall, region: false, color: false, wind: Some(90.0), amount: true, rect: ALL },
-    Info { name: "fireworks", ja: "花火", family: Family::Light, region: true, color: true, wind: None, amount: true, rect: TOP },
     Info { name: "fireflies", ja: "蛍", family: Family::Light, region: true, color: true, wind: None, amount: true, rect: ALL },
     Info { name: "aurora", ja: "オーロラ", family: Family::Light, region: true, color: true, wind: None, amount: false, rect: TOP },
     Info { name: "rainbow", ja: "虹", family: Family::Light, region: true, color: false, wind: None, amount: false, rect: (0.0, 0.25, 1.0, 1.0) },
@@ -595,7 +594,6 @@ pub fn build(c: &Ctx) -> Box<dyn Fx> {
 /// 種類の既定の色（`--effect-color` も写真からの色もないとき。写真から取るときの補いにも使う）
 pub fn default_colors(name: &str) -> Vec<[f64; 3]> {
     match name {
-        "fireworks" => vec![[255.0, 90.0, 80.0], [255.0, 200.0, 70.0], [120.0, 200.0, 255.0], [190.0, 120.0, 255.0], [120.0, 255.0, 150.0], [255.0, 140.0, 220.0]],
         "fireflies" => vec![[190.0, 255.0, 90.0]],
         "aurora" => vec![[80.0, 255.0, 150.0], [60.0, 220.0, 230.0], [190.0, 90.0, 255.0]],
         "meteor" | "meteor-shower" => vec![[235.0, 240.0, 255.0]],
@@ -765,7 +763,7 @@ pub(crate) mod tests {
     #[test]
     fn table() {
         // 24 種類・名前は重ならない・降る族と揺らす族は範囲を使わない／揺らす族は色を使わない
-        assert_eq!(INFOS.len(), 26);
+        assert_eq!(INFOS.len(), 25);
         for (i, a) in INFOS.iter().enumerate() {
             assert!(INFOS[i + 1..].iter().all(|b| b.name != a.name));
             assert!(!(a.family == Family::Fall && a.region));

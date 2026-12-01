@@ -24,7 +24,6 @@ fn mix(a: [f64; 3], b: [f64; 3], k: f64) -> [f64; 3] {
 
 pub fn build(c: &Ctx) -> Box<dyn Fx> {
     match c.name {
-        "fireworks" => Box::new(Fireworks::new(c)),
         "fireflies" | "sparkle" | "stars" => Box::new(Points::new(c)),
         "aurora" => Box::new(Aurora::new(c)),
         "rainbow" => Box::new(Rainbow::new(c)),
@@ -48,88 +47,6 @@ struct Fr {
 impl Fr {
     fn of(c: &Ctx) -> Fr {
         Fr { p: c.o.frames().1, u: c.pl.u(), w: c.pl.fw, h: c.pl.fh }
-    }
-}
-
-// ---- 花火 ----
-
-struct Shell {
-    t0: f64,
-    cx: f64,
-    cy: f64,
-    by: f64,
-    col: [f64; 3],
-    sparks: Vec<(f64, f64, f64, f64)>,
-}
-
-struct Fireworks {
-    f: Fr,
-    s: Vec<Shell>,
-}
-
-const RISE: f64 = 0.7;
-const BURST: f64 = 2.2;
-
-impl Fireworks {
-    fn new(c: &Ctx) -> Fireworks {
-        let f = Fr::of(c);
-        let mut g = Rng(c.o.seed, 0, 51);
-        let n = count(0.35 * f.p * c.o.amount, g.f()).max(1);
-        let times = event_times(n, f.p, &mut g, 0.6);
-        let s = times
-            .into_iter()
-            .enumerate()
-            .map(|(i, t0)| {
-                let mut r = Rng(c.o.seed, i as u64, 52);
-                let (cx, cy) = c.region.sample(&mut r);
-                let col = pick(&c.colors, &mut r);
-                let v0 = r.r(220.0, 320.0) * f.u;
-                let m = 70;
-                let sparks = (0..m).map(|k| (TAU * (k as f64 + r.f() * 0.6) / m as f64, v0 * r.r(0.85, 1.0), r.f() * TAU, r.r(18.0, 30.0))).collect();
-                Shell { t0, cx, cy, by: c.region.bbox.3, col, sparks }
-            })
-            .collect();
-        Fireworks { f, s }
-    }
-}
-
-impl Fx for Fireworks {
-    fn draw(&self, buf: &mut [u8], t: f64) {
-        let Fr { p, u, w, h } = self.f;
-        for s in &self.s {
-            let a = (t - s.t0).rem_euclid(p);
-            if a < RISE {
-                // 打ち上げ: 範囲の下の端から開く所へ
-                let k = a / RISE;
-                let k = 1.0 - (1.0 - k) * (1.0 - k);
-                let y = s.by + (s.cy - s.by) * k;
-                draw::glow(buf, w, h, s.cx, y, 2.5 * u, [255.0, 220.0, 170.0], 0.5);
-                draw::streak(buf, w, h, (s.cx, y + 40.0 * u), (s.cx, y), 0.8 * u, [255.0, 200.0, 150.0], (0.0, 0.5), true);
-                continue;
-            }
-            let b = a - RISE;
-            if b > BURST {
-                continue;
-            }
-            let fade = (1.0 - b / BURST).powf(1.5);
-            let core = mix(s.col, [255.0; 3], 0.55);
-            for &(ang, v, ph, tw) in &s.sparks {
-                let pos = |b: f64| {
-                    let d = v * (1.0 - (-2.2 * b).exp()) / 2.2;
-                    (s.cx + ang.cos() * d, s.cy + ang.sin() * d + 0.5 * 60.0 * u * b * b)
-                };
-                let (x, y) = pos(b);
-                let twk = if b > 1.2 { 0.6 + 0.4 * (tw * b + ph).sin() } else { 1.0 };
-                let br = fade * twk;
-                let (tx, ty) = pos((b - 0.12).max(0.0));
-                draw::streak(buf, w, h, (tx, ty), (x, y), 0.9 * u, s.col, (0.0, 0.45 * br), true);
-                draw::glow(buf, w, h, x, y, 5.0 * u, s.col, 0.45 * br);
-                draw::disc(buf, w, h, x, y, 1.3 * u, 0.8, core, 0.9 * br, true);
-            }
-        }
-    }
-    fn note(&self) -> String {
-        format!("花火 {} 発", self.s.len())
     }
 }
 
@@ -770,7 +687,7 @@ mod tests {
 
     #[test]
     fn lights_loop() {
-        for name in ["fireworks", "fireflies", "aurora", "rainbow", "meteor", "meteor-shower", "lightning", "sparkle", "stars", "moon", "sun", "butterflies"] {
+        for name in ["fireflies", "aurora", "rainbow", "meteor", "meteor-shower", "lightning", "sparkle", "stars", "moon", "sun", "butterflies"] {
             loops(name, &[]);
         }
     }
