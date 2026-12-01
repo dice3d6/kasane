@@ -15,6 +15,7 @@ pub const PREFIX: &str = "--effect-fire-";
 
 /// オプションの表（GDR-ANIM-031 の決定の表と同じ。名前・型と範囲・既定・説明）
 pub const SPECS: &[Spec] = &[
+    Spec { name: "spread", ty: Ty::NumOr(3.0, 55.0, "長さから（長さ − hold − 終わり）"), help: "燃え広がる時間（秒。長いほどゆっくり燃える。--effect-len を付けなければ長さをこれに合わせる）" },
     Spec { name: "hold", ty: Ty::Num(0.0, 5.0, 1.5), help: "火が付くまで写真のままの長さ（秒）" },
     Spec { name: "fuel", ty: Ty::Num(0.0, 0.9, 0.6), help: "燃えやすさのむら（0 で丸く広がる）" },
     Spec { name: "patch", ty: Ty::Num(20.0, 400.0, 160.0), help: "むらの大きさ（長い辺 1280 の画面の画素。大きいと太い舌・大きな島）" },
@@ -56,6 +57,8 @@ pub const SPREAD_MIN: f64 = 3.0;
 /// 表の値
 #[derive(Clone, Debug, PartialEq)]
 pub struct Params {
+    /// 燃え広がる時間（付けたとき。秒）
+    pub spread_set: Option<f64>,
     pub hold: f64,
     pub fuel: f64,
     pub patch: f64,
@@ -82,7 +85,9 @@ impl Default for Params {
 
 impl Params {
     pub fn from(s: &Set) -> Params {
+        let sp = s.num("spread");
         Params {
+            spread_set: (!sp.is_nan()).then_some(sp),
             hold: s.num("hold"),
             fuel: s.num("fuel"),
             patch: s.num("patch"),
@@ -114,14 +119,42 @@ impl Params {
         e
     }
 
-    /// 広がる時間 S（秒。長さ total のとき）
+    /// 広がる時間 S（秒。付けた値か、長さ total から）
     pub fn spread(&self, total: f64) -> f64 {
-        total - self.hold - self.end()
+        self.spread_set.unwrap_or(total - self.hold - self.end())
     }
 
     /// 広がる時間が足りる最短の長さ（秒）
     pub fn min_len(&self) -> f64 {
-        self.hold + self.end() + SPREAD_MIN
+        self.hold + self.end() + self.spread_set.unwrap_or(SPREAD_MIN)
+    }
+
+    /// 動画の長さ（秒）。given は `--effect-len`。広がる時間を付けて長さを付けなければ、長さを合わせる（10 秒より短ければ 10 秒）
+    pub fn len(&self, given: Option<f64>) -> Result<f64, String> {
+        let need = (self.min_len() * 30.0).ceil() / 30.0;
+        match (self.spread_set, given) {
+            (Some(s), None) => {
+                if need > 60.0 {
+                    return Err(format!("野火の長さが 60 秒を超えます（火が付くまで {} 秒 + 燃え広がる {s} 秒 + 終わり {} 秒）。--effect-fire-spread を短く", self.hold, self.end()));
+                }
+                Ok(need.max(10.0))
+            }
+            (Some(s), Some(l)) if l + 1e-9 < need => Err(format!(
+                "野火の長さが足りません（火が付くまで {} 秒 + 燃え広がる {s} 秒 + 終わり {} 秒 = {need:.2} 秒 > --effect-len {l}）。--effect-len を延ばすか、--effect-len を付けずに長さを合わせる",
+                self.hold,
+                self.end()
+            )),
+            (None, l) if l.unwrap_or(15.0) + 1e-9 < need => {
+                let l = l.unwrap_or(15.0);
+                Err(format!(
+                    "野火の広がる時間が足りません（長さ {l} 秒 − 火が付くまで {} 秒 − 終わり {} 秒 が 3 秒より短い）。--effect-len を {} 秒以上にするか、--effect-fire-hold・burn・char・fade を短く",
+                    self.hold,
+                    self.end(),
+                    (self.min_len() * 10.0).ceil() / 10.0
+                ))
+            }
+            (_, l) => Ok(l.unwrap_or(15.0)),
+        }
     }
 }
 
@@ -615,6 +648,21 @@ mod tests {
         let q = set(&[("burn", "3"), ("char", "5"), ("fade", "3")]);
         assert!((q.end() - 11.5).abs() < 1e-9);
         assert!(q.min_len() > 10.0);
+    }
+
+    #[test]
+    fn spread_sets_speed() {
+        // 燃え広がる時間を付けると、長さを付けなければ合わせる・付けたら足りるか確かめる。いちばん遅い画素は hold + spread
+        let p = set(&[("spread", "20")]);
+        assert_eq!(p.len(None).unwrap(), 25.5);
+        assert!(p.len(Some(25.0)).is_err() && p.len(Some(30.0)).unwrap() == 30.0);
+        assert_eq!(set(&[("spread", "3")]).len(None).unwrap(), 10.0);
+        assert!(set(&[("spread", "55")]).len(None).is_err());
+        assert!(Params::default().len(None).unwrap() == 15.0 && Params::default().len(Some(30.0)).unwrap() == 30.0);
+        let total = 30.0;
+        let f = Front::new(60, 40, (30.0, 36.0), 90.0, &p, 1, total);
+        let hi = f.tc.iter().cloned().fold(0.0, f64::max);
+        assert!(hi <= p.hold + 20.0 + 1e-9 && hi > p.hold + 20.0 - p.rough - 0.01 && hi <= total - p.end(), "{hi}");
     }
 
     #[test]

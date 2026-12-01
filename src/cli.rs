@@ -812,16 +812,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             if name == "wildfire" && o.fire_set.is_given("ground") {
                 return Err("--effect-fire-ground は wildfire-away の焼け野原の色です（wildfire では描いた絵が現れる）".into());
             }
-            let fp = effect::FireParams::from(&o.fire_set);
-            let len = o.effect_len.unwrap_or(15.0);
-            if fp.spread(effect::Opts { len, ..effect::Opts::default() }.frames().1) < effect::fire::SPREAD_MIN {
-                return Err(format!(
-                    "野火の広がる時間が足りません（長さ {len} 秒 − 火が付くまで {} 秒 − 終わり {} 秒 が 3 秒より短い）。--effect-len を {} 秒以上にするか、--effect-fire-hold・burn・char・fade を短く",
-                    fp.hold,
-                    fp.end(),
-                    (fp.min_len() * 10.0).ceil() / 10.0
-                ));
-            }
+            // 長さと燃え広がる時間（GDR-ANIM-031 の追記）
+            effect::FireParams::from(&o.fire_set).len(o.effect_len)?;
         }
         if o.effect_at.is_some() && !effect::uses_at(name) {
             return Err(format!("{name} は --effect-at を使いません（竜巻の足元・砂の崩れの始まり・野火の火の付く所。tornado・tornado-away・tornado-build・sand・sand-away・wildfire・wildfire-away）"));
@@ -1988,7 +1980,7 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
         if name.starts_with("wildfire") {
             let fp = effect::FireParams::from(&o.fire_set);
             let wind = o.effect_wind.unwrap_or(90.0);
-            let opts = effect::Opts { wind, amount: o.effect_amount.unwrap_or(1.0), len: o.effect_len.unwrap_or(15.0), seed: o.seed, dim: 0.0 };
+            let opts = effect::Opts { wind, amount: o.effect_amount.unwrap_or(1.0), len: fp.len(o.effect_len)?, seed: o.seed, dim: 0.0 };
             let (iw, ih, ks, img) = hi_photo(work, &photo);
             let (scr, pl, _) = effect::sweep_place(iw, ih, o.aspect);
             let g = o.effect_at.map_or((0.5 * iw as f64, 0.9 * ih as f64), |(x, y)| (x * iw as f64 / work.ow as f64, y * ih as f64 / work.oh as f64));
@@ -2737,6 +2729,11 @@ mod tests {
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-region r.txt").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-burn 1 --effect-fire-burn 1").is_err());
         assert_eq!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-flame 1").unwrap().fire_set.num("flame"), 1.0);
+        // 燃え広がる時間（GDR-ANIM-031 の追記）
+        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-spread 25").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-spread 25 --effect-len 20").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-spread 55").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-spread 2").is_err());
         assert!(args("a b.svg --effect b.svg").is_err());
         assert!(args("a b.svg --effect e.mp4 --quiz e.mp4").is_err());
         assert!(args("a b.svg --effect e.mp4 --aspect 9:16").is_ok());
