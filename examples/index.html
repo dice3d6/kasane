@@ -144,8 +144,8 @@
       <div class="body"><h3>エフェクト・花の散る様（<code>--effect --effect-type petals</code>）</h3>
         <pre>kasane in_00.jpg in_00/effect.svg -q low \
   --effect in_00/effect_petals.mp4 --effect-type petals \
-  --effect-color d9655f,ffe0c1</pre>
-        <p class="meta">15 秒のループ・赤い花とクリームの縁の図形が、その色のまま花びらになって左へ舞い散る（<code>--effect-color</code> で花の色を渡す。<code>--effect-wind</code>・<code>--effect-amount</code>・<code>--effect-region</code> で変えられる）</p></div>
+  --effect-color d9655f,ffe0c1 --effect-slide 180 --effect-count 600</pre>
+        <p class="meta">15 秒のループ・絵が左へ流れながら、赤い花とクリームの縁の図形が、その色のまま花びらになって舞い散る（<code>--effect-color</code> で花の色を渡す）。<code>--effect-slide 向き</code> で絵が流れ（ループがつながるよう速さを丸める）、<code>--effect-count</code> で画面の中に同時に出ている花びらの枚数（ここでは平均 600 枚）を指定する。<code>--effect-wind</code>・<code>--effect-region</code> でも変えられる</p></div>
     </div>
     <div class="card wide">
       <video src="in_00/effect_leaves_alpha.mp4" controls muted playsinline preload="metadata" loop></video>

@@ -209,7 +209,7 @@ kasane in.png out.svg --style mosaic -n 2000 --parts parts.mp4 --parts-texts qui
 
 ```sh
 kasane in.png out.svg -q low --effect sakura.mp4
-kasane in.png out.svg -q low --effect petals.mp4 --effect-type petals --effect-color d9655f
+kasane in.png out.svg -q low --effect petals.mp4 --effect-type petals --effect-color d9655f --effect-slide 180 --effect-count 600
 kasane in.png out.svg -q low --effect aurora.mp4 --effect-type aurora --effect-dim 0.6
 kasane in.png out.svg -q low --effect away.mp4 --effect-type tornado-away --effect-at 300,700
 kasane in.png out.svg -q low --effect snow.mov --effect-alpha --effect-type snow
@@ -228,10 +228,11 @@ kasane in.png out.svg --style sketch --effect sand.mp4 --effect-type sand --effe
 
 - **散る族:** 図形の写しが現れて舞い、消えます。`sakura` は淡い桃と白の図形を桜色の花びらに、`petals` は選んだ図形を**その色のまま**花びらにします（花柄の絵の花を散らすなら `--effect-color` に花の色を渡す）。`leaves` は秋の色の図形が大きめの葉になってひらひら落ち、`embers` は火の色の図形から光る粒が立ちのぼります（火の色がなければ画面の下から）。`tornado` は範囲の真ん中に渦を回し、範囲の中の小さな図形を巻き上げます。種は小さい図形（大きさが絵の長い辺の 0.16〜1.35%）だけで、5000 を超えたら間引きます。種がなければ動画は書きません
 - **崩す族:** ループしない一度きりの動画です。`tornado-away` は、写真 → 描いた絵 → 足元に竜巻が立ち、足元に近い細かい図形から順に剥がれて渦に吸い込まれ、昇って消える → 何もないキャンバス、の流れです（部品箱の動画の逆向きの型の竜巻版）。`tornado-build` はその逆再生で、竜巻が図形を吐き出して絵を組み上げ、最後に写真になります。竜巻の足元は `--effect-at X,Y`（元の絵の座標。付けなければ絵の下の端の真ん中）。`tornado`（ループの竜巻）にも `--effect-at` を付けられます。図形をそのまま描き直すので、動画は描く大きさ（長い辺 800 まで）で書きます。風・量・`--effect-dim` は使いません
+- **絵が流れる（花びらの組）:** `sakura`・`petals`・`leaves` にも `--effect-slide 向き[,速さ]` を付けられます。絵が鏡写しで並んで流れ、花びらは飛び立つときの絵の上の位置から舞います。ループがつながるよう、速さ（と向き）は「ループの長さで絵 2 枚分の整数倍」に丸めます（丸めた値は知らせに出る。GDR-ANIM-026）
 - **砂:** `sand` は、絵が流れながら 1 点（`--effect-at X,Y`。既定は絵の真ん中）から写真が砂になって崩れ、縁が橙に光り、下から描いた絵が現れます（`--style sketch` で描くと線画が現れる）。`sand-away` は暗い地が残ります。絵の流れは `--effect-slide 向き[,速さ]`（向きは度で 0 右へ・90 上へ・180 左へ・270 下へ、速さは絵の幅の割合毎秒で 0〜0.5。既定 `180,0.09`。`none` で流れない）で、絵を上下左右に鏡写しで並べてつなぎます。砂の粒は流れの向きへ飛びます（`--effect-wind` で変えられる）。量は粒の数。長い辺 1280 で描きます（GDR-ANIM-023）
 - **色:** `--effect-color rrggbb,…`。散る族は図形の塗りの色（SVG の `fill`）との差が 48 以内のもの。半透明の図形の塗りの色は、写真の見た目より明るい・濃い側に振れます。紙吹雪と蝶の色は、付けなければ写真から取ります（鮮やかな色を多い順に 6 色まで）
 - **風の向き:** `--effect-wind 度`（0 右へ・90 上へ・180 左へ・270 下へ）。既定は種類ごと（桜 180・雪 200・雨 250・流れ星 210 など）。風を使わない種類に付けても誤りにはせず、「使わない指定」と知らせます（量も同じ）
-- **量:** `--effect-amount 倍率`（0.1〜5。既定 1）。**長さ:** `--effect-len 秒`（10〜60。既定 15）。散り方は `--seed` で変わります（描く図形も少し変わります）
+- **量:** `--effect-amount 倍率`（0.1〜5。既定 1）。`sakura`・`petals`・`leaves` は `--effect-count 枚数`（1〜10000）で、画面の中に同時に出ている花びら・葉の枚数の平均を指定できます（作って数え、合うまで倍率を直す。知らせに「同時に平均 X 枚」と出る。GDR-ANIM-025）。**長さ:** `--effect-len 秒`（10〜60。既定 15）。散り方は `--seed` で変わります（描く図形も少し変わります）
 - **背景を暗くする:** `--effect-dim 割合`（0〜1。既定 0）。光る族は暗い所で映えるので、明るい写真では `--effect-dim 0.5` ほどを付けてください。雪・雨も明るい写真では見えにくくなります
 - **雷:** 画面全体が一瞬明るくなります。光に敏感な人のために、どの 1 秒にも明滅は 3 回までにしています
 - **大きさ:** 画面（余白を含む）の長い辺が 1920 までの大きさで書きます。入力が描く大きさ（長い辺 800）より大きければ、背景は元の解像度から作ります（元の絵を直接渡すとくっきりします）。`--aspect 9:16` などで画面の比を変えると、余白はぼかした絵で埋まり、降るものは余白にも出ます
