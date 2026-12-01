@@ -1,7 +1,7 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
 
 use crate::effect::Fx as _;
-use crate::{anim, audio, bmp, camera, effect, finale, fit, hype, layers, mask, morph, movie, opts, palette, parts, prep, quiz, synth};
+use crate::{anim, audio, bmp, camera, effect, finale, fit, glyph, hype, layers, mask, morph, movie, opts, palette, parts, prep, quiz, synth};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -85,7 +85,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
                     --effect-region は全部の組の範囲。--effect-color 色 だけでも 1 組になる）
       --effect-at X,Y  竜巻の足元・砂の崩れの始まり・野火の火の付く所（元の絵の座標。tornado・tornado-away・tornado-build・sand・sand-away・wildfire・wildfire-away。
                     既定は種類ごと。竜巻は下の端の真ん中・砂は真ん中・野火は横 0.5・縦 0.9）
-      --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
+      --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。digit は数字の形で単独。既定 ellipse）
       --colors N     絵から N 色（2〜64）を選び、図形の色をその中から選ぶ
       --palette 色   図形の色を指定の色から選ぶ（rrggbb をカンマで並べる。# は付けなくてよい）
       --style 名前   作風（poster・woodcut・lowpoly・mosaic・abstract・icon・brush・placeholder・
@@ -197,6 +197,8 @@ struct Opt {
     effect_slide: Option<(f64, f64)>,
     /// 野火の値（`--effect-fire-*`。GDR-ANIM-031）
     fire_set: opts::Set,
+    /// 数字の図形の値（`--digit-*`。GDR-FIT-016）
+    digit_set: opts::Set,
     /// 野火で下に現れる絵（何回でも。書いた順に燃え継ぐ。GDR-ANIM-031 の追記・GDR-ANIM-032）
     effect_under: Vec<String>,
     paper: Option<([f64; 3], [f64; 3])>,
@@ -409,6 +411,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         effect_alpha: false,
         effect_slide: None,
         fire_set: effect::fire::defaults(),
+        digit_set: glyph::defaults(),
         effect_under: Vec::new(),
         effect_count: None,
         effect_sway: Vec::new(),
@@ -630,6 +633,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             s if o.se_set.take(s, &mut it)? => {}
             s if o.jingle_set.take(s, &mut it)? => {}
             s if o.fire_set.take(s, &mut it)? => {}
+            s if o.digit_set.take(s, &mut it)? => {}
             s if s.starts_with('-') && s.len() > 1 => {
                 let hint = if s.starts_with("--shape") { "（図形の種類は --shape、数は -n / --shapes）" } else { "" };
                 return Err(format!("知らないオプション: {s}{hint}"));
@@ -774,6 +778,24 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         && a != (16, 9)
     {
         return Err(format!("--parts の --aspect は 9:16（縦長 720×1280。既定）か 16:9（横長 1280×720）です: {}:{}", a.0, a.1));
+    }
+    // 数字の図形（GDR-FIT-016）
+    if let Some(k) = o.digit_set.given()
+        && o.kinds.only() != Some(Kind::Digit)
+    {
+        return Err(format!("{k} は --shape digit と一緒に使います"));
+    }
+    if o.kinds.only() == Some(Kind::Digit) {
+        if o.layers.is_some() || o.parts.is_some() || o.morph.is_some() || o.effect.is_some() {
+            return Err("数字の図形（--shape digit）は --layers・--parts・--morph・--effect と一緒に使えません".into());
+        }
+        if o.style.is_some_and(|st| st.stroke.is_some() || st.grid.is_some()) {
+            return Err("数字の図形（--shape digit）は縁の線・格子の作風（stainedglass・pixelart）と一緒に使えません".into());
+        }
+        let ord = o.digit_set.str("order");
+        if !(ord == "free" || ord == "pi" || !ord.is_empty() && ord.bytes().all(|b| b.is_ascii_digit())) {
+            return Err(format!("--digit-order は free・pi・数字の列（0〜9）です: {ord}"));
+        }
     }
     // エフェクト（GDR-ANIM-017）
     if !o.effect_under.is_empty() && o.effect.is_none() {
@@ -1139,9 +1161,10 @@ fn usage() -> String {
     let fi = opts::Set::new(finale::PREFIX, finale::SPECS).usage();
     let ji = opts::Set::new(audio::JINGLE_PREFIX, audio::JINGLE_SPECS).usage();
     let fire = effect::fire::defaults().usage();
+    let digit = glyph::defaults().usage();
     format!(
         "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}\n部品箱の動画の合図の表（{{名前}}.cues.txt。時刻・種類 land big box charge reveal finale・強さ。GDR-ANIM-029）:\n      --parts-cues ファイル  書き先（既定は動画の名前.cues.txt）\n      --no-parts-cues  書かない\n{cu}\n部品箱の動画の効果音（合図の表の行の時刻に鳴らす。GDR-IO-018）:\n      --parts-se 種類=ファイル[@倍率]+ファイル…,…  種類は land big box charge reveal finale。+ で並べると選び方で替わる。big を書かなければ land の音。
-                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画の完成形（写真）に重ねる文字（何段でも。段は順に出る。段ごとの値はカンマで。GDR-ANIM-030）:\n      --parts-finale-text 文字  1 段（何回でも書ける。| でも段を分ける）\n      --parts-finale-cta  既定の文言 2 段（「詳細は説明欄に ↓」・「チャンネル登録・高評価もよろしくね」）\n{fi}部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}\n野火（--effect-type wildfire・wildfire-away と一緒に。秒の値で長さが足りなければ誤り。GDR-ANIM-031）:\n{fire}",
+                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画の完成形（写真）に重ねる文字（何段でも。段は順に出る。段ごとの値はカンマで。GDR-ANIM-030）:\n      --parts-finale-text 文字  1 段（何回でも書ける。| でも段を分ける）\n      --parts-finale-cta  既定の文言 2 段（「詳細は説明欄に ↓」・「チャンネル登録・高評価もよろしくね」）\n{fi}部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}\n野火（--effect-type wildfire・wildfire-away と一緒に。秒の値で長さが足りなければ誤り。GDR-ANIM-031）:\n{fire}\n数字の図形（--shape digit と一緒に。GDR-FIT-016）:\n{digit}",
         hype::defaults().usage()
     )
 }
@@ -1307,6 +1330,8 @@ struct Common<'a> {
     size: f64,
     batch: usize,
     searches: usize,
+    /// 数字の図形の字形と並び（GDR-FIT-016）
+    digit: Option<std::sync::Arc<glyph::Digits>>,
 }
 
 /// 音（曲・効果音）を、描き始める前に確かめる（読めるか・使う所が曲の中か・書き手が音の設定で書けるか。GDR-IO-017・018）
@@ -1411,6 +1436,7 @@ fn synth_tap(s: &Shape, w: usize, h: usize) -> synth::Tap {
         Geom::Ellipse(e) => synth::Form::Ellipse(asp(e)),
         Geom::Rect(e) => synth::Form::Rect(asp(e)),
         Geom::Tri(_) => synth::Form::Tri,
+        Geom::Digit { e, .. } => synth::Form::Rect(asp(e)),
     };
     synth::Tap { form, area_pct: parts::area(&parts::polygon(&s.e)) / (w * h) as f64 * 100.0, color: s.color, x: s.e.center().0 / w as f64 }
 }
@@ -1579,7 +1605,23 @@ fn run(o: &Opt) -> Result<(), String> {
         // src はこの後使わないので、写さずに移す（レビュー B-1）
         work.hi = Some((src.w, src.h, std::mem::take(&mut src.px).into_flattened()));
     }
-    let cm = Common { o, size, batch, searches };
+    // 数字の図形（GDR-FIT-016）: 字形をフォントから取り、並びの縛りがあれば 1 ラウンドに 1 枚
+    let digit = if o.kinds.only() == Some(Kind::Digit) {
+        let ds = &o.digit_set;
+        let g = glyph::Glyphs::load(ds.str("font"), ds.num("curve").round() as usize)?;
+        Some(std::sync::Arc::new(glyph::Digits::new(g, ds.str("order"), (o.shapes * lv.num / lv.den).max(1))?))
+    } else {
+        None
+    };
+    let batch = if digit.as_ref().is_some_and(|d| !d.seq.is_empty()) {
+        if batch > 1 {
+            say!("--digit-order {} なので、1 ラウンドに 1 枚だけ探します（--batch 1）", o.digit_set.str("order"));
+        }
+        1
+    } else {
+        batch
+    };
+    let cm = Common { o, size, batch, searches, digit };
     let scale = |n: usize| (n * lv.num / lv.den).max(1);
 
     let ls: Vec<Layer> = match &o.layers {
@@ -1601,7 +1643,11 @@ fn run(o: &Opt) -> Result<(), String> {
         Some(f) => {
             let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
             let base = std::path::Path::new(f).parent().unwrap_or(std::path::Path::new("."));
-            layers::parse(&text, base, o.shapes, o.grow).map_err(|e| format!("{f}: {e}"))?
+            let ls = layers::parse(&text, base, o.shapes, o.grow).map_err(|e| format!("{f}: {e}"))?;
+            if ls.iter().any(|l| l.kinds.as_slice().contains(&Kind::Digit)) {
+                return Err(format!("{f}: 数字の図形（shape = digit）は層の設定では使えません"));
+            }
+            ls
         }
     };
     let started = std::time::Instant::now();
@@ -1639,7 +1685,7 @@ fn run(o: &Opt) -> Result<(), String> {
             let db = draw(&cm, &wb, ly, started)?;
             say!("変わった先 {to}: 図形 {}（重なりで捨てた {}）", db.count, db.discarded);
             let scr = movie::Screen::new(work.w, work.h, o.aspect);
-            let t = Target { w: work.w, h: work.h, px: Vec::new(), mask: vec![true; work.w * work.h], params: Params { alpha: o.alpha, ..Params::default() }, palette: Vec::new() };
+            let t = Target { w: work.w, h: work.h, px: Vec::new(), mask: vec![true; work.w * work.h], params: Params { alpha: o.alpha, ..Params::default() }, palette: Vec::new(), digit: None };
             morph::write(&t, &d.placed, &db.placed, (d.avg, db.avg), &scr, o.threads, movie::open(mp4)).map_err(|e| format!("モーフィング: {e}"))?;
             say!("→ {mp4}（モーフィングの動画）");
         }
@@ -1787,7 +1833,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     let min_h = if o.min_r.is_none() && pal.is_empty() { fit::MIN_H } else { 2.0 * min_r };
     let (cap, circle) = o.style.map(|st| (st.cap.map(|c| c * cm.size).unwrap_or(f64::INFINITY), st.circle)).unwrap_or((f64::INFINITY, false));
     let grid = o.style.and_then(|st| st.grid).map_or(0.0, |c| prep::cell(w, h, c) as f64);
-    let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, min_r, min_h, elong: o.elong, cap, circle, grid, ..Params::default() }, palette: pal };
+    let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, min_r, min_h, elong: o.elong, cap, circle, grid, digit_min: (o.digit_set.num("min") * 10.0).ceil() / 10.0, tilt: o.digit_set.num("tilt").to_radians(), ..Params::default() }, palette: pal, digit: cm.digit.clone() };
     let mut cur: Vec<f64> = (0..w * h * 3).map(|i| avg[i % 3]).collect();
     // 透明のある絵: 動画のコマでは透明を表せないので、透明な所は白にする（図形は不透明な所だけに置く。GDR-IO-008）
     if let Some(op) = &work.opaque {
@@ -1830,6 +1876,8 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
                 Kind::Ellipse => 0,
                 Kind::Triangle => 1,
                 Kind::Rect => 2,
+                // 数字はほかの種類と並べないので、内訳は出さない（GDR-FIT-016）
+                Kind::Digit => 0,
             }] += 1;
         }
         if o.every.is_some() && n % every == 0 && n != ly.n {
@@ -1879,7 +1927,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             prep::apply(&mut lp, w, h, sk.prep);
             let pal = palette::parse(sk.palette.unwrap())?;
             let paper: Vec<f64> = (0..w * h * 3).map(|i| sk.base.unwrap()[i % 3] as f64).collect();
-            let lt = Target { w, h, px: lp, mask: t.mask.clone(), params: Params { alpha: sk.alpha, kinds: Kinds::parse(sk.kinds)?, min_r: sk.min_r.unwrap(), min_h: 2.0 * sk.min_r.unwrap(), elong: sk.elong.unwrap(), ..Params::default() }, palette: pal };
+            let lt = Target { w, h, px: lp, mask: t.mask.clone(), params: Params { alpha: sk.alpha, kinds: Kinds::parse(sk.kinds)?, min_r: sk.min_r.unwrap(), min_h: 2.0 * sk.min_r.unwrap(), elong: sk.elong.unwrap(), ..Params::default() }, palette: pal, digit: None };
             let lv = &LEVELS[o.quality];
             let lplan = Plan { shapes: (sk.n * lv.num / lv.den).max(1), ..plan };
             let mut lcur = paper.clone();
@@ -2006,7 +2054,7 @@ fn fire_stages(o: &Opt, fp: &effect::FireParams) -> usize {
 
 /// 描いた絵を 1280 の大きさで描き直す（図形を ks 倍。砂・野火）
 fn drawn_hi(placed: &[Shape], t: &Target, avg: [f64; 3], iw: usize, ih: usize, ks: f64) -> Vec<f64> {
-    let tt = fit::Target { w: iw, h: ih, px: Vec::new(), mask: vec![true; iw * ih], params: t.params.clone(), palette: Vec::new() };
+    let tt = fit::Target { w: iw, h: ih, px: Vec::new(), mask: vec![true; iw * ih], params: t.params.clone(), palette: Vec::new(), digit: t.digit.clone() };
     let mut full: Vec<f64> = (0..iw * ih * 3).map(|i| avg[i % 3]).collect();
     for s in placed {
         tt.apply_alpha(&mut full, &effect::scaled(s, ks), tt.params.alpha);
@@ -2333,6 +2381,15 @@ fn shape_svg(b: &Shape) -> String {
         ),
         Geom::Rect(e) => poly(&e.corners()),
         Geom::Tri(p) => poly(p),
+        // 数字: 字形は <defs> に 1 回だけ書き、<use> で置く（GDR-FIT-016）
+        Geom::Digit { e, d } => format!(
+            r##"<use href="#kd{d}" transform="translate({} {}) rotate({}) scale({})" fill="{}"/>"##,
+            num1(e.x),
+            num1(e.y),
+            num1(e.a.to_degrees().rem_euclid(360.0)),
+            num1(e.ry),
+            rgb(b.color)
+        ),
     }
 }
 
@@ -2365,6 +2422,10 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
         None => {
             let ly = layers[0].0;
             write!(m, " n={} fill={} grow={} shape={}", ly.n, ly.fill.name(), ly.grow, ly.kinds.label()).unwrap();
+            if cm.digit.is_some() {
+                let ds = &o.digit_set;
+                write!(m, " digit-order={} digit-font={} digit-min={} digit-curve={} digit-tilt={}", ds.str("order"), ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), ds.num("tilt")).unwrap();
+            }
             if let Some(st) = o.style {
                 write!(m, " style={}", st.name).unwrap();
             }
@@ -2430,6 +2491,14 @@ fn svg(cm: &Common, work: &Work, layers: &[(&Layer, &Drawn)]) -> String {
     if let Some(op) = &work.opaque {
         write!(defs, r#"<clipPath id="alpha"><path d="{}"/></clipPath>"#, mask::runs_path(op, work.w, work.h)).unwrap();
         body = format!(r#"<g clip-path="url(#alpha)">{body}</g>"#);
+    }
+    // 数字の字形（GDR-FIT-016）: 使った字だけ <defs> に 1 回書く
+    if let Some(dg) = &cm.digit {
+        for d in 0..10 {
+            if body.contains(&format!("\"#kd{d}\"")) {
+                write!(defs, r#"<path id="kd{d}" d="{}"/>"#, dg.glyphs.path(d)).unwrap();
+            }
+        }
     }
     let defs = if defs.is_empty() { defs } else { format!("<defs>{defs}</defs>") };
     // 格子の作風は縁をぼかさない（升目の境に下の層の色の細い線を出さない。GDR-FIT-015）
@@ -2899,7 +2968,7 @@ mod tests {
         assert_eq!((work.w, work.h), (4, 2));
         assert_eq!(work.opaque, Some(vec![false, true, true, true, false, true, true, true]));
         let o = args("in.png out.svg -n 5").unwrap();
-        let cm = Common { o: &o, size: 4.0, batch: 4, searches: 1 };
+        let cm = Common { o: &o, size: 4.0, batch: 4, searches: 1, digit: None };
         let ly = Layer { name: String::new(), n: 5, region: None, holes: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
         let d = draw(&cm, &work, &ly, std::time::Instant::now()).unwrap();
         let s = svg(&cm, &work, &[(&ly, &d)]);
@@ -2915,7 +2984,7 @@ mod tests {
         let o = args("in/x&y.png out.svg -n 30 --seed 3").unwrap();
         let o = Opt { layers: layers.map(String::from), ..o };
         let work = shrink(&src, 40.0);
-        let cm = Common { o: &o, size: 40.0, batch: 4, searches: 4 };
+        let cm = Common { o: &o, size: 40.0, batch: 4, searches: 4, digit: None };
         let ls = match layers {
             None => vec![Layer { name: String::new(), n: 30, region: None, holes: None, fill: Fill::Horizontal, grow: 3.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() }],
             Some(_) => layers::parse("bg n=20 shape=triangle,rect\nfg--x n=10 depth=1", std::path::Path::new("."), 30, 3.0).unwrap(),

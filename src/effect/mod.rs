@@ -25,6 +25,7 @@ pub fn scaled(s: &Shape, k: f64) -> Shape {
     let e = match s.e {
         Geom::Ellipse(e) => Geom::Ellipse(crate::geom::Ellipse { x: e.x * k, y: e.y * k, rx: e.rx * k, ry: e.ry * k, a: e.a }),
         Geom::Rect(e) => Geom::Rect(crate::geom::Ellipse { x: e.x * k, y: e.y * k, rx: e.rx * k, ry: e.ry * k, a: e.a }),
+        Geom::Digit { e, d } => Geom::Digit { e: crate::geom::Ellipse { x: e.x * k, y: e.y * k, rx: e.rx * k, ry: e.ry * k, a: e.a }, d },
         Geom::Tri(p) => Geom::Tri(p.map(|(x, y)| (x * k, y * k))),
     };
     Shape { e, color: s.color, delta: s.delta }
@@ -163,7 +164,7 @@ pub struct Seed {
 /// 図形から種の形（中心・大きさ √(rx·ry)・向き）を取り出す。三角形は面積の同じ円の半径、向きはいちばん長い辺
 pub fn seed_of(s: &Shape) -> Seed {
     let (x, y, size, angle) = match &s.e {
-        Geom::Ellipse(e) | Geom::Rect(e) => (e.x, e.y, (e.rx * e.ry).sqrt(), e.a),
+        Geom::Ellipse(e) | Geom::Rect(e) | Geom::Digit { e, .. } => (e.x, e.y, (e.rx * e.ry).sqrt(), e.a),
         Geom::Tri(p) => {
             let area = ((p[1].0 - p[0].0) * (p[2].1 - p[0].1) - (p[2].0 - p[0].0) * (p[1].1 - p[0].1)).abs() / 2.0;
             let (mut best, mut ang) = (-1.0, 0.0);

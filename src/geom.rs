@@ -29,6 +29,9 @@ pub enum Geom {
     Ellipse(Ellipse),
     Rect(Ellipse),
     Tri([(f64, f64); 3]),
+    /// 数字（GDR-FIT-016）。e は中心・ry = 大きさ s（字の高さの半分）・rx = s × 字の箱の半分の幅・向き。d は 0〜9。
+    /// 外接の箱・角・動かす・縮めるは長方形と同じ式（字を含む）。字の形は字形の表（glyph.rs）から引く
+    Digit { e: Ellipse, d: u8 },
 }
 
 /// 図形の種類
@@ -37,6 +40,7 @@ pub enum Kind {
     Ellipse,
     Triangle,
     Rect,
+    Digit,
 }
 
 impl Kind {
@@ -45,6 +49,7 @@ impl Kind {
             Kind::Ellipse => "ellipse",
             Kind::Triangle => "triangle",
             Kind::Rect => "rect",
+            Kind::Digit => "digit",
         }
     }
 }
@@ -55,13 +60,14 @@ impl Geom {
             Geom::Ellipse(_) => Kind::Ellipse,
             Geom::Rect(_) => Kind::Rect,
             Geom::Tri(_) => Kind::Triangle,
+            Geom::Digit { .. } => Kind::Digit,
         }
     }
 
     /// 図形の中心（楕円・長方形は中心、三角形は重心）
     pub fn center(&self) -> (f64, f64) {
         match self {
-            Geom::Ellipse(e) | Geom::Rect(e) => (e.x, e.y),
+            Geom::Ellipse(e) | Geom::Rect(e) | Geom::Digit { e, .. } => (e.x, e.y),
             Geom::Tri(p) => centroid(p),
         }
     }
@@ -71,6 +77,7 @@ impl Geom {
         match *self {
             Geom::Ellipse(e) => Geom::Ellipse(Ellipse { x: e.x + dx, y: e.y + dy, a: e.a + rot, ..e }),
             Geom::Rect(e) => Geom::Rect(Ellipse { x: e.x + dx, y: e.y + dy, a: e.a + rot, ..e }),
+            Geom::Digit { e, d } => Geom::Digit { e: Ellipse { x: e.x + dx, y: e.y + dy, a: e.a + rot, ..e }, d },
             Geom::Tri(p) => {
                 let (cx, cy) = centroid(&p);
                 let (si, co) = rot.sin_cos();
@@ -91,7 +98,7 @@ impl Geom {
                 let hy = (e.rx * e.rx * si * si + e.ry * e.ry * co * co).sqrt();
                 [e.x - hx, e.y - hy, e.x + hx, e.y + hy]
             }
-            Geom::Rect(e) => poly_box(&e.corners()),
+            Geom::Rect(e) | Geom::Digit { e, .. } => poly_box(&e.corners()),
             Geom::Tri(p) => poly_box(p),
         }
     }
@@ -150,7 +157,8 @@ impl Kinds {
                 "triangle" => &[Kind::Triangle],
                 "rect" => &[Kind::Rect],
                 "mix" => &[Kind::Ellipse, Kind::Triangle, Kind::Rect],
-                other => return Err(format!("図形の種類は ellipse・triangle・rect・mix（カンマで並べられる）です: {other}")),
+                "digit" => &[Kind::Digit],
+                other => return Err(format!("図形の種類は ellipse・triangle・rect・mix（カンマで並べられる）・digit です: {other}")),
             };
             for &a in add {
                 if !k.as_slice().contains(&a) {
@@ -158,6 +166,10 @@ impl Kinds {
                     k.n += 1;
                 }
             }
+        }
+        // 数字はほかの種類と並べない（GDR-FIT-016）
+        if k.n > 1 && k.as_slice().contains(&Kind::Digit) {
+            return Err("数字の図形（digit）は、ほかの種類と並べられません".into());
         }
         Ok(k)
     }
@@ -179,6 +191,8 @@ mod tests {
         assert_eq!(Kinds::parse("mix").unwrap().label(), "ellipse,triangle,rect");
         assert!(Kinds::parse("circle").is_err());
         assert!(Kinds::parse("").is_err());
+        assert_eq!(Kinds::parse("digit").unwrap().only(), Some(Kind::Digit));
+        assert!(Kinds::parse("digit,ellipse").is_err());
     }
 
     #[test]

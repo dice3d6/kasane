@@ -125,7 +125,8 @@ pub fn polygon(g: &Geom) -> Vec<(f64, f64)> {
                 })
                 .collect()
         }
-        Geom::Rect(e) => e.corners().to_vec(),
+        // 数字は字の箱の 4 つの角で代わりにする（部品箱では使わない。GDR-FIT-016）
+        Geom::Rect(e) | Geom::Digit { e, .. } => e.corners().to_vec(),
         Geom::Tri(p) => p.to_vec(),
     }
 }

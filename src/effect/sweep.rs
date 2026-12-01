@@ -41,6 +41,7 @@ pub fn moved(s: &Shape, dx: f64, dy: f64, k: f64, ang: f64) -> Shape {
     let e = match s.e {
         Geom::Ellipse(e) => Geom::Ellipse(Ellipse { x: e.x + dx, y: e.y + dy, rx: e.rx * k, ry: e.ry * k, a: e.a + ang }),
         Geom::Rect(e) => Geom::Rect(Ellipse { x: e.x + dx, y: e.y + dy, rx: e.rx * k, ry: e.ry * k, a: e.a + ang }),
+        Geom::Digit { e, d } => Geom::Digit { e: Ellipse { x: e.x + dx, y: e.y + dy, rx: e.rx * k, ry: e.ry * k, a: e.a + ang }, d },
         Geom::Tri(p) => {
             let (si, co) = ang.sin_cos();
             Geom::Tri(p.map(|(x, y)| {
@@ -87,7 +88,7 @@ impl<'a> Sweep<'a> {
     pub fn new(c: &Ctx, t0: &Target, shapes: &'a [Shape], photo: &'a [f64], base: [f64; 3], scr: Screen, g: (f64, f64), o: &Opts) -> Sweep<'a> {
         let canvas: Vec<f64> = (0..t0.w * t0.h * 3).map(|i| base[i % 3]).collect();
         // 剥がれて飛ぶ図形は範囲・透明な所で切り抜かない
-        let t = Target { w: t0.w, h: t0.h, px: Vec::new(), mask: vec![true; t0.w * t0.h], params: t0.params.clone(), palette: Vec::new() };
+        let t = Target { w: t0.w, h: t0.h, px: Vec::new(), mask: vec![true; t0.w * t0.h], params: t0.params.clone(), palette: Vec::new(), digit: t0.digit.clone() };
         let mut full = canvas.clone();
         for s in shapes {
             t.apply_alpha(&mut full, s, t.params.alpha);
@@ -189,7 +190,7 @@ mod tests {
     #[test]
     fn sweeps_away_and_builds() {
         let (w, h) = (60, 40);
-        let t = Target { w, h, px: vec![0.0; w * h * 3], mask: vec![true; w * h], params: Params::default(), palette: Vec::new() };
+        let t = Target { w, h, px: vec![0.0; w * h * 3], mask: vec![true; w * h], params: Params::default(), palette: Vec::new(), digit: None };
         let shapes: Vec<Shape> = (0..30).map(|i| sh(5.0 + (i % 10) as f64 * 5.0, 8.0 + (i / 10) as f64 * 10.0, 3.0 + (i % 3) as f64, PINK)).collect();
         let photo: Vec<f64> = (0..w * h * 3).map(|i| (i % 251) as f64).collect();
         let (scr, pl, rg) = place(w, h, None);

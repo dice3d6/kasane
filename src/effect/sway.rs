@@ -94,7 +94,7 @@ impl Sway {
         // 長さの基準は絵の長い辺（試作は 1280 幅の横長の絵の幅。GDR-ANIM-027）
         let wf = w.max(h) as f64;
         let canvas: Vec<f64> = (0..w * h * 3).map(|i| base[i % 3]).collect();
-        let t = Target { w, h, px: Vec::new(), mask: vec![true; w * h], params: t0.params.clone(), palette: Vec::new() };
+        let t = Target { w, h, px: Vec::new(), mask: vec![true; w * h], params: t0.params.clone(), palette: Vec::new(), digit: t0.digit.clone() };
         let big = BIG * wf;
         let mut out: Vec<Sh> = shapes
             .iter()
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn sways_and_loops() {
         let (w, h) = (120, 80);
-        let t = Target { w, h, px: Vec::new(), mask: vec![true; w * h], params: Params::default(), palette: Vec::new() };
+        let t = Target { w, h, px: Vec::new(), mask: vec![true; w * h], params: Params::default(), palette: Vec::new(), digit: None };
         let red = [216.0, 102.0, 94.0];
         let mut shapes = vec![sh(60.0, 40.0, 30.0, [100.0, 150.0, 140.0])];
         shapes.extend((0..6).map(|i| sh(20.0 + i as f64 * 15.0, 40.0, 2.0, if i % 2 == 0 { red } else { [240.0, 230.0, 210.0] })));

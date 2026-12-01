@@ -78,11 +78,14 @@ pub struct Params {
     pub circle: bool,
     /// 長方形を升目にそろえる格子（升目の画素。0 ならそろえない。GDR-FIT-015）
     pub grid: f64,
+    /// 数字の大きさ（字の高さの半分）の下限と、傾けてよい幅（ラジアン。π 以上なら自由。GDR-FIT-016）
+    pub digit_min: f64,
+    pub tilt: f64,
 }
 
 impl Default for Params {
     fn default() -> Self {
-        Params { alpha: 0.5, tries: 60, patience: 120, kinds: Kinds::default(), min_r: MIN_R, min_h: MIN_H, elong: 1.0, cap: f64::INFINITY, circle: false, grid: 0.0 }
+        Params { alpha: 0.5, tries: 60, patience: 120, kinds: Kinds::default(), min_r: MIN_R, min_h: MIN_H, elong: 1.0, cap: f64::INFINITY, circle: false, grid: 0.0, digit_min: 4.0, tilt: PI }
     }
 }
 
@@ -195,6 +198,7 @@ impl Prep {
             }
             Geom::Rect(e) => Prep::Poly { v: e.corners(), n: 4 },
             Geom::Tri(p) => Prep::Poly { v: [p[0], p[1], p[2], (0.0, 0.0)], n: 3 },
+            Geom::Digit { .. } => unreachable!("数字は cover_rows_digit で数える"),
         }
     }
 
@@ -320,6 +324,8 @@ pub struct Target {
     pub params: Params,
     /// 色のパレット（空ならパレットなし。GDR-FIT-007）
     pub palette: Vec<[f64; 3]>,
+    /// 数字の図形の字形と並び（数字を使わないなら None。GDR-FIT-016）
+    pub digit: Option<std::sync::Arc<crate::glyph::Digits>>,
 }
 
 /// (Δ, s) で比べて a が良いか。Δ が有限でないものは選ばない
@@ -339,6 +345,10 @@ impl Target {
     /// 内側 [xi0, xi1) はすべての線が覆う（割合 1）。縁 [xa, xi0) と [xi1, xb) の割合は weight で求める
     #[inline]
     pub fn cover_rows<F: FnMut(usize, usize, usize, usize, usize, &[(f64, f64)])>(&self, g: &Geom, mut f: F) {
+        if let Geom::Digit { e, d } = g {
+            self.cover_rows_digit(e, *d, f);
+            return;
+        }
         let prep = Prep::new(g);
         let b = g.bbox();
         let y0 = (b[1].floor() as i64).max(0);
@@ -377,6 +387,49 @@ impl Target {
             }
             f(y as usize, xa as usize, xi0 as usize, xi1 as usize, xb as usize, &iv[..n]);
         }
+    }
+
+    /// 数字の覆う割合（GDR-FIT-016）: 1 本の線に区間がいくつもある形。内側の速い道は使わず、全部の画素を weight で数える
+    fn cover_rows_digit<F: FnMut(usize, usize, usize, usize, usize, &[(f64, f64)])>(&self, e: &Ellipse, d: u8, mut f: F) {
+        let dg = self.digit.as_ref().expect("数字の字形の表がありません");
+        let ed = crate::glyph::edges(&dg.glyphs.g[d as usize], e.x, e.y, e.ry, e.a);
+        let b = Geom::Digit { e: *e, d }.bbox();
+        let y0 = (b[1].floor() as i64).max(0);
+        let y1 = (b[3].ceil() as i64).min(self.h as i64);
+        let w = self.w as i64;
+        let (mut row, mut xs, mut iv) = (Vec::new(), Vec::new(), Vec::new());
+        for y in y0..y1 {
+            let (ya, yb) = (y as f64, y as f64 + 1.0);
+            row.clear();
+            row.extend(ed.iter().filter(|q| q.1.min(q.3) <= yb && q.1.max(q.3) >= ya));
+            iv.clear();
+            for yc in SUB_Y {
+                crate::glyph::spans(&row, ya + yc, &mut xs, &mut iv);
+            }
+            if iv.is_empty() {
+                continue;
+            }
+            let lo = iv.iter().map(|v| v.0).fold(f64::INFINITY, f64::min);
+            let hi = iv.iter().map(|v| v.1).fold(f64::NEG_INFINITY, f64::max);
+            let xa = (lo.floor() as i64).clamp(0, w);
+            let xb = (hi.ceil() as i64).clamp(0, w);
+            if xa >= xb {
+                continue;
+            }
+            f(y as usize, xa as usize, xb as usize, xb as usize, xb as usize, &iv);
+        }
+    }
+
+    /// 数字の形: 大きさを下限と上限の間にし、字の箱の幅を表から引く（GDR-FIT-016）
+    fn digit_geom(&self, x: f64, y: f64, s: f64, a: f64, d: u8) -> Geom {
+        let dg = self.digit.as_ref().expect("数字の字形の表がありません");
+        let s = s.min(self.params.cap).max(self.params.digit_min);
+        Geom::Digit { e: Ellipse { x, y, rx: s * dg.glyphs.g[d as usize].hw, ry: s, a }, d }
+    }
+
+    /// 数字の向きの乱択（傾けてよい幅の中。GDR-FIT-016）
+    fn digit_angle(&self, r: &mut Rng) -> f64 {
+        if self.params.tilt >= PI { r.f() * 2.0 * PI } else { (2.0 * r.f() - 1.0) * self.params.tilt }
     }
 
     /// 図形が覆う画素と割合（w > 0・描いてよい画素だけ）。f(添字（RGB の先頭）, w)
@@ -485,7 +538,7 @@ impl Target {
 
     /// 乱択の候補。中心は差の分布から選ぶ（差の合計が 0 なら一様）（GDR-FIT-003）
     /// 種類は、1 つだけなら乱数を引かずに決める（GDR-FIT-006）
-    fn random(&self, r: &mut Rng, max_r: f64, em: &ErrMap) -> Geom {
+    fn random(&self, r: &mut Rng, max_r: f64, em: &ErrMap, fixed: Option<u8>) -> Geom {
         let kind = match self.params.kinds.only() {
             Some(k) => k,
             None => {
@@ -506,6 +559,13 @@ impl Target {
                 Geom::Rect(if self.params.grid > 0.0 { self.snap(e) } else { e })
             }
             Kind::Triangle => Geom::Tri(random_tri(r, x, y, max_r, self.params.min_h)),
+            // 数字: 大きさは下限から（下限で切り上げて後半が全部下限ちょうどにならないように。GDR-FIT-016）
+            Kind::Digit => {
+                let s = self.params.digit_min + r.f() * max_r;
+                let a = self.digit_angle(r);
+                let d = fixed.unwrap_or_else(|| r.n(10) as u8);
+                self.digit_geom(x, y, s, a, d)
+            }
         }
     }
 
@@ -588,6 +648,27 @@ impl Target {
                 (e.rx >= g / 2.0 && e.ry >= g / 2.0).then(|| Geom::Rect(self.snap(e)))
             }
             Geom::Rect(e) => Some(Geom::Rect(step(e, r))),
+            Geom::Digit { e, d } => {
+                // 位置・大きさ・向き（楕円と同じ）と、並びの縛りがないときだけ数字を替える（GDR-FIT-016）
+                let free = self.digit.as_ref().is_some_and(|g| g.seq.is_empty());
+                let (mut x, mut y, mut s, mut a, mut d) = (e.x, e.y, e.ry, e.a, d);
+                match r.n(if free { 4 } else { 3 }) {
+                    0 => {
+                        let st = 0.5 + 0.25 * s;
+                        x += r.norm() * st;
+                        y += r.norm() * st;
+                    }
+                    1 => s = s * (1.0 + 0.2 * r.norm()) + 0.3 * r.norm(),
+                    2 => {
+                        a += r.norm() * 0.3;
+                        if self.params.tilt < PI {
+                            a = a.clamp(-self.params.tilt, self.params.tilt);
+                        }
+                    }
+                    _ => d = r.n(10) as u8,
+                }
+                Some(self.digit_geom(x, y, s, a, d))
+            }
             Geom::Tri(mut p) => {
                 let c = centroid(&p);
                 let size = p.iter().map(|q| ((q.0 - c.0).powi(2) + (q.1 - c.1).powi(2)).sqrt()).fold(0.0, f64::max);
@@ -609,11 +690,11 @@ impl Target {
     }
 
     /// 1 回の探索（乱択から山登り）。state は乱数の状態
-    pub fn search(&self, cur: &[f64], em: &ErrMap, state: u64, max_r: f64, tries: usize) -> Shape {
+    pub fn search(&self, cur: &[f64], em: &ErrMap, state: u64, max_r: f64, tries: usize, fixed: Option<u8>) -> Shape {
         let mut r = Rng::new(state);
         let mut best = Shape { e: Geom::Ellipse(Ellipse { x: 0., y: 0., rx: 1., ry: 1., a: 0. }), color: [0.; 3], delta: f64::INFINITY };
         for _ in 0..tries {
-            let t = self.eval(cur, self.random(&mut r, max_r, em));
+            let t = self.eval(cur, self.random(&mut r, max_r, em, fixed));
             if t.delta < best.delta {
                 best = t;
             }
@@ -637,7 +718,7 @@ impl Target {
 
     /// 探索の番号 n0..n0+m の候補を、それぞれ K 回の探索から (Δ, s) で選ぶ（GDR-PERF-002）。
     /// M×K 個の探索をスレッドに分ける。結果はスレッドの数によらない
-    fn search_round(&self, cur: &[f64], em: &ErrMap, plan: &Plan, n0: usize, m: usize) -> Vec<Option<Shape>> {
+    fn search_round(&self, cur: &[f64], em: &ErrMap, plan: &Plan, n0: usize, m: usize, fixed: Option<u8>) -> Vec<Option<Shape>> {
         // 三角形を含むときは後半も今のまま（GDR-FIT-012 の追記: 画質が上がらず、時間が延びる）
         let late_ok = !self.params.kinds.as_slice().contains(&Kind::Triangle);
         let k = plan.searches.max(1);
@@ -652,7 +733,7 @@ impl Target {
                 }
                 let (i, s) = (j / k, j % k);
                 let n = n0 + i;
-                out.push((i, s, self.search(cur, em, seed_for(plan.seed, n as u64, s as u64), plan.max_r(n), if late_ok { plan.tries(n, s, self.params.tries) } else { self.params.tries })));
+                out.push((i, s, self.search(cur, em, seed_for(plan.seed, n as u64, s as u64), plan.max_r(n), if late_ok { plan.tries(n, s, self.params.tries) } else { self.params.tries }, fixed)));
             }
             out
         };
@@ -678,7 +759,7 @@ impl Target {
     #[cfg(test)]
     pub fn search_best(&self, cur: &[f64], plan: &Plan, n: usize) -> Option<Shape> {
         let em = ErrMap::new(self, cur);
-        self.search_round(cur, &em, plan, n, 1).pop().flatten()
+        self.search_round(cur, &em, plan, n, 1, None).pop().flatten()
     }
 
     /// 図形を計画どおり置いていく。M 個ずつのラウンドで同時に探し、外接の箱が重ならないものを置く（GDR-PERF-002）。
@@ -690,11 +771,14 @@ impl Target {
         let mut em = ErrMap::new(self, cur);
         let mut st = Stats::default();
         let npx = self.mask.iter().filter(|m| **m).count() as f64;
-        let m = plan.batch.max(1);
+        // 並びの縛り（GDR-FIT-016）: 1 ラウンドに 1 枚だけ探し、置いた数で次の数字を決める
+        let fixed_order = self.digit.as_ref().is_some_and(|g| !g.seq.is_empty());
+        let m = if fixed_order { 1 } else { plan.batch.max(1) };
         let mut n0 = 1;
         while n0 <= plan.shapes {
             let len = m.min(plan.shapes - n0 + 1);
-            let cands = self.search_round(cur, &em, plan, n0, len);
+            let fixed = self.digit.as_ref().and_then(|g| g.next(st.placed));
+            let cands = self.search_round(cur, &em, plan, n0, len, fixed);
             let mut order: Vec<usize> = (0..len).filter(|&i| cands[i].is_some_and(|c| c.delta < 0.0)).collect();
             order.sort_by(|&a, &b| cands[a].unwrap().delta.total_cmp(&cands[b].unwrap().delta).then(a.cmp(&b)));
             let mut placed: Vec<Option<Shape>> = vec![None; len];
@@ -759,6 +843,12 @@ impl Target {
                 }
             }
             Geom::Tri(p) => Geom::Tri(p.map(|(x, y)| (r1(x), r1(y)))),
+            // 数字: 中心・大きさは 0.1、向きは 0〜360 度の 0.1 度（GDR-FIT-016）
+            Geom::Digit { e, d } => {
+                let cap = (self.params.cap * 10.0).floor() / 10.0;
+                let deg = r1(e.a.to_degrees().rem_euclid(360.0)) % 360.0;
+                self.digit_geom(r1(e.x), r1(e.y), r1(e.ry).min(cap), deg.to_radians(), d)
+            }
         };
         let free = self.eval(cur, e);
         self.eval_with(cur, e, Some(free.color.map(|c| c.round().clamp(0.0, 255.0))))
@@ -825,6 +915,7 @@ mod tests {
             }
             Geom::Rect(e) => poly(&e.corners()),
             Geom::Tri(p) => poly(p),
+            Geom::Digit { .. } => unreachable!("数字は digit_cover_matches_fine_sampling で確かめる"),
         }
     }
 
@@ -873,7 +964,7 @@ mod tests {
 
     fn target(w: usize, h: usize, f: impl Fn(usize, usize, usize) -> f64, alpha: f64) -> Target {
         let px = (0..w * h * 3).map(|i| f((i / 3) % w, (i / 3) / w, i % 3)).collect();
-        Target { w, h, px, mask: vec![true; w * h], params: Params { alpha, ..Params::default() }, palette: Vec::new() }
+        Target { w, h, px, mask: vec![true; w * h], params: Params { alpha, ..Params::default() }, palette: Vec::new(), digit: None }
     }
 
     fn rand_ellipse(r: &mut Rng, w: usize, h: usize) -> Geom {
@@ -1262,5 +1353,79 @@ mod tests {
         }
         let flat = ErrMap::new(&t, &t.px.clone());
         assert_eq!(flat.sample(&mut r), None);
+    }
+
+    /// 人工の字形（穴・同じ向きの入れ子・重なる輪郭・斜めの辺）の表。10 字とも同じ形
+    fn odd_digits(seq: &str) -> std::sync::Arc<crate::glyph::Digits> {
+        let mut t = String::new();
+        for d in 0..10 {
+            // 外の四角・逆向きの穴・同じ向きの入れ子・はみ出して重なる三角
+            t += &format!("G {d}\nM 0 0\nL 100 0\nL 100 200\nL 0 200\nZ\nM 20 20\nL 20 80\nL 80 80\nL 80 20\nZ\nM 30 120\nL 70 120\nL 70 180\nL 30 180\nZ\nM 60 90\nL 140 150\nL 60 190\nZ\n");
+        }
+        let g = crate::glyph::Glyphs::parse(&t, "test", 4).unwrap();
+        std::sync::Arc::new(crate::glyph::Digits::new(g, seq, 50).unwrap())
+    }
+
+    /// 点が字形の中か（非零の巻き数。細かい点で数える基準）
+    fn inside_edges(ed: &[(f64, f64, f64, f64)], x: f64, y: f64) -> bool {
+        let mut wn = 0;
+        for &(x0, y0, x1, y1) in ed {
+            if (y0 <= y) != (y1 <= y) {
+                let xi = x0 + (y - y0) * (x1 - x0) / (y1 - y0);
+                if xi < x {
+                    wn += if y1 > y0 { 1 } else { -1 };
+                }
+            }
+        }
+        wn != 0
+    }
+
+    #[test]
+    fn digit_cover_matches_fine_sampling() {
+        let mut t = target(40, 40, |_, _, _| 0.0, 0.5);
+        t.digit = Some(odd_digits("free"));
+        for (i, &(x, y, s, a)) in [(20.0, 20.0, 12.0, 0.0), (17.3, 21.9, 15.5, 0.7), (3.0, 35.0, 9.0, 2.5)].iter().enumerate() {
+            let d = i as u8;
+            let g = Geom::Digit { e: Ellipse { x, y, rx: s * t.digit.as_ref().unwrap().glyphs.g[0].hw, ry: s, a }, d };
+            let ed = crate::glyph::edges(&t.digit.as_ref().unwrap().glyphs.g[0], x, y, s, a);
+            let mut got = vec![0.0; 40 * 40];
+            t.cover(&g, |i, w| got[i / 3] += w);
+            // 基準: 線は覆う割合と同じ 6 本、x は 400 等分の点
+            for py in 0..40 {
+                for px in 0..40 {
+                    let mut n = 0;
+                    for yc in SUB_Y {
+                        for k in 0..400 {
+                            if inside_edges(&ed, px as f64 + (k as f64 + 0.5) / 400.0, py as f64 + yc) {
+                                n += 1;
+                            }
+                        }
+                    }
+                    let want = n as f64 / (SUB * 400) as f64;
+                    assert!((got[py * 40 + px] - want).abs() < 0.01, "({px}, {py}): {} と {want}", got[py * 40 + px]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn digit_order_places_in_sequence() {
+        let mut t = target(48, 32, |x, y, k| if (x / 6 + y / 6 + k) % 2 == 0 { 230.0 } else { 20.0 }, 0.5);
+        t.params.kinds = Kinds::parse("digit").unwrap();
+        t.params.digit_min = 2.0;
+        t.digit = Some(odd_digits("31415"));
+        let mut ds = Vec::new();
+        let mut cur = vec![128.0; 48 * 32 * 3];
+        t.run(&mut cur, &plan(40, 4, 3), |_, b, _| {
+            if let Some(Shape { e: Geom::Digit { d, .. }, .. }) = b {
+                ds.push(*d);
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(ds.len() > 10);
+        for (i, d) in ds.iter().enumerate() {
+            assert_eq!(*d, [3, 1, 4, 1, 5][i % 5]);
+        }
     }
 }

@@ -3,7 +3,22 @@
 //! 10 字の箱の高さの最大が 2 になるように縮め、字ごとに箱の真ん中を原点に・y を下向きにして持つ。
 //! 座標は 0.001 に丸める（SVG の path に書く数と、覆う割合を数える数を同じにする）。
 
+use crate::opts::{Set, Spec, Ty};
 use std::fmt::Write;
+
+/// 数字の図形のオプション（表から読む。GDR-FIT-016）
+pub const PREFIX: &str = "--digit-";
+pub const SPECS: &[Spec] = &[
+    Spec { name: "order", ty: Ty::Text("free"), help: "置く順の数字の縛り（free 数字も探す・pi 円周率 3,1,4,1,5,… の順・0〜9 の列ならそれを繰り返す。free 以外は 1 ラウンドに 1 枚だけ探す）" },
+    Spec { name: "font", ty: Ty::Text("HiraginoSans-W8"), help: "字形を取るフォント（PostScript 名）" },
+    Spec { name: "min", ty: Ty::Num(0.5, 100.0, 4.0), help: "字の高さの半分の下限（評価の画素。0.1 単位に切り上げる）" },
+    Spec { name: "curve", ty: Ty::Num(1.0, 32.0, 6.0), help: "字の曲線を折れ線に分ける数（整数に丸める）" },
+    Spec { name: "tilt", ty: Ty::Num(0.0, 180.0, 180.0), help: "字を傾けてよい幅（±度。180 で自由・0 でまっすぐ）" },
+];
+
+pub fn defaults() -> Set {
+    Set::new(PREFIX, SPECS)
+}
 
 /// 数字 1 字の字形
 #[derive(Clone, Debug, PartialEq)]
@@ -154,6 +169,32 @@ impl Glyphs {
             s.push('Z');
         }
         s
+    }
+}
+
+/// 数字の図形の設定（`Target` が持つ。GDR-FIT-016）
+#[derive(Clone, Debug, PartialEq)]
+pub struct Digits {
+    pub glyphs: Glyphs,
+    /// 置く順の数字（空なら数字も探す = free）
+    pub seq: Vec<u8>,
+}
+
+impl Digits {
+    /// `--digit-order` を読む: free・pi・数字の列。n は図形の数（pi の桁の数）
+    pub fn new(glyphs: Glyphs, order: &str, n: usize) -> Result<Digits, String> {
+        let seq = match order {
+            "free" => Vec::new(),
+            "pi" => pi_digits(n.max(1)),
+            s if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => s.bytes().map(|b| b - b'0').collect(),
+            s => return Err(format!("--digit-order は free・pi・数字の列（0〜9）です: {s}")),
+        };
+        Ok(Digits { glyphs, seq })
+    }
+
+    /// 置いた数 placed の次に置く数字（free なら None）
+    pub fn next(&self, placed: usize) -> Option<u8> {
+        (!self.seq.is_empty()).then(|| self.seq[placed % self.seq.len()])
     }
 }
 

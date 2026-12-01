@@ -42,6 +42,7 @@ pub fn between(a: &Shape, b: &Shape, t: f64) -> Option<Shape> {
     let e = match (&a.e, &b.e) {
         (Geom::Ellipse(p), Geom::Ellipse(q)) => Geom::Ellipse(lerp_e(p, q, t)),
         (Geom::Rect(p), Geom::Rect(q)) => Geom::Rect(lerp_e(p, q, t)),
+        (Geom::Digit { e: p, d }, Geom::Digit { e: q, d: dq }) if d == dq => Geom::Digit { e: lerp_e(p, q, t), d: *d },
         (Geom::Tri(p), Geom::Tri(q)) => Geom::Tri([0, 1, 2].map(|i| (lerp(p[i].0, q[i].0, t), lerp(p[i].1, q[i].1, t)))),
         _ => return None,
     };
@@ -114,7 +115,7 @@ mod tests {
     }
 
     fn target() -> Target {
-        Target { w: 30, h: 20, px: vec![0.0; 30 * 20 * 3], mask: vec![true; 600], params: Params::default(), palette: Vec::new() }
+        Target { w: 30, h: 20, px: vec![0.0; 30 * 20 * 3], mask: vec![true; 600], params: Params::default(), palette: Vec::new(), digit: None }
     }
 
     #[test]
