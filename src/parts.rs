@@ -423,6 +423,8 @@ pub struct Input<'a> {
     pub burst: bool,
     /// 刺激の演出（GDR-ANIM-028）。None なら今の動画のまま
     pub hype: Option<crate::hype::Hype>,
+    /// 完成形で止める長さに足す秒（コマの数の倍数。ジングルを鳴り終わるまで見せる。GDR-IO-019）
+    pub extra: f64,
 }
 
 /// はじけないときの区切りの表の名前（時刻は同じ。GDR-ANIM-022）
@@ -952,7 +954,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     let diag: Vec<f64> = inp.shapes.iter().map(|s| { let (x, y) = s.e.center(); ((x / w + y / h) / 2.0).clamp(0.0, 1.0) }).collect();
     let p = plan(&grp, inp.avalanche.then_some(&diag[..]));
     let pause = inp.pause;
-    let total = if inp.reverse { frames_rev(&grp, pause, inp.avalanche) } else { frames(&grp, pause, inp.avalanche) };
+    let total = if inp.reverse { frames_rev(&grp, pause, inp.avalanche) } else { frames(&grp, pause, inp.avalanche) } + (inp.extra * FPS).round() as usize;
     let rv = rev(&p);
     let lay = layout_m(inp.w, inp.h, inp.landscape, inp.title.is_some(), inp.hype.as_ref().filter(|h| h.meter).map(|h| (h.meter_pos, h.meter_h)));
     let Layout { dim, sc, pw, ph, ox, oy, ly, bx0, by0, bx1, by1, tx, tw: txw, meter: meter_box, meter_over } = lay;
@@ -1462,7 +1464,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
             }
         }
         // 大きな文字（しめの間・完成形）
-        let spans = [(p.t_gap, p.t_sc + 0.5), (p.t_sc + SCATTER * 0.6, p.end + 1.0)];
+        let spans = [(p.t_gap, p.t_sc + 0.5), (p.t_sc + SCATTER * 0.6, p.end + inp.extra + 1.0)];
         for (k, &(a0, a1)) in spans.iter().enumerate() {
             if let Some(Some(o)) = bigs.get(k)
                 && t >= a0
@@ -1541,7 +1543,11 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         mov.push(&bytes).map_err(|e| format!("部品箱: {e}"))?;
     }
     let out = mov.finish().map_err(|e| format!("部品箱: {e}"))?;
-    let table = if inp.reverse { scenes_rev(&grp, pause, inp.avalanche) } else { scenes(&grp, pause, inp.avalanche) };
+    let mut table = if inp.reverse { scenes_rev(&grp, pause, inp.avalanche) } else { scenes(&grp, pause, inp.avalanche) };
+    // 完成形を延ばした分は、区切りの表の最後の行だけに足す（GDR-IO-019）
+    if let Some(last) = table.last_mut() {
+        last.end += inp.extra;
+    }
     Ok((out, if inp.burst { table } else { without_burst(table) }))
 }
 

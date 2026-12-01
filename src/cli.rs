@@ -48,6 +48,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
                     （--parts-quiz・--parts-texts quiz のときは既定。--no-parts-avalanche で雪崩なし）
       --parts-music FILE  部品箱の動画に曲を差し込む（始まり・音量・フェード・ループは --parts-music-*。終わりの節）
       --parts-se 種類=ファイル,…  部品箱の動画の合図（はまる・大物・箱・溜め・答え・完成形）の時刻に効果音を鳴らす（--parts-se-*。終わりの節）
+      --parts-jingle 場所=ファイル,…  部品箱の動画の場面（頭・溜め・答え・完成形・終わり）でジングルを鳴らす（--parts-jingle-*。終わりの節）
       --parts-hype   部品箱の動画に刺激の演出（ポップ・揺れ・溜め・メーター・札・正解前の集中線・閃光と紙吹雪。値は --parts-hype-*。終わりの節）
       --no-parts-burst  部品箱の動画の終わりで図形をはじけさせず、その場で薄れて写真へ（時刻は同じ。--parts-burst ではじける。既定）
       --quiz-from lines|shapes  クイズの始まり方（lines: 線画が描かれてから色が重なる ／ shapes: 既定）
@@ -154,6 +155,10 @@ struct Opt {
     /// 効果音（GDR-IO-018）: 種類ごとのファイル・--parts-se-* の値
     se: Option<[Vec<audio::SeFile>; 6]>,
     se_set: opts::Set,
+    /// ジングル（GDR-IO-019）: 場所ごとのファイル・完成形を延ばす・--parts-jingle-* の値
+    jingle: Option<[Vec<audio::SeFile>; 5]>,
+    jingle_extend: bool,
+    jingle_set: opts::Set,
     /// エフェクトの動画（GDR-ANIM-017）: 出力・種類・範囲・色・共通の指定
     effect: Option<String>,
     effect_type: Option<String>,
@@ -360,6 +365,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         cue_set: opts::Set::new(parts::CUE_PREFIX, parts::CUE_SPECS),
         se: None,
         se_set: opts::Set::new(audio::SE_PREFIX, audio::SE_SPECS),
+        jingle: None,
+        jingle_extend: false,
+        jingle_set: opts::Set::new(audio::JINGLE_PREFIX, audio::JINGLE_SPECS),
         effect: None,
         effect_type: None,
         effect_region: None,
@@ -452,6 +460,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "--parts-cues" => o.cues = Some(it.next().ok_or("--parts-cues に値がありません")?),
             "--no-parts-cues" => o.no_cues = true,
             "--parts-se" => o.se = Some(audio::parse_se(&it.next().ok_or("--parts-se に値がありません")?)?),
+            "--parts-jingle" => o.jingle = Some(audio::parse_jingle(&it.next().ok_or("--parts-jingle に値がありません")?)?),
+            "--parts-jingle-extend" => o.jingle_extend = true,
             "--effect-alpha" => o.effect_alpha = true,
             "--effect" => o.effect = Some(it.next().ok_or("--effect に値がありません")?),
             "--effect-type" => o.effect_type = Some(it.next().ok_or("--effect-type に値がありません")?),
@@ -578,6 +588,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             s if o.audio_set.take(s, &mut it)? => {}
             s if o.cue_set.take(s, &mut it)? => {}
             s if o.se_set.take(s, &mut it)? => {}
+            s if o.jingle_set.take(s, &mut it)? => {}
             s if s.starts_with('-') && s.len() > 1 => {
                 let hint = if s.starts_with("--shape") { "（図形の種類は --shape、数は -n / --shapes）" } else { "" };
                 return Err(format!("知らないオプション: {s}{hint}"));
@@ -867,11 +878,42 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         }
     }
     audio::SeCfg::from(&o.se_set)?;
+    // ジングル（GDR-IO-019）
+    if o.jingle.is_some() && o.parts.is_none() {
+        return Err("--parts-jingle は --parts と一緒に使います".into());
+    }
+    if let Some(k) = o.jingle_set.given().or(o.jingle_extend.then(|| "--parts-jingle-extend".into()))
+        && o.jingle.is_none()
+    {
+        return Err(format!("{k} は --parts-jingle と一緒に使います"));
+    }
+    if o.jingle_set.is_given("extend-max") && !o.jingle_extend {
+        return Err("--parts-jingle-extend-max は --parts-jingle-extend と一緒に使います".into());
+    }
+    if let Some(j) = &o.jingle
+        && o.parts_reverse
+    {
+        if let Some(i) = (1..4).find(|&i| !j[i].is_empty()) {
+            return Err(format!("逆向きの型（--parts-reverse）では、ジングルの {} は使えません（その場面がありません。open・end は使えます）", audio::PLACES[i]));
+        }
+        if o.jingle_extend {
+            return Err("逆向きの型（--parts-reverse）では --parts-jingle-extend は使えません".into());
+        }
+    }
+    if o.music.is_none() {
+        for k in ["duck", "duck-attack", "duck-release", "stop-music"] {
+            if o.jingle_set.is_given(k) {
+                return Err(format!("--parts-jingle-{k} は --parts-music と一緒に使います（曲がなければ下げる物がありません）"));
+            }
+        }
+    }
+    audio::JingleCfg::from(&o.jingle_set)?;
     if let Some(k) = o.audio_set.given()
         && o.music.is_none()
         && o.se.is_none()
+        && o.jingle.is_none()
     {
-        return Err(format!("{k} は --parts-music か --parts-se と一緒に使います"));
+        return Err(format!("{k} は --parts-music・--parts-se・--parts-jingle のどれかと一緒に使います"));
     }
     if o.audio_set.str("limiter") != "lookahead" {
         for k in ["lookahead", "release"] {
@@ -964,8 +1006,9 @@ fn usage() -> String {
     let au = opts::Set::new(audio::AUDIO_PREFIX, audio::AUDIO_SPECS).usage();
     let cu = opts::Set::new(parts::CUE_PREFIX, parts::CUE_SPECS).usage();
     let se = opts::Set::new(audio::SE_PREFIX, audio::SE_SPECS).usage();
+    let ji = opts::Set::new(audio::JINGLE_PREFIX, audio::JINGLE_SPECS).usage();
     format!(
-        "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}\n部品箱の動画の合図の表（{{名前}}.cues.txt。時刻・種類 land big box charge reveal finale・強さ。GDR-ANIM-029）:\n      --parts-cues ファイル  書き先（既定は動画の名前.cues.txt）\n      --no-parts-cues  書かない\n{cu}\n部品箱の動画の効果音（合図の表の行の時刻に鳴らす。GDR-IO-018）:\n      --parts-se 種類=ファイル[@倍率]+ファイル…,…  種類は land big box charge reveal finale。+ で並べると選び方で替わる。big を書かなければ land の音\n{se}",
+        "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}\n部品箱の動画の合図の表（{{名前}}.cues.txt。時刻・種類 land big box charge reveal finale・強さ。GDR-ANIM-029）:\n      --parts-cues ファイル  書き先（既定は動画の名前.cues.txt）\n      --no-parts-cues  書かない\n{cu}\n部品箱の動画の効果音（合図の表の行の時刻に鳴らす。GDR-IO-018）:\n      --parts-se 種類=ファイル[@倍率]+ファイル…,…  種類は land big box charge reveal finale。+ で並べると選び方で替わる。big を書かなければ land の音\n{se}\n部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}",
         hype::defaults().usage()
     )
 }
@@ -1135,12 +1178,15 @@ struct Common<'a> {
 
 /// 音（曲・効果音）を、描き始める前に確かめる（読めるか・使う所が曲の中か・書き手が音の設定で書けるか。GDR-IO-017・018）
 fn check_audio(o: &Opt) -> Result<(), String> {
-    if o.music.is_none() && o.se.is_none() {
+    if o.music.is_none() && o.se.is_none() && o.jingle.is_none() {
         return Ok(());
     }
-    // 効果音のファイルは並べた全部を確かめる（GDR-IO-018）
+    // 効果音・ジングルのファイルは並べた全部を確かめる（シリーズの途中で初めて誤りにならないように。GDR-IO-018・019）
     for f in o.se.iter().flatten().flatten() {
         crate::platform::audio_duration(&f.path).map_err(|e| format!("--parts-se: {e}"))?;
+    }
+    for f in o.jingle.iter().flatten().flatten() {
+        crate::platform::audio_duration(&f.path).map_err(|e| format!("--parts-jingle: {e}"))?;
     }
     if let Some(path) = &o.music {
         let dur = crate::platform::audio_duration(path)?;
@@ -1173,8 +1219,53 @@ fn check_audio(o: &Opt) -> Result<(), String> {
 }
 
 /// 部品箱の動画に入れる音を作る関数（コマの数を受け取る）。曲（GDR-IO-017）と効果音（GDR-IO-018）を足して、最後に 1 度だけ抑える
+/// ジングルで鳴らすファイル（場所ごとに、この動画で選ぶ 1 本。GDR-IO-019）
+fn jingle_choice(o: &Opt) -> Result<[Option<audio::SeFile>; 5], String> {
+    let c = audio::JingleCfg::from(&o.jingle_set)?;
+    Ok(std::array::from_fn(|p| o.jingle.as_ref().and_then(|j| (!j[p].is_empty()).then(|| j[p][c.choose(j[p].len(), p)].clone()))))
+}
+
+/// ジングルの鳴り始め（秒）。end は除く（合図の時刻。open は 0）
+fn jingle_start(p: usize, q: &[parts::Cue]) -> Option<f64> {
+    let kind = match p {
+        0 => return Some(0.0),
+        1 => parts::CueKind::Charge,
+        2 => parts::CueKind::Reveal,
+        3 => parts::CueKind::Finale,
+        _ => return None,
+    };
+    q.iter().find(|c| c.kind == kind).map(|c| c.t)
+}
+
+/// 完成形に足す秒（--parts-jingle-extend。鳴り終わりがいちばん遅いジングルが動画の終わりを越える分。コマに切り上げ・上限まで）
+fn jingle_extra(o: &Opt, q: &[parts::Cue], len0: f64) -> Result<f64, String> {
+    if o.jingle.is_none() {
+        return Ok(0.0);
+    }
+    let ch = jingle_choice(o)?;
+    let mut latest = 0.0f64;
+    for p in 0..4 {
+        if let (Some(f), Some(t)) = (&ch[p], jingle_start(p, q)) {
+            latest = latest.max(t + crate::platform::audio_duration(&f.path)?);
+        }
+    }
+    let over = latest - len0;
+    if over <= 1e-9 {
+        return Ok(0.0);
+    }
+    if !o.jingle_extend {
+        say!("ジングルが動画の終わりより {over:.1} 秒長いので、終わりで絞って切ります（--parts-jingle-extend で完成形を延ばせます）");
+        return Ok(0.0);
+    }
+    let max = audio::JingleCfg::from(&o.jingle_set)?.extend_max;
+    if over > max {
+        say!("ジングルが動画の終わりより {over:.1} 秒長いので、完成形を上限の {max} 秒だけ延ばし、残りは絞って切ります（--parts-jingle-extend-max）");
+    }
+    Ok((over.min(max) * 30.0).ceil() / 30.0)
+}
+
 fn audio_fn<'a>(o: &'a Opt, q: &'a [parts::Cue]) -> Option<movie::AudioFn<'a>> {
-    if o.music.is_none() && o.se.is_none() {
+    if o.music.is_none() && o.se.is_none() && o.jingle.is_none() {
         return None;
     }
     let m = audio::music(&o.music_set, o.music_loop);
@@ -1198,6 +1289,8 @@ fn audio_fn<'a>(o: &'a Opt, q: &'a [parts::Cue]) -> Option<movie::AudioFn<'a>> {
             music = Some(buf);
         }
         let mut out = vec![0.0f32; n * fmt.ch];
+        // 曲に掛ける大きさ（効果音とジングルの下げを、小さいほうで合わせる）
+        let mut duck_all = vec![1.0f32; n];
         if let Some(se) = &o.se {
             let cfg = audio::SeCfg::from(&o.se_set)?;
             let mut files: [Vec<(Vec<f32>, f64)>; 6] = Default::default();
@@ -1209,10 +1302,27 @@ fn audio_fn<'a>(o: &'a Opt, q: &'a [parts::Cue]) -> Option<movie::AudioFn<'a>> {
             }
             let cq: Vec<audio::CueAt> = q.iter().map(|c| audio::CueAt { at: fmt.frames(c.t), kind: c.kind as usize, strength: c.strength }).collect();
             let (se_buf, duck) = audio::render_se(&cq, &files, &cfg, fmt, n);
-            if let Some(mb) = &mut music {
-                audio::apply_gain(mb, &duck, fmt.ch);
-            }
+            audio::min_into(&mut duck_all, &duck);
             audio::mix_into(&mut out, &se_buf);
+        }
+        if o.jingle.is_some() {
+            let cfg = audio::JingleCfg::from(&o.jingle_set)?;
+            let ch = jingle_choice(o)?;
+            let mut js: [Option<(usize, Vec<f32>, f64)>; 5] = Default::default();
+            for p in 0..5 {
+                let Some(f) = &ch[p] else { continue };
+                let d = crate::platform::audio_duration(&f.path)?;
+                let pcm = crate::platform::audio_read(&f.path, 0.0, d, fmt.rate, fmt.ch)?;
+                // end は鳴り終わりが動画の終わりにそろうよう逆算（長ければ頭から）
+                let start = if p == 4 { n.saturating_sub(pcm.len() / fmt.ch) } else { match jingle_start(p, q) { Some(t) => fmt.frames(t), None => continue } };
+                js[p] = Some((start, pcm, f.gain));
+            }
+            let (jb, duck) = audio::render_jingle(&js, &cfg, fmt, n);
+            audio::min_into(&mut duck_all, &duck);
+            audio::mix_into(&mut out, &jb);
+        }
+        if let Some(mb) = &mut music {
+            audio::apply_gain(mb, &duck_all, fmt.ch);
         }
         if let Some(mb) = &music {
             audio::mix_into(&mut out, mb);
@@ -1613,10 +1723,17 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             std::array::from_fn(|i| v[i].clone())
         });
         let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
-        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), hype: o.hype.then(|| hype::Hype::from(&o.hype_set)), title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) } };
-        // 合図（GDR-ANIM-029）は描く前に決まる（効果音が使う）。逆向きの型にはない
+        // 合図（GDR-ANIM-029）は描く前に決まる（効果音・ジングルが使う）。逆向きの型にはない
         let q = if o.parts_reverse { Vec::new() } else { parts::cues(&placed, w, h, o.parts_pause, o.parts_avalanche, o.parts_quiz, &parts::CueCfg::from(&o.cue_set)) };
+        // ジングルを鳴り終わるまで見せるときの、完成形に足す秒（GDR-IO-019）
+        let grp = parts::groups(&placed, w, h);
+        let len0 = if o.parts_reverse { parts::frames_rev(&grp, o.parts_pause, o.parts_avalanche) } else { parts::frames(&grp, o.parts_pause, o.parts_avalanche) } as f64 / 30.0;
+        let extra = jingle_extra(o, &q, len0)?;
+        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), hype: o.hype.then(|| hype::Hype::from(&o.hype_set)), extra, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) } };
         let scenes = parts::write(&inp, movie::open_with_audio(mp4, audio_fn(o, &q)))?.1;
+        if inp.extra > 0.0 {
+            say!("ジングルを鳴り終わるまで見せるため、完成形を {:.2} 秒延ばしました（--parts-jingle-extend）", inp.extra);
+        }
         let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
         let txt = format!("{}.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4));
         write_file(&txt, &format!("始まり（秒）\t終わり（秒）\t場面\n{table}"))?;
@@ -2242,12 +2359,27 @@ mod tests {
         assert!(args(&format!("{ps} --parts-se land=a.wav --parts-audio-rate 44100")).is_ok());
         let sc = |x: &str| audio::SeCfg::from(&args(&format!("{ps} --parts-se land=a.wav {x}")).unwrap().se_set).unwrap();
         assert_eq!(sc(""), sc("--parts-se-volume 1 --parts-se-land-min 0.4 --parts-se-voices 8 --parts-se-voice-fade 0.01 --parts-se-pick cycle --parts-se-seed 0 --parts-se-fade-out 0.3"));
+        // ジングル（GDR-IO-019）: --parts が要る・*-* と extend はジングルが要る・extend-max は extend が要る・下げと戻さないは曲が要る・逆向きは open と end だけ
+        let pj = "a b.svg -n 2000 --parts p.mp4";
+        assert!(args("a b.svg --parts-jingle open=a.wav").unwrap_err().contains("--parts と一緒"));
+        assert!(args(&format!("{pj} --parts-jingle-extend")).unwrap_err().contains("--parts-jingle と一緒"));
+        assert!(args(&format!("{pj} --parts-jingle open=a.wav --parts-jingle-extend-max 5")).unwrap_err().contains("--parts-jingle-extend と一緒"));
+        assert!(args(&format!("{pj} --parts-jingle open=a.wav --parts-jingle-duck 0.3")).unwrap_err().contains("--parts-music と一緒"));
+        assert!(args(&format!("{pj} --parts-jingle open=a.wav --parts-music m.wav --parts-jingle-stop-music reveal --parts-jingle-duck reveal=0.3")).is_ok());
+        assert!(args(&format!("{pj} --parts-jingle open=a.wav --parts-music m.wav --parts-jingle-stop-music middle")).is_err());
+        assert!(args(&format!("{pj} --parts-reverse --parts-jingle open=a.wav,end=b.wav")).is_ok());
+        assert!(args(&format!("{pj} --parts-reverse --parts-jingle reveal=a.wav")).unwrap_err().contains("reveal"));
+        assert!(args(&format!("{pj} --parts-reverse --parts-jingle open=a.wav --parts-jingle-extend")).is_err());
+        assert!(args(&format!("{pj} --parts-jingle open=a.wav --parts-audio-rate 44100")).is_ok());
+        let jc = |x: &str| audio::JingleCfg::from(&args(&format!("{pj} --parts-jingle open=a.wav {x}")).unwrap().jingle_set).unwrap();
+        assert_eq!(jc(""), jc("--parts-jingle-volume 1 --parts-jingle-switch-fade 0.1 --parts-jingle-fade-out 0.3 --parts-jingle-index 0 --parts-jingle-pick cycle --parts-jingle-seed 0"));
+        assert_eq!((jc("").duck, jc("").attack, jc("").release), ([0.0; 5], [0.2; 5], [0.5; 5]));
         // 差し込む曲（GDR-IO-017）: --parts が要る・*-* は --parts-music が要る・ループの値はループが要る・抑えの組み合わせ
         let pm = "a b.svg -n 2000 --parts p.mp4";
         assert!(args("a b.svg --parts-music m.wav").unwrap_err().contains("--parts と一緒"));
         assert!(args(&format!("{pm} --parts-music-volume 0.5")).unwrap_err().contains("--parts-music と一緒"));
         assert!(args(&format!("{pm} --parts-music-loop")).unwrap_err().contains("--parts-music と一緒"));
-        assert!(args(&format!("{pm} --parts-audio-limit 0.8")).unwrap_err().contains("--parts-music か --parts-se と一緒"));
+        assert!(args(&format!("{pm} --parts-audio-limit 0.8")).unwrap_err().contains("どれかと一緒"));
         assert!(args(&format!("{pm} --parts-music m.wav --parts-music-loop-end 9")).unwrap_err().contains("--parts-music-loop と一緒"));
         assert!(args(&format!("{pm} --parts-music m.wav --parts-audio-limiter soft --parts-audio-release 0.3")).unwrap_err().contains("lookahead のときだけ"));
         assert!(args(&format!("{pm} --parts-music m.wav --parts-music-loop --parts-music-start 5 --parts-music-loop-end 4")).unwrap_err().contains("より後"));

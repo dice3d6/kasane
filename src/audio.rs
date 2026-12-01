@@ -58,13 +58,19 @@ pub struct SeFile {
 
 /// `--parts-se` の値を読む: 種類ごとのファイルの並び（KINDS の順。書かなかった種類は空）
 pub fn parse_se(v: &str) -> Result<[Vec<SeFile>; 6], String> {
-    let mut out: [Vec<SeFile>; 6] = Default::default();
+    let l = parse_files(v, &KINDS, "--parts-se", "種類")?;
+    Ok(std::array::from_fn(|i| l[i].clone()))
+}
+
+/// `名前=ファイル[@倍率]+…,…` を読む（names の順。書かなかった名前は空）
+fn parse_files(v: &str, names: &[&str], opt: &str, what: &str) -> Result<Vec<Vec<SeFile>>, String> {
+    let mut out: Vec<Vec<SeFile>> = vec![Vec::new(); names.len()];
     for part in v.split(',') {
-        let (k, list) = part.split_once('=').ok_or_else(|| format!("--parts-se は 種類=ファイル[@倍率]+…,… です: {part}"))?;
+        let (k, list) = part.split_once('=').ok_or_else(|| format!("{opt} は {what}=ファイル[@倍率]+…,… です: {part}"))?;
         let k = k.trim();
-        let i = KINDS.iter().position(|&x| x == k).ok_or_else(|| format!("--parts-se の種類は {} です: {k}", KINDS.join("・")))?;
+        let i = names.iter().position(|&x| x == k).ok_or_else(|| format!("{opt} の{what}は {} です: {k}", names.join("・")))?;
         if !out[i].is_empty() {
-            return Err(format!("--parts-se で {k} が 2 回あります"));
+            return Err(format!("{opt} で {k} が 2 回あります"));
         }
         for item in list.split('+') {
             let item = item.trim();
@@ -74,10 +80,10 @@ pub fn parse_se(v: &str) -> Result<[Vec<SeFile>; 6], String> {
                 _ => (item, 1.0),
             };
             if path.is_empty() {
-                return Err(format!("--parts-se の {k} に空のファイル名があります（+ の前後）: {list}"));
+                return Err(format!("{opt} の {k} に空のファイル名があります（+ の前後）: {list}"));
             }
             if !(0.0..=2.0).contains(&gain) {
-                return Err(format!("--parts-se の @倍率 は 0〜2 です: {item}"));
+                return Err(format!("{opt} の @倍率 は 0〜2 です: {item}"));
             }
             out[i].push(SeFile { path: path.to_string(), gain });
         }
@@ -282,6 +288,166 @@ pub fn render_se(cues: &[CueAt], files: &[Vec<(Vec<f32>, f64)>; 6], c: &SeCfg, f
         }
     }
     (out, duck)
+}
+
+/// ジングルのオプション（GDR-IO-019。`--parts-jingle 場所=ファイル…` と値なしの `--parts-jingle-extend` は表の外）
+pub const JINGLE_PREFIX: &str = "--parts-jingle-";
+pub const JINGLE_SPECS: &[Spec] = &[
+    Spec { name: "volume", ty: Ty::Num(0.0, 2.0, 1.0), help: "ジングルの全体の音量の倍率" },
+    Spec { name: "duck", ty: Ty::Text(""), help: "鳴っている間の曲の大きさ（0〜1。0 で止める・1 で下げない。数か 場所=値,…。既定 0。--parts-music と）" },
+    Spec { name: "duck-attack", ty: Ty::Text(""), help: "曲を下げ始める、鳴り始めより前の長さ（0.005〜2 秒。数か 場所=秒,…。既定 0.2。--parts-music と）" },
+    Spec { name: "duck-release", ty: Ty::Text(""), help: "鳴り終わりから曲を戻す長さ（0.005〜5 秒。数か 場所=秒,…。既定 0.5。--parts-music と）" },
+    Spec { name: "stop-music", ty: Ty::Text(""), help: "その場所のジングルからは曲を戻さない（場所,…。--parts-music と）" },
+    Spec { name: "switch-fade", ty: Ty::Num(0.005, 2.0, 0.1), help: "次のジングルが鳴り始めたとき、前のジングルを絞る長さ（秒）" },
+    Spec { name: "fade-out", ty: Ty::Num(0.005, 2.0, 0.3), help: "動画の終わりで鳴り残っているジングルを絞る長さ（秒）" },
+    Spec { name: "extend-max", ty: Ty::Num(0.0, 120.0, 30.0), help: "完成形を延ばす長さの上限（秒。--parts-jingle-extend と）" },
+    Spec { name: "index", ty: Ty::Num(0.0, 100000.0, 0.0), help: "この動画がシリーズの何本目か（複数のファイルから選ぶ）" },
+    Spec { name: "pick", ty: Ty::Choice(&["cycle", "random", "shuffle"], "cycle"), help: "1 つの場所に複数のファイルがあるときの選び方" },
+    Spec { name: "seed", ty: Ty::Num(0.0, 1.0e15, 0.0), help: "random・shuffle のくじの種（全体の --seed と別）" },
+];
+
+/// ジングルの場所（GDR-IO-019）
+pub const PLACES: [&str; 5] = ["open", "charge", "reveal", "finale", "end"];
+
+/// `--parts-jingle` の値を読む: 場所ごとのファイルの並び（PLACES の順）
+pub fn parse_jingle(v: &str) -> Result<[Vec<SeFile>; 5], String> {
+    let l = parse_files(v, &PLACES, "--parts-jingle", "場所")?;
+    Ok(std::array::from_fn(|i| l[i].clone()))
+}
+
+/// 場所ごとの数: 空なら既定、数 1 つなら全部、`場所=値,…` なら場所ごと
+fn place_vals(v: &str, def: f64, lo: f64, hi: f64, opt: &str) -> Result<[f64; 5], String> {
+    let mut d = [def; 5];
+    let v = v.trim();
+    if v.is_empty() {
+        return Ok(d);
+    }
+    let rng = |x: f64, s: &str| if (lo..=hi).contains(&x) { Ok(x) } else { Err(format!("{opt} の値は {lo}〜{hi} です: {s}")) };
+    if let Ok(x) = v.parse::<f64>() {
+        return Ok([rng(x, v)?; 5]);
+    }
+    for part in v.split(',') {
+        let (k, x) = part.split_once('=').ok_or_else(|| format!("{opt} は 数 か 場所=値,… です: {part}"))?;
+        let i = PLACES.iter().position(|&w| w == k.trim()).ok_or_else(|| format!("{opt} の場所は {} です: {k}", PLACES.join("・")))?;
+        d[i] = rng(x.trim().parse().map_err(|_| format!("{opt} の値が読めません: {part}"))?, part)?;
+    }
+    Ok(d)
+}
+
+/// ジングルの鳴らし方（`--parts-jingle-*`）
+#[derive(Clone, Debug, PartialEq)]
+pub struct JingleCfg {
+    pub volume: f64,
+    pub duck: [f64; 5],
+    pub attack: [f64; 5],
+    pub release: [f64; 5],
+    pub stop: [bool; 5],
+    pub switch_fade: f64,
+    pub fade_out: f64,
+    pub extend_max: f64,
+    pub index: u64,
+    pub pick: Pick,
+    pub seed: u64,
+}
+
+impl JingleCfg {
+    pub fn from(s: &Set) -> Result<JingleCfg, String> {
+        let mut stop = [false; 5];
+        for k in s.str("stop-music").split(',').map(str::trim).filter(|k| !k.is_empty()) {
+            let i = PLACES.iter().position(|&w| w == k).ok_or_else(|| format!("--parts-jingle-stop-music の場所は {} です: {k}", PLACES.join("・")))?;
+            stop[i] = true;
+        }
+        Ok(JingleCfg {
+            volume: s.num("volume"),
+            duck: place_vals(s.str("duck"), 0.0, 0.0, 1.0, "--parts-jingle-duck")?,
+            attack: place_vals(s.str("duck-attack"), 0.2, 0.005, 2.0, "--parts-jingle-duck-attack")?,
+            release: place_vals(s.str("duck-release"), 0.5, 0.005, 5.0, "--parts-jingle-duck-release")?,
+            stop,
+            switch_fade: s.num("switch-fade"),
+            fade_out: s.num("fade-out"),
+            extend_max: s.num("extend-max"),
+            index: s.num("index").round() as u64,
+            pick: match s.str("pick") {
+                "random" => Pick::Random,
+                "shuffle" => Pick::Shuffle,
+                _ => Pick::Cycle,
+            },
+            seed: s.num("seed").round() as u64,
+        })
+    }
+
+    /// n 本から、この動画（index）で鳴らす 1 本を選ぶ（場所ごとに別の並び）
+    pub fn choose(&self, n: usize, place: usize) -> usize {
+        let pool = 100 + place as u64;
+        match self.pick {
+            Pick::Cycle => (self.index % n.max(1) as u64) as usize,
+            Pick::Random => picks(n, 1, Pick::Random, self.seed ^ mix64(self.index), pool)[0],
+            Pick::Shuffle => picks(n, self.index as usize + 1, Pick::Shuffle, self.seed, pool)[self.index as usize],
+        }
+    }
+}
+
+/// ジングルの音の列と、曲に掛ける大きさを作る（GDR-IO-019）。jingles は場所ごとの（鳴り始めの標本・音の列・倍率）。
+/// 同時に 1 本: 次が鳴り始めたら前を switch-fade で絞る。曲は鳴っている間 duck に下げ、鳴り終わりから戻す（戻さない場所は下げたまま）
+pub fn render_jingle(jingles: &[Option<(usize, Vec<f32>, f64)>; 5], c: &JingleCfg, f: Fmt, total: usize) -> (Vec<f32>, Vec<f32>) {
+    let ch = f.ch;
+    let mut out = vec![0.0f32; total * ch];
+    let mut duck = vec![1.0f32; total];
+    let mut order: Vec<usize> = (0..5).filter(|&p| jingles[p].as_ref().is_some_and(|j| j.0 < total)).collect();
+    order.sort_by_key(|&p| (jingles[p].as_ref().unwrap().0, p));
+    let sf = f.frames(c.switch_fade).max(1);
+    for (k, &p) in order.iter().enumerate() {
+        let (s0, pcm, g) = jingles[p].as_ref().unwrap();
+        let s0 = *s0;
+        let len = pcm.len() / ch;
+        // 次のジングルが鳴り始めたら、そこから絞って止める
+        let next = order.get(k + 1).map(|&q| jingles[q].as_ref().unwrap().0);
+        let end = next.map_or(s0 + len, |n| (s0 + len).min(n + sf)).min(total);
+        let gain = g * c.volume;
+        for i in s0..end {
+            let mut gg = gain;
+            if let Some(n) = next
+                && i >= n
+            {
+                gg *= 1.0 - (i - n) as f64 / sf as f64;
+            }
+            for cc in 0..ch {
+                out[i * ch + cc] += (pcm[(i - s0) * ch + cc] as f64 * gg) as f32;
+            }
+        }
+        // 曲を下げる（attack 前から下げ始め、鳴り始めで下がりきる。戻さない場所は終わりまで下げたまま）
+        let d = c.duck[p];
+        if d < 1.0 {
+            let (att, rel) = (f.frames(c.attack[p]).max(1), f.frames(c.release[p]).max(1));
+            let a0 = s0.saturating_sub(att);
+            let stop_end = if c.stop[p] { total } else { (end + rel).min(total) };
+            for (i, v) in duck.iter_mut().enumerate().take(stop_end).skip(a0) {
+                let lv = if i < s0 {
+                    1.0 - (1.0 - d) * (i - a0 + 1) as f64 / (s0 - a0).max(1) as f64
+                } else if i < end || c.stop[p] {
+                    d
+                } else {
+                    d + (1.0 - d) * (i - end) as f64 / rel as f64
+                };
+                *v = v.min(lv as f32);
+            }
+        }
+    }
+    let fo = f.frames(c.fade_out).max(1).min(total);
+    for i in total - fo..total {
+        let g = (total - 1 - i) as f32 / fo as f32;
+        for cc in 0..ch {
+            out[i * ch + cc] *= g;
+        }
+    }
+    (out, duck)
+}
+
+/// 2 つの下げを、小さいほうで合わせる（掛けない）
+pub fn min_into(dst: &mut [f32], src: &[f32]) {
+    for (d, s) in dst.iter_mut().zip(src) {
+        *d = d.min(*s);
+    }
 }
 
 /// 曲に大きさを掛ける（1 標本ごと。左右に同じ）
@@ -630,6 +796,39 @@ mod tests {
         // 終わりで 0 まで絞る
         let (o, _) = render_se(&[c(990, 2, 1.0)], &files, &cfg, F, 1000);
         assert_eq!(o[999], 0.0);
+    }
+
+    #[test]
+    fn jingle() {
+        let v = parse_jingle("open=a.wav,reveal=b.wav@0.5+c.wav").unwrap();
+        assert_eq!((v[0].len(), v[2].len(), v[2][0].gain), (1, 2, 0.5));
+        assert!(parse_jingle("middle=a.wav").is_err() && parse_jingle("open=a.wav,open=b.wav").is_err());
+        assert_eq!(place_vals("", 0.0, 0.0, 1.0, "x").unwrap(), [0.0; 5]);
+        assert_eq!(place_vals("0.3", 0.0, 0.0, 1.0, "x").unwrap(), [0.3; 5]);
+        assert_eq!(place_vals("reveal=0.5", 0.0, 0.0, 1.0, "x").unwrap(), [0.0, 0.0, 0.5, 0.0, 0.0]);
+        assert!(place_vals("reveal=2", 0.0, 0.0, 1.0, "x").is_err());
+        let mut c = JingleCfg { volume: 1.0, duck: [0.0; 5], attack: [0.1; 5], release: [0.2; 5], stop: [false; 5], switch_fade: 0.01, fade_out: 0.01, extend_max: 30.0, index: 0, pick: Pick::Cycle, seed: 0 };
+        // 選び方: cycle は index の余り・shuffle は一巡で全部・同じ種と index で同じ
+        c.index = 4;
+        assert_eq!(c.choose(3, 2), 1);
+        c.pick = Pick::Shuffle;
+        let mut seen: Vec<usize> = (0..3).map(|i| { c.index = i; c.choose(3, 2) }).collect();
+        seen.sort();
+        assert_eq!(seen, vec![0, 1, 2]);
+        c.pick = Pick::Cycle;
+        // 鳴らし方: 頭と 300 から。次が鳴り始めたら前を絞って止める（同時に 1 本）。曲は鳴っている間 0、鳴り終わりから戻す
+        let j: [Option<(usize, Vec<f32>, f64)>; 5] = [Some((0, vec![1.0; 400], 1.0)), None, Some((300, vec![0.5; 100], 1.0)), None, None];
+        let (o, d) = render_jingle(&j, &c, F, 1000);
+        assert_eq!((o[0], o[299], o[300], o[305], o[311]), (1.0, 1.0, 1.5, 1.0, 0.5));
+        assert!(d[0] == 0.0 && d[350] == 0.0 && d[399] == 0.0 && d[500] > 0.0 && d[600] == 1.0 && d[150] == 0.0);
+        // 戻さない場所は終わりまで下げたまま
+        c.stop[2] = true;
+        let (_, d) = render_jingle(&j, &c, F, 1000);
+        assert_eq!(d[900], 0.0);
+        // 下げを小さいほうで合わせる
+        let mut a = vec![0.6f32, 1.0];
+        min_into(&mut a, &[1.0, 0.3]);
+        assert_eq!(a, vec![0.6, 0.3]);
     }
 
     #[test]
