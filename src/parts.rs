@@ -262,6 +262,23 @@ pub struct Input<'a> {
     pub reverse: bool,
     /// 題（上の行と下の行。GDR-ANIM-015）
     pub title: Option<(String, Option<String>)>,
+    /// 終わりにはじける（false なら図形はその場で薄れる。時刻は同じ。GDR-ANIM-022）
+    pub burst: bool,
+}
+
+/// はじけないときの区切りの表の名前（時刻は同じ。GDR-ANIM-022）
+pub fn without_burst(scenes: Vec<Scene>) -> Vec<Scene> {
+    scenes
+        .into_iter()
+        .map(|mut s| {
+            if s.name == "はじける" {
+                s.name = "写真へ移る".into();
+            } else if s.name == "集まる（描いた絵になって止める）" {
+                s.name = "描いた絵へ移る（止める）".into();
+            }
+            s
+        })
+        .collect()
 }
 
 /// 場面の区切り（名前・始まり・終わり。止めた分を含む実際の時刻）
@@ -789,7 +806,22 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         let ba = ((t - 0.2) / 0.7).clamp(0.0, 1.0);
         let su = ((t - p.t_sc) / SCATTER).clamp(0.0, 1.0);
         rect(&mut buf, dim, clip.0, clip.1, clip.2, clip.3, inp.base, ba);
-        if su > 0.0 {
+        if su > 0.0 && !inp.burst {
+            // はじけない: 描き終えた絵と写真を 1 枚ずつとして混ぜる（図形は動かない。時刻は同じ。GDR-ANIM-022）
+            for i in 0..n {
+                let (c, _, _) = &geo[i];
+                let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc);
+                fill(&mut buf, dim, &pts, col(i), al, Some(clip), 0.0);
+            }
+            for y in 0..phi {
+                for x in 0..pwi {
+                    let o = ((oy as usize + y) * sw + ox as usize + x) * 3;
+                    for c in 0..3 {
+                        buf[o + c] = buf[o + c] * (1.0 - su) + photo[(y * pwi + x) * 3 + c] * su;
+                    }
+                }
+            }
+        } else if su > 0.0 {
             // はじける: 下は下地から写真へ混ぜ、図形を外へずらしながら薄くする
             for y in 0..phi {
                 for x in 0..pwi {
@@ -975,7 +1007,8 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         mov.push(&bytes).map_err(|e| format!("部品箱: {e}"))?;
     }
     let out = mov.finish().map_err(|e| format!("部品箱: {e}"))?;
-    Ok((out, if inp.reverse { scenes_rev(&grp, pause, inp.avalanche) } else { scenes(&grp, pause, inp.avalanche) }))
+    let table = if inp.reverse { scenes_rev(&grp, pause, inp.avalanche) } else { scenes(&grp, pause, inp.avalanche) };
+    Ok((out, if inp.burst { table } else { without_burst(table) }))
 }
 
 #[cfg(test)]
@@ -1002,6 +1035,18 @@ mod tests {
         let (s0, _) = p.stops[0];
         assert_eq!(warp(s0 + 0.2, &p.stops, 0.5), s0);
         assert!((warp(s0 + 0.7, &p.stops, 0.5) - (s0 + 0.2)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn burst_names() {
+        // はじけないときは名前だけ変わり、時刻は同じ（GDR-ANIM-022）
+        let grp = vec![0, 0, 2, 2, 2, 4];
+        let a = scenes(&grp, PAUSE, true);
+        let b = without_burst(scenes(&grp, PAUSE, true));
+        assert!(a.iter().zip(&b).all(|(x, y)| x.start == y.start && x.end == y.end));
+        assert!(a.iter().any(|s| s.name == "はじける") && b.iter().any(|s| s.name == "写真へ移る") && b.iter().all(|s| s.name != "はじける"));
+        let r = without_burst(scenes_rev(&grp, PAUSE, true));
+        assert_eq!(r[1].name, "描いた絵へ移る（止める）");
     }
 
     #[test]

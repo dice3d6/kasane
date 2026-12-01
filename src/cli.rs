@@ -46,6 +46,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --parts-reverse  部品箱の動画を逆向きに: 写真 → 集まる → 雪崩で部品が箱へ戻る → キャンバス（文言なし。雪崩が既定）
       --parts-avalanche  部品箱の動画で、大の箱の後に残りの部品をまとめ、中・小・極小の 3 つの雪崩を重ねて運ぶ
                     （--parts-quiz・--parts-texts quiz のときは既定。--no-parts-avalanche で雪崩なし）
+      --no-parts-burst  部品箱の動画の終わりで図形をはじけさせず、その場で薄れて写真へ（時刻は同じ。--parts-burst ではじける。既定）
       --quiz-from lines|shapes  クイズの始まり方（lines: 線画が描かれてから色が重なる ／ shapes: 既定）
       --quiz-color-len 倍率     線画のクイズの、色が付いていく区間の長さ（0.5〜3。既定 1 = 6 秒）
       --title 文字   クイズの題（既定「これは何でしょう？」）。部品箱の動画では絵のまわりの余白に出す（「上の行|下の行」で 2 行）
@@ -125,6 +126,8 @@ struct Opt {
     /// --parts-avalanche（Some(true)）・--no-parts-avalanche（Some(false)）の指定
     parts_av: Option<bool>,
     parts_reverse: bool,
+    /// --parts-burst（Some(true)）・--no-parts-burst（Some(false)）の指定。既定ははじける（GDR-ANIM-022）
+    parts_burst: Option<bool>,
     /// クイズの演出（雪崩が既定・全画面の完成形）。--parts-quiz か --parts-texts quiz（GDR-ANIM-016）
     parts_quiz: bool,
     /// エフェクトの動画（GDR-ANIM-017）: 出力・種類・範囲・色・共通の指定
@@ -313,6 +316,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         parts_pause: parts::PAUSE,
         parts_avalanche: false,
         parts_av: None,
+        parts_burst: None,
         parts_reverse: false,
         parts_quiz: false,
         effect: None,
@@ -421,6 +425,13 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
                     return Err("--parts-avalanche と --no-parts-avalanche は一緒に使えません".into());
                 }
                 o.parts_av = Some(v);
+            }
+            "--parts-burst" | "--no-parts-burst" => {
+                let v = a == "--parts-burst";
+                if o.parts_burst == Some(!v) {
+                    return Err("--parts-burst と --no-parts-burst は一緒に使えません".into());
+                }
+                o.parts_burst = Some(v);
             }
             "--parts-texts" => o.parts_texts = Some(it.next().ok_or("--parts-texts に値がありません")?),
             "--quiz-texts" => o.quiz_words = Some(quiz_words(&it.next().ok_or("--quiz-texts に値がありません")?)?),
@@ -706,8 +717,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             return Err(format!("--parts は図形 {} 枚までです（今は {n} 枚。--style mosaic -n 2000 などで描いてください。3000 枚を超えると超極小の部品の箱が加わります）", parts::MAX_SHAPES));
         }
     }
-    if (o.parts_texts.is_some() || o.parts_pause != parts::PAUSE || o.parts_av.is_some() || o.parts_reverse || o.parts_quiz) && o.parts.is_none() {
-        return Err("--parts-texts・--parts-pause・--parts-avalanche・--no-parts-avalanche・--parts-reverse・--parts-quiz は --parts と一緒に使います".into());
+    if (o.parts_texts.is_some() || o.parts_pause != parts::PAUSE || o.parts_av.is_some() || o.parts_reverse || o.parts_quiz || o.parts_burst.is_some()) && o.parts.is_none() {
+        return Err("--parts-texts・--parts-pause・--parts-avalanche・--no-parts-avalanche・--parts-reverse・--parts-quiz・--parts-burst・--no-parts-burst は --parts と一緒に使います".into());
     }
     if o.parts_reverse && o.parts_texts.is_some() {
         return Err("--parts-reverse は文言なしです（--parts-texts とは一緒に使えません）".into());
@@ -1333,7 +1344,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             std::array::from_fn(|i| v[i].clone())
         });
         let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
-        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) } };
+        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) } };
         let scenes = parts::write(&inp, movie::open(mp4))?.1;
         let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
         let txt = format!("{}.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4));
@@ -1763,6 +1774,12 @@ mod tests {
         assert!(!av("a b.svg -n 2000 --parts p.mp4 --parts-quiz --no-parts-avalanche"));
         assert!(args("a b.svg -n 2000 --parts-quiz").unwrap_err().contains("--parts と一緒"));
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-reverse --parts-quiz").unwrap_err().contains("全画面"));
+        // はじけるのありなし（GDR-ANIM-022）: 既定はあり・両方は誤り・--parts が要る
+        assert_eq!(args("a b.svg -n 2000 --parts p.mp4").unwrap().parts_burst, None);
+        assert_eq!(args("a b.svg -n 2000 --parts p.mp4 --parts-quiz --no-parts-burst").unwrap().parts_burst, Some(false));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-reverse --no-parts-burst").is_ok());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-burst --no-parts-burst").is_err());
+        assert!(args("a b.svg --no-parts-burst").is_err());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-quiz --answer X").is_ok());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-quiz --parts-texts a,b,c").unwrap_err().contains("7"));
         let hide = |s: &str| hides_last_text(&args(s).unwrap());
