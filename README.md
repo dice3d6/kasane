@@ -210,6 +210,12 @@ kasane in.png out.svg --style mosaic -n 2000 --parts parts.mp4 --parts-texts qui
   - 調整: `--parts-se-volume`・`--parts-se-land-min`（少ない着地でも聞こえる下限）・`--parts-se-voices`（`land`・`big` が同時に鳴る数の上限。超えたら古い音から絞って止める）・`--parts-se-voice-fade`・`--parts-se-fade-out`（動画の終わりで鳴り残りを絞る）
   - 曲と一緒のとき（`--parts-music`）: 効果音が鳴っている間、曲を下げます（`--parts-se-duck`。既定は `land` では下げず、ほかは 0.6。`--parts-se-duck 0.4` で `land` 以外の全部、`--parts-se-duck charge=0.2,reveal=0.3` で種類ごと）。合図の少し前（`--parts-se-duck-attack`）から下げ始め、鳴り終わりから `--parts-se-duck-release` で戻します。下げる間はファイルの長さで決まるので、余韻や無音の尻尾が長いファイルでは、その間ずっと下がります
   - 効果音の使用条件は使う人の責任です（kasane は効果音を同梱しません）。曲と効果音は足してから、最後に 1 度だけ割れないよう抑えます（`--parts-audio-limiter`）
+- **ジングル（`--parts-jingle 場所=ファイル,…`）:** 場面の区切りで 1 回だけ鳴らす短い曲です（GDR-IO-019）。場所は `open`（動画の頭）・`charge`（「正解は・・・」）・`reveal`（答え）・`finale`（完成形）・`end`（鳴り終わりが動画の終わりにそろうよう逆算）。例 `--parts-jingle open=intro.wav,reveal=answer.wav,end=outro.wav`。短い音を何度も鳴らすなら効果音（`--parts-se`）、曲を止めて聞かせるならジングルです（同じ場所に両方書けば両方鳴ります）
+  - 曲（`--parts-music`）との関係: ジングルの間は曲を止めます（`--parts-jingle-duck 0.3` で下げるだけ、`--parts-jingle-duck reveal=0.3` のように場所ごとにも）。少し前（`--parts-jingle-duck-attack`）から下げ、鳴り終わりから `--parts-jingle-duck-release` で戻します。`--parts-jingle-stop-music reveal` のように書いた場所のジングルの後は、曲を戻しません。`open` のジングルの間も曲は下で進むので、曲を頭から聞かせたいときは `--parts-music-delay` で遅らせてください
+  - ジングルは同時に 1 本で、次が鳴り始めると前を `--parts-jingle-switch-fade` で絞ります。動画の終わりで鳴り残りを `--parts-jingle-fade-out` で絞ります
+  - **完成形を延ばす:** 答えのジングルなどが動画の終わりを越えるとき、`--parts-jingle-extend` で完成形の止める長さを延ばし、鳴り終わるまで見せます（上限 `--parts-jingle-extend-max`。既定 30 秒）。延びるのは区切りの表の最後の行とコマの数だけです。付けなければ終わりで絞って切り、あと何秒かを知らせます
+  - **シリーズで替える:** `reveal=answer1.wav+answer2.wav+answer3.wav` のように `+` で並べ、`--parts-jingle-index 数`（この動画が何本目か）で 1 本を選びます（`--parts-jingle-pick cycle|random|shuffle`・`--parts-jingle-seed`）。`--parts-jingle-extend` と一緒だと、選ばれた曲の長さで動画の長さが変わります
+  - 音量は `@倍率`（ファイルごと）と `--parts-jingle-volume`。ジングルの使用条件は使う人の責任です
 - **横長:** `--aspect 16:9` で YouTube の普通の動画の横長（1280×720）になります。絵を左に大きく（最大 800×672）、部品箱をその右に置き、箱は下から入って上へ抜けます。横長の絵に向きます（時刻・文言は縦長と同じ）
 - **逆向き:** `--parts-reverse` で逆向きの型になります。写真 → 図形が集まって描いた絵（止める）→ まとめた箱が入り、雪崩で部品が絵から抜けて箱へ戻る（極小 → 小 → 中の順に重なり、絵の左上から。部品はゆっくり離れて加速して飛び込む）→ 大・特大の箱に戻る → 何も描いていないキャンバスで止めて終わり（50 秒ほど）。文言なし（`--parts-texts` とは一緒に使えません）。雪崩なしにするなら `--no-parts-avalanche`。縦長・横長とも使えます
 - **題:** `--title "何の絵でしょう？|当ててみて"` で、絵のまわりの余白に題を出します。横長は絵の上と下の余白に 1 行ずつ（絵が縦に長くて余白が狭いときは出しません）、縦長は絵の上に帯を空けて 1 行にします。0.3 秒から現れ、「正解は・・・」の前に消えます。逆向きの型とは一緒に使えません
