@@ -425,6 +425,8 @@ pub struct Input<'a> {
     pub hype: Option<crate::hype::Hype>,
     /// 完成形で止める長さに足す秒（コマの数の倍数。ジングルを鳴り終わるまで見せる。GDR-IO-019）
     pub extra: f64,
+    /// 完成形に重ねる文字（GDR-ANIM-030）
+    pub finale_text: Option<crate::finale::FinaleText>,
 }
 
 /// はじけないときの区切りの表の名前（時刻は同じ。GDR-ANIM-022）
@@ -1136,6 +1138,28 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         crate::effect::build(&crate::effect::Ctx { name: "confetti", seeds: &[], pl, o, region, colors, base: &[], at: None })
     });
     let mut cbytes = if confetti.is_some() { vec![0u8; sw * sh * 3] } else { Vec::new() };
+    // 完成形に重ねる文字（GDR-ANIM-030）: 段ごとの文字の絵・場所・始まり（完成形の始まり = 合図 finale の時刻）
+    let t_fin = p.t_sc + SCATTER;
+    let fin0 = if inp.full_finale { real(t_fin, &p.stops, pause) } else { stop_start(t_fin) };
+    let mut ftext: Vec<(Overlay, f64, f64, f64, &crate::finale::Row)> = Vec::new();
+    if let Some(ft) = &inp.finale_text {
+        let (fs, lay) = (ft.sizes(sw, sh), ft.layout(sw, sh));
+        for (i, r) in ft.rows.iter().enumerate() {
+            let (f, (y, hh)) = (fs[i], lay[i]);
+            let oh = hh.ceil() as usize;
+            let (x, by) = (sw as f64 / 2.0, hh / 2.0 + f * 0.35);
+            let it = [
+                Item::Text { x: x + f * 0.04, y: by + f * 0.04, size: f, weight: r.weight, rgb: [0, 0, 0], a: r.shadow, text: r.text.clone() },
+                Item::Text { x, y: by, size: f, weight: r.weight, rgb: r.color.map(|v| v as u8), a: 1.0, text: r.text.clone() },
+            ];
+            ftext.push((quiz::render(&it, sw, oh)?, y, hh, fin0 + ft.start(i), r));
+        }
+        if let Some(last) = ftext.last()
+            && last.3 + ft.fade > v_end
+        {
+            eprintln!("--parts-finale-text の {} 段目は、動画の終わりまでに出きりません（--parts-finale-text-step を短くするか、--parts-finale-text-read で完成形を延ばしてください）", ftext.len());
+        }
+    }
     // 写真（評価の大きさ）を絵の場所の大きさに（双一次）
     let (pwi, phi) = (pw as usize, ph as usize);
     let photo: Vec<f64> = (0..pwi * phi * 3)
@@ -1515,6 +1539,21 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                         }
                     }
                 }
+            }
+        }
+        // 完成形に重ねる文字（GDR-ANIM-030）: 段ごとに帯と文字。現れてから脈打つ
+        if let Some(ft) = &inp.finale_text {
+            for (o, y, hh, t0, r) in &ftext {
+                let e = tr - t0;
+                if e < 0.0 {
+                    continue;
+                }
+                let a = if ft.fade > 0.0 { (e / ft.fade).min(1.0) } else { 1.0 };
+                if r.band > 0.0 {
+                    rect(&mut buf, dim, 0.0, *y, sw as f64, y + hh, r.band_color, r.band * a);
+                }
+                let k = 1.0 + r.pulse * (PI * ft.pulse_speed * e).sin().powi(2);
+                blit_scaled(&mut buf, dim, o, sw, sw as f64 / 2.0, y + hh / 2.0, k, a);
             }
         }
         // 答えの閃光（GDR-ANIM-028）

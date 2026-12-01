@@ -1,7 +1,7 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
 
 use crate::effect::Fx as _;
-use crate::{anim, audio, bmp, camera, effect, fit, hype, layers, mask, morph, movie, opts, palette, parts, prep, quiz, synth};
+use crate::{anim, audio, bmp, camera, effect, finale, fit, hype, layers, mask, morph, movie, opts, palette, parts, prep, quiz, synth};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -49,6 +49,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --parts-music FILE  部品箱の動画に曲を差し込む（始まり・音量・フェード・ループは --parts-music-*。終わりの節）
       --parts-se 種類=ファイル,…  部品箱の動画の合図（はまる・大物・箱・溜め・答え・完成形）の時刻に効果音を鳴らす（--parts-se-*。終わりの節）
       --parts-jingle 場所=ファイル,…  部品箱の動画の場面（頭・溜め・答え・完成形・終わり）でジングルを鳴らす（--parts-jingle-*。終わりの節）
+      --parts-finale-text 文字  部品箱の動画の完成形（写真）に重ねる文字（何回でも。--parts-finale-cta で誘導の既定の 2 段。終わりの節）
       --parts-hype   部品箱の動画に刺激の演出（ポップ・揺れ・溜め・メーター・札・正解前の集中線・閃光と紙吹雪。値は --parts-hype-*。終わりの節）
       --no-parts-burst  部品箱の動画の終わりで図形をはじけさせず、その場で薄れて写真へ（時刻は同じ。--parts-burst ではじける。既定）
       --quiz-from lines|shapes  クイズの始まり方（lines: 線画が描かれてから色が重なる ／ shapes: 既定）
@@ -160,6 +161,10 @@ struct Opt {
     fanfare_set: opts::Set,
     drumroll_set: opts::Set,
     whoosh_set: opts::Set,
+    /// 完成形に重ねる文字（GDR-ANIM-030）: 段（書いた順）・既定の文言・--parts-finale-text-* の値
+    finale_texts: Vec<String>,
+    finale_cta: bool,
+    finale_set: opts::Set,
     /// ジングル（GDR-IO-019）: 場所ごとのファイル・完成形を延ばす・--parts-jingle-* の値
     jingle: Option<[Vec<audio::SeFile>; 5]>,
     jingle_extend: bool,
@@ -374,6 +379,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         fanfare_set: opts::Set::new(synth::FANFARE_PREFIX, synth::FANFARE_SPECS),
         drumroll_set: opts::Set::new(synth::DRUMROLL_PREFIX, synth::DRUMROLL_SPECS),
         whoosh_set: opts::Set::new(synth::WHOOSH_PREFIX, synth::WHOOSH_SPECS),
+        finale_texts: Vec::new(),
+        finale_cta: false,
+        finale_set: opts::Set::new(finale::PREFIX, finale::SPECS),
         jingle: None,
         jingle_extend: false,
         jingle_set: opts::Set::new(audio::JINGLE_PREFIX, audio::JINGLE_SPECS),
@@ -471,6 +479,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "--parts-se" => o.se = Some(audio::parse_se(&it.next().ok_or("--parts-se に値がありません")?)?),
             "--parts-jingle" => o.jingle = Some(audio::parse_jingle(&it.next().ok_or("--parts-jingle に値がありません")?)?),
             "--parts-jingle-extend" => o.jingle_extend = true,
+            "--parts-finale-text" => o.finale_texts.push(it.next().ok_or("--parts-finale-text に値がありません")?),
+            "--parts-finale-cta" => o.finale_cta = true,
             "--effect-alpha" => o.effect_alpha = true,
             "--effect" => o.effect = Some(it.next().ok_or("--effect に値がありません")?),
             "--effect-type" => o.effect_type = Some(it.next().ok_or("--effect-type に値がありません")?),
@@ -600,6 +610,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             s if o.fanfare_set.take(s, &mut it)? => {}
             s if o.drumroll_set.take(s, &mut it)? => {}
             s if o.whoosh_set.take(s, &mut it)? => {}
+            s if o.finale_set.take(s, &mut it)? => {}
             s if o.se_set.take(s, &mut it)? => {}
             s if o.jingle_set.take(s, &mut it)? => {}
             s if s.starts_with('-') && s.len() > 1 => {
@@ -907,6 +918,22 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         return Err(format!("{k} は --parts-se の reveal か finale に synth を書いたときに使います"));
     }
     synth::FanfareCfg::from(&o.fanfare_set)?;
+    // 完成形に重ねる文字（GDR-ANIM-030）
+    let has_ft = o.finale_cta || !o.finale_texts.is_empty();
+    if has_ft && o.parts.is_none() {
+        return Err("--parts-finale-text・--parts-finale-cta は --parts と一緒に使います".into());
+    }
+    if has_ft && o.parts_reverse {
+        return Err("--parts-finale-text・--parts-finale-cta は逆向きの型（--parts-reverse）では使えません（完成形の写真で終わりません）".into());
+    }
+    if let Some(k) = o.finale_set.given()
+        && !has_ft
+    {
+        return Err(format!("{k} は --parts-finale-text か --parts-finale-cta と一緒に使います"));
+    }
+    if has_ft {
+        finale::FinaleText::from(&finale_rows(&o), &o.finale_set)?;
+    }
     // 箱の音（GDR-IO-021）
     if let Some(k) = o.whoosh_set.given()
         && !o.se.as_ref().is_some_and(|se| audio::is_synth(&se[2]))
@@ -1051,10 +1078,11 @@ fn usage() -> String {
     let ff = opts::Set::new(synth::FANFARE_PREFIX, synth::FANFARE_SPECS).usage();
     let dr = opts::Set::new(synth::DRUMROLL_PREFIX, synth::DRUMROLL_SPECS).usage();
     let wh = opts::Set::new(synth::WHOOSH_PREFIX, synth::WHOOSH_SPECS).usage();
+    let fi = opts::Set::new(finale::PREFIX, finale::SPECS).usage();
     let ji = opts::Set::new(audio::JINGLE_PREFIX, audio::JINGLE_SPECS).usage();
     format!(
         "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}\n部品箱の動画の合図の表（{{名前}}.cues.txt。時刻・種類 land big box charge reveal finale・強さ。GDR-ANIM-029）:\n      --parts-cues ファイル  書き先（既定は動画の名前.cues.txt）\n      --no-parts-cues  書かない\n{cu}\n部品箱の動画の効果音（合図の表の行の時刻に鳴らす。GDR-IO-018）:\n      --parts-se 種類=ファイル[@倍率]+ファイル…,…  種類は land big box charge reveal finale。+ で並べると選び方で替わる。big を書かなければ land の音。
-                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}",
+                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画の完成形（写真）に重ねる文字（何段でも。段は順に出る。段ごとの値はカンマで。GDR-ANIM-030）:\n      --parts-finale-text 文字  1 段（何回でも書ける。| でも段を分ける）\n      --parts-finale-cta  既定の文言 2 段（「詳細は説明欄に ↓」・「チャンネル登録・高評価もよろしくね」）\n{fi}部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}",
         hype::defaults().usage()
     )
 }
@@ -1262,6 +1290,13 @@ fn check_audio(o: &Opt) -> Result<(), String> {
     })();
     let _ = std::fs::remove_file(&probe);
     r.map_err(|e| format!("音の設定（AAC・{} Hz・{} ch・{} kbps）で書けません: {e}", fmt.rate, fmt.ch, br / 1000))
+}
+
+/// 完成形に重ねる文字の段（既定の文言の後に、書いた順。GDR-ANIM-030）
+fn finale_rows(o: &Opt) -> Vec<String> {
+    let mut v: Vec<String> = if o.finale_cta { finale::CTA.iter().map(|s| s.to_string()).collect() } else { Vec::new() };
+    v.extend(o.finale_texts.iter().cloned());
+    v
 }
 
 /// 部品箱の動画に入れる音を作る関数（コマの数を受け取る）。曲（GDR-IO-017）と効果音（GDR-IO-018）を足して、最後に 1 度だけ抑える
@@ -1831,11 +1866,23 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         // ジングルを鳴り終わるまで見せるときの、完成形に足す秒（GDR-IO-019）
         let grp = parts::groups(&placed, w, h);
         let len0 = if o.parts_reverse { parts::frames_rev(&grp, o.parts_pause, o.parts_avalanche) } else { parts::frames(&grp, o.parts_pause, o.parts_avalanche) } as f64 / 30.0;
-        let extra = jingle_extra(o, &q, len0)?;
-        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), hype: o.hype.then(|| hype::Hype::from(&o.hype_set)), extra, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) } };
+        let mut extra = jingle_extra(o, &q, len0)?;
+        // 完成形の文字を読む時間まで延ばす（GDR-ANIM-030。ジングルの分と大きいほう）
+        if o.finale_cta || !o.finale_texts.is_empty() {
+            let ft = finale::FinaleText::from(&finale_rows(o), &o.finale_set)?;
+            if ft.read > 0.0
+                && let Some(tf) = q.iter().find(|c| c.kind == parts::CueKind::Finale).map(|c| c.t)
+            {
+                let over = tf + ft.need() - len0;
+                if over > extra + 1e-9 {
+                    extra = (over * 30.0).ceil() / 30.0;
+                }
+            }
+        }
+        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), hype: o.hype.then(|| hype::Hype::from(&o.hype_set)), extra, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) } };
         let scenes = parts::write(&inp, movie::open_with_audio(mp4, audio_fn(o, &q, &placed, w, h)))?.1;
         if inp.extra > 0.0 {
-            say!("ジングルを鳴り終わるまで見せるため、完成形を {:.2} 秒延ばしました（--parts-jingle-extend）", inp.extra);
+            say!("完成形を {:.2} 秒延ばしました（ジングルを鳴り終わるまで・完成形の文字を読む時間まで。--parts-jingle-extend・--parts-finale-text-read）", inp.extra);
         }
         let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
         let txt = format!("{}.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4));
@@ -2432,7 +2479,7 @@ mod tests {
                 let v = match &x.ty {
                     opts::Ty::Num(_, _, d) => d.to_string(),
                     opts::Ty::NumOr(..) => unreachable!(),
-                    opts::Ty::Choice(_, d) | opts::Ty::Text(d) | opts::Ty::Color(d) | opts::Ty::Colors(d) | opts::Ty::List(_, d) => d.replace(' ', "\u{1}"),
+                    opts::Ty::Choice(_, d) | opts::Ty::Text(d) | opts::Ty::Color(d) | opts::Ty::Colors(d) | opts::Ty::List(_, d) | opts::Ty::Nums(_, _, d) | opts::Ty::Words(_, d) => d.replace(' ', "\u{1}"),
                 };
                 format!(" {}{} {v}", hype::PREFIX, x.name)
             })
@@ -2488,6 +2535,15 @@ mod tests {
         // まとめて書く語と音無し（GDR-IO-021）: 束のオプションはまとめた synth でも通る
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-se synth --parts-se-fanfare-key G --parts-se-drumroll-len 2 --parts-se-whoosh-pan 0.5 --parts-se-synth-high 500").is_ok());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-se synth,reveal=none --parts-se-fanfare-key G").unwrap_err().contains("reveal か finale"));
+        // 完成形に重ねる文字（GDR-ANIM-030）
+        assert!(args("a b.svg --parts-finale-cta").unwrap_err().contains("--parts と一緒"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-reverse --parts-finale-cta").unwrap_err().contains("逆向き"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-finale-text-pos top").unwrap_err().contains("一緒に"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-finale-text a --parts-finale-text-size 64,40").is_ok());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-finale-text a --parts-finale-text-size 64,400").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-finale-cta --parts-finale-text-weight w8,w7").is_err());
+        let ft = args("a b.svg -n 2000 --parts p.mp4 --parts-finale-cta --parts-finale-text 追加 --parts-finale-text-size 64,40").unwrap();
+        assert_eq!(finale_rows(&ft).len(), 3);
         // 箱の音（GDR-IO-021）: --parts-se-whoosh-* は box の synth が要る
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-se reveal=synth --parts-se-whoosh-len 0.3").unwrap_err().contains("box"));
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-se box=synth --parts-se-whoosh-pan 0.6").is_ok());
@@ -2514,7 +2570,7 @@ mod tests {
         // 既定の値を書いても、書かないのと同じ設定（fade-in は start で既定が変わる）
         let mu = |s: &str| { let o = args(&format!("{pm} --parts-music m.wav {s}")).unwrap(); (audio::music(&o.music_set, o.music_loop), audio::common(&o.audio_set)) };
         let d = mu("");
-        assert_eq!(mu("--parts-music-start 0 --parts-music-volume 1 --parts-music-fade-in 0 --parts-music-fade-out 2 --parts-music-fade-curve sine --parts-music-delay 0 --parts-audio-rate 48000 --parts-audio-channels 2 --parts-audio-bitrate 192 --parts-audio-limiter lookahead --parts-audio-limit 0.9 --parts-audio-lookahead 0.005 --parts-audio-release 0.2"), d);
+        assert_eq!(mu("--parts-music-start 0 --parts-music-volume 0.8 --parts-music-fade-in 0 --parts-music-fade-out 2 --parts-music-fade-curve sine --parts-music-delay 0 --parts-audio-rate 48000 --parts-audio-channels 2 --parts-audio-bitrate 192 --parts-audio-limiter lookahead --parts-audio-limit 0.9 --parts-audio-lookahead 0.005 --parts-audio-release 0.2"), d);
         assert_eq!((d.0.fade_in, mu("--parts-music-start 3").0.fade_in, mu("--parts-music-start 3 --parts-music-fade-in 1").0.fade_in), (0.0, 0.3, 1.0));
         let lp = mu("--parts-music-loop");
         assert!(lp.0.looped && lp.0.loop_end.is_none() && lp.0.xfade == 0.5 && lp.0.xfade_sine);

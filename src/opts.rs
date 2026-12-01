@@ -11,6 +11,10 @@ pub enum Ty {
     Choice(&'static [&'static str], &'static str),
     /// 文字（既定。空も書ける）
     Text(&'static str),
+    /// 数をカンマで並べる（下限・上限・既定。段ごとの値。GDR-ANIM-030）
+    Nums(f64, f64, &'static str),
+    /// 決まった語をカンマで並べる（語・既定）
+    Words(&'static [&'static str], &'static str),
     /// 色 1 つ（rrggbb。既定）
     Color(&'static str),
     /// 色をカンマで並べる（既定。空は「既定の色」）
@@ -70,6 +74,23 @@ fn parse(prefix: &str, s: &Spec, v: &str) -> Result<Val, String> {
             }
         }
         Ty::Text(_) => Ok(Val::Str(v.to_string())),
+        Ty::Nums(lo, hi, _) => {
+            for x in v.split(',') {
+                let n: f64 = x.trim().parse().map_err(|_| format!("{k} の値が読めません: {x}"))?;
+                if !n.is_finite() || n < *lo || n > *hi {
+                    return Err(format!("{k} は {}〜{} をカンマで並べます: {v}", fmt(*lo), fmt(*hi)));
+                }
+            }
+            Ok(Val::Str(v.to_string()))
+        }
+        Ty::Words(ws, _) => {
+            for x in v.split(',') {
+                if !ws.contains(&x.trim()) {
+                    return Err(format!("{k} は {} をカンマで並べます: {v}", ws.join("・")));
+                }
+            }
+            Ok(Val::Str(v.to_string()))
+        }
         Ty::Color(_) => color(v).map(|c| Val::Colors(vec![c])).ok_or(format!("{k} の色は rrggbb（16 進 6 桁）です: {v}")),
         Ty::Colors(_) => {
             if v.trim().is_empty() {
@@ -94,7 +115,7 @@ fn default(s: &Spec) -> Val {
     match &s.ty {
         Ty::Num(_, _, d) => Val::Num(*d),
         Ty::NumOr(..) => Val::Num(f64::NAN),
-        Ty::Choice(_, d) | Ty::Text(d) => Val::Str(d.to_string()),
+        Ty::Choice(_, d) | Ty::Text(d) | Ty::Nums(_, _, d) | Ty::Words(_, d) => Val::Str(d.to_string()),
         Ty::Color(d) => Val::Colors(vec![color(d).expect("表の既定の色")]),
         Ty::Colors(d) => Val::Colors(if d.is_empty() { Vec::new() } else { d.split(',').map(|w| color(w).expect("表の既定の色")).collect() }),
         Ty::List(_, d) => Val::List(d.split(',').map(|x| x.to_string()).collect()),
@@ -197,6 +218,8 @@ impl Set {
                     Ty::NumOr(lo, hi, d) => (format!("{}〜{}", fmt(*lo), fmt(*hi)), d.to_string()),
                     Ty::Choice(ws, d) => (ws.join("|"), d.to_string()),
                     Ty::Text(d) => ("文字".into(), format!("「{d}」")),
+                    Ty::Nums(lo, hi, d) => (format!("{}〜{},…", fmt(*lo), fmt(*hi)), d.to_string()),
+                    Ty::Words(ws, d) => (format!("{},…", ws.join("|")), d.to_string()),
                     Ty::Color(d) => ("rrggbb".into(), d.to_string()),
                     Ty::Colors(d) => ("rrggbb,…".into(), if d.is_empty() { "種類の色".into() } else { d.to_string() }),
                     Ty::List(n, d) => (format!("{n} 個,…|off"), d.to_string()),
@@ -250,6 +273,15 @@ mod tests {
         assert!(run("--t-d off").unwrap().list("d").iter().all(|s| s.is_empty()));
         assert_eq!(run("--t-e 000000,ffffff").unwrap().colors("e").len(), 2);
         assert!(run("--t-a").is_err());
+        // 段ごとの数・語（カンマで並べる）
+        const U: &[Spec] = &[Spec { name: "n", ty: Ty::Nums(0.0, 1.0, "0.5,0"), help: "" }, Spec { name: "w", ty: Ty::Words(&["w8", "w6"], "w8,w6"), help: "" }];
+        let mut s = Set::new("--u-", U);
+        assert_eq!(s.str("n"), "0.5,0");
+        assert!(s.take("--u-n", &mut std::iter::once("0.2,1.5".to_string())).is_err());
+        assert!(s.take("--u-w", &mut std::iter::once("w8,w7".to_string())).is_err());
+        let mut s = Set::new("--u-", U);
+        assert!(s.take("--u-n", &mut std::iter::once("0.2,0.9".to_string())).unwrap());
+        assert!(s.usage().contains("0〜1,…"));
         // 表にないものは読まない
         let mut s = Set::new("--t-", T);
         assert!(!s.take("--t-zz", &mut std::iter::empty()).unwrap());

@@ -10,6 +10,7 @@ mod camera;
 mod cli;
 mod effect;
 mod ffi;
+mod finale;
 mod fit;
 mod geom;
 mod hype;
