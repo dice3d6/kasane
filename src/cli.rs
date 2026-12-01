@@ -1,7 +1,7 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
 
 use crate::effect::Fx as _;
-use crate::{anim, bmp, camera, effect, fit, layers, mask, morph, movie, palette, parts, prep, quiz};
+use crate::{anim, bmp, camera, effect, fit, hype, layers, mask, morph, movie, opts, palette, parts, prep, quiz};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -46,6 +46,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --parts-reverse  部品箱の動画を逆向きに: 写真 → 集まる → 雪崩で部品が箱へ戻る → キャンバス（文言なし。雪崩が既定）
       --parts-avalanche  部品箱の動画で、大の箱の後に残りの部品をまとめ、中・小・極小の 3 つの雪崩を重ねて運ぶ
                     （--parts-quiz・--parts-texts quiz のときは既定。--no-parts-avalanche で雪崩なし）
+      --parts-hype   部品箱の動画に刺激の演出（ポップ・揺れ・溜め・メーター・札・正解前の集中線・閃光と紙吹雪。値は --parts-hype-*。終わりの節）
       --no-parts-burst  部品箱の動画の終わりで図形をはじけさせず、その場で薄れて写真へ（時刻は同じ。--parts-burst ではじける。既定）
       --quiz-from lines|shapes  クイズの始まり方（lines: 線画が描かれてから色が重なる ／ shapes: 既定）
       --quiz-color-len 倍率     線画のクイズの、色が付いていく区間の長さ（0.5〜3。既定 1 = 6 秒）
@@ -136,6 +137,9 @@ struct Opt {
     parts_burst: Option<bool>,
     /// クイズの演出（雪崩が既定・全画面の完成形）。--parts-quiz か --parts-texts quiz（GDR-ANIM-016）
     parts_quiz: bool,
+    /// 刺激の演出（GDR-ANIM-028）: --parts-hype と、--parts-hype-* の値
+    hype: bool,
+    hype_set: opts::Set,
     /// エフェクトの動画（GDR-ANIM-017）: 出力・種類・範囲・色・共通の指定
     effect: Option<String>,
     effect_type: Option<String>,
@@ -331,6 +335,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         parts_burst: None,
         parts_reverse: false,
         parts_quiz: false,
+        hype: false,
+        hype_set: hype::defaults(),
         effect: None,
         effect_type: None,
         effect_region: None,
@@ -417,6 +423,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "--parts" => o.parts = Some(it.next().ok_or("--parts に値がありません")?),
             "--parts-reverse" => o.parts_reverse = true,
             "--parts-quiz" => o.parts_quiz = true,
+            "--parts-hype" => o.hype = true,
             "--effect-alpha" => o.effect_alpha = true,
             "--effect" => o.effect = Some(it.next().ok_or("--effect に値がありません")?),
             "--effect-type" => o.effect_type = Some(it.next().ok_or("--effect-type に値がありません")?),
@@ -538,6 +545,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             }
             "--layers" => o.layers = Some(it.next().ok_or("--layers に値がありません")?),
             "--preview" => o.preview = Some(it.next().ok_or("--preview に値がありません")?),
+            s if o.hype_set.take(s, &mut it)? => {}
             s if s.starts_with('-') && s.len() > 1 => {
                 let hint = if s.starts_with("--shape") { "（図形の種類は --shape、数は -n / --shapes）" } else { "" };
                 return Err(format!("知らないオプション: {s}{hint}"));
@@ -771,6 +779,17 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     if (o.parts_texts.is_some() || o.parts_pause != parts::PAUSE || o.parts_av.is_some() || o.parts_reverse || o.parts_quiz || o.parts_burst.is_some()) && o.parts.is_none() {
         return Err("--parts-texts・--parts-pause・--parts-avalanche・--no-parts-avalanche・--parts-reverse・--parts-quiz・--parts-burst・--no-parts-burst は --parts と一緒に使います".into());
     }
+    if o.hype && o.parts.is_none() {
+        return Err("--parts-hype は --parts と一緒に使います".into());
+    }
+    if let Some(k) = o.hype_set.given()
+        && !o.hype
+    {
+        return Err(format!("{k} は --parts-hype と一緒に使います"));
+    }
+    if o.hype && o.parts_reverse {
+        return Err("--parts-hype は --parts-reverse とは一緒に使えません（逆向きの型は完成へ向かう流れがなく、メーター・溜めが成り立たない）".into());
+    }
     if o.parts_reverse && o.parts_texts.is_some() {
         return Err("--parts-reverse は文言なしです（--parts-texts とは一緒に使えません）".into());
     }
@@ -842,13 +861,18 @@ fn quiz_words(v: &str) -> Result<[String; 3], String> {
     <[String; 3]>::try_from(w).map_err(|w| format!("--quiz-texts は 3 つの文言をカンマで並べます（ヒント 1・ヒント 2・正解は…。空なら文字なしで止める。今は {} 個）", w.len()))
 }
 
+/// 使い方の文（表から読むオプションの節を足す。GDR-ANIM-028）
+fn usage() -> String {
+    format!("{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}", hype::defaults().usage())
+}
+
 /// 引数（コマンドの名前を除く）で kasane を走らせる。戻り値は終了コード（0 成功・1 失敗・2 使い方の誤り）と、
 /// 標準エラーに出す文（なければ空）。CLI とアプリの入口（`kasane_run`）が共に使う（GDR-DEV-003）
 pub fn run_args(args: impl Iterator<Item = String>) -> (i32, String) {
     let o = match parse_args(args) {
         Ok(o) => o,
-        Err(e) if e.is_empty() => return (0, USAGE.to_string()),
-        Err(e) => return (2, format!("{e}\n\n{USAGE}")),
+        Err(e) if e.is_empty() => return (0, usage()),
+        Err(e) => return (2, format!("{e}\n\n{}", usage())),
     };
     match run(&o) {
         Ok(()) => (0, String::new()),
@@ -1395,7 +1419,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             std::array::from_fn(|i| v[i].clone())
         });
         let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
-        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) } };
+        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), hype: o.hype.then(|| hype::Hype::from(&o.hype_set)), title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) } };
         let scenes = parts::write(&inp, movie::open(mp4))?.1;
         let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
         let txt = format!("{}.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4));
@@ -1968,6 +1992,32 @@ mod tests {
         assert!(args("a b.svg --no-parts-burst").is_err());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-quiz --answer X").is_ok());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-quiz --parts-texts a,b,c").unwrap_err().contains("7"));
+        // 刺激の演出（GDR-ANIM-028）: --parts が要る・--parts-hype-* は --parts-hype が要る・逆向きとは誤り・範囲・既定の値を書いても同じ設定
+        let hy = |s: &str| args(s).map(|o| o.hype.then(|| hype::Hype::from(&o.hype_set)));
+        assert!(hy("a b.svg -n 2000 --parts-hype").unwrap_err().contains("--parts と一緒"));
+        assert!(hy("a b.svg -n 2000 --parts p.mp4 --parts-hype-pop 2").unwrap_err().contains("--parts-hype と一緒"));
+        assert!(hy("a b.svg -n 2000 --parts p.mp4 --parts-reverse --parts-hype").unwrap_err().contains("--parts-reverse"));
+        assert!(hy("a b.svg -n 2000 --parts p.mp4 --parts-hype --parts-hype-pop 9").is_err());
+        assert!(hy("a b.svg -n 2000 --parts p.mp4 --parts-hype --parts-hype-rank a,b").is_err());
+        assert!(hy("a b.svg -n 2000 --parts p.mp4 --parts-hype --parts-hype-nothing 1").unwrap_err().contains("知らない"));
+        assert_eq!(hy("a b.svg -n 2000 --parts p.mp4").unwrap(), None);
+        let d = hy("a b.svg -n 2000 --parts p.mp4 --parts-quiz --parts-hype").unwrap().unwrap();
+        assert_eq!(hy("a b.svg -n 2000 --parts p.mp4 --parts-hype --parts-hype-shake 2.5").unwrap().unwrap().shake, 2.5);
+        // 表の全部のオプションを既定の値で書くと、書かないのと同じ設定（表と既定がそろっていることの確かめ）
+        let all: String = hype::SPECS
+            .iter()
+            .map(|x| {
+                let v = match &x.ty {
+                    opts::Ty::Num(_, _, d) => d.to_string(),
+                    opts::Ty::Choice(_, d) | opts::Ty::Text(d) | opts::Ty::Color(d) | opts::Ty::Colors(d) | opts::Ty::List(_, d) => d.replace(' ', "\u{1}"),
+                };
+                format!(" {}{} {v}", hype::PREFIX, x.name)
+            })
+            .collect();
+        let mut it = format!("a b.svg -n 2000 --parts p.mp4 --parts-quiz --parts-hype{all}").split_whitespace().map(|w| w.replace('\u{1}', " ")).collect::<Vec<_>>().into_iter();
+        let o = parse_args(&mut it).unwrap();
+        assert_eq!(hype::Hype::from(&o.hype_set), d);
+        assert!(usage().contains("--parts-hype-confetti-wind"));
         let hide = |s: &str| hides_last_text(&args(s).unwrap());
         assert!(hide("a b.svg -n 2000 --parts p.mp4 --parts-quiz --parts-texts a,b,c,d,e,f,g"));
         assert!(!hide("a b.svg -n 2000 --parts p.mp4 --parts-quiz --parts-texts a,b,c,d,e,f,"));

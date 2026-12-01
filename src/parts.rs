@@ -264,6 +264,8 @@ pub struct Input<'a> {
     pub title: Option<(String, Option<String>)>,
     /// 終わりにはじける（false なら図形はその場で薄れる。時刻は同じ。GDR-ANIM-022）
     pub burst: bool,
+    /// 刺激の演出（GDR-ANIM-028）。None なら今の動画のまま
+    pub hype: Option<crate::hype::Hype>,
 }
 
 /// はじけないときの区切りの表の名前（時刻は同じ。GDR-ANIM-022）
