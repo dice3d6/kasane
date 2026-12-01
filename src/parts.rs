@@ -621,7 +621,6 @@ pub enum CueKind {
 }
 
 impl CueKind {
-    pub const ALL: [CueKind; 6] = [CueKind::Land, CueKind::Big, CueKind::Box, CueKind::Charge, CueKind::Reveal, CueKind::Finale];
     pub fn name(self) -> &'static str {
         match self {
             CueKind::Land => "land",

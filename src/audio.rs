@@ -31,6 +31,268 @@ pub const AUDIO_SPECS: &[Spec] = &[
     Spec { name: "release", ty: Ty::Num(0.01, 2.0, 0.2), help: "下げた音量を戻す長さ（秒。lookahead のとき）" },
 ];
 
+/// 効果音のオプション（GDR-IO-018。`--parts-se 種類=ファイル…` は表の外）
+pub const SE_PREFIX: &str = "--parts-se-";
+pub const SE_SPECS: &[Spec] = &[
+    Spec { name: "volume", ty: Ty::Num(0.0, 2.0, 1.0), help: "効果音の全体の音量の倍率" },
+    Spec { name: "land-min", ty: Ty::Num(0.0, 1.0, 0.4), help: "land の強さの下限（少ない着地でも聞こえるように）" },
+    Spec { name: "voices", ty: Ty::Num(1.0, 32.0, 8.0), help: "land・big の音が同時に鳴る数の上限（超えたら古いものから止める）" },
+    Spec { name: "voice-fade", ty: Ty::Num(0.002, 0.2, 0.01), help: "上限を超えて止めるときに絞る長さ（秒）" },
+    Spec { name: "duck", ty: Ty::Text(""), help: "効果音が鳴っている間の曲の大きさ（0〜1。数 1 つで land 以外の全部、種類=倍率,… で種類ごと。既定 land 1・ほか 0.6。--parts-music と）" },
+    Spec { name: "duck-attack", ty: Ty::Num(0.005, 2.0, 0.1), help: "曲を下げ始める、合図より前の長さ（秒。--parts-music と）" },
+    Spec { name: "duck-release", ty: Ty::Num(0.005, 5.0, 0.3), help: "鳴り終わりから曲を戻す長さ（秒。--parts-music と）" },
+    Spec { name: "pick", ty: Ty::Choice(&["cycle", "random", "shuffle"], "cycle"), help: "1 つの種類に複数のファイルがあるときの選び方" },
+    Spec { name: "seed", ty: Ty::Num(0.0, 1.0e15, 0.0), help: "random・shuffle のくじの種（全体の --seed と別）" },
+    Spec { name: "fade-out", ty: Ty::Num(0.005, 2.0, 0.3), help: "動画の終わりで鳴り残っている効果音を絞る長さ（秒）" },
+];
+
+/// 合図の種類の名前（合図の表と同じ順。GDR-ANIM-029）
+pub const KINDS: [&str; 6] = ["land", "big", "box", "charge", "reveal", "finale"];
+
+/// 効果音のファイル 1 本（パス・音量の倍率）
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeFile {
+    pub path: String,
+    pub gain: f64,
+}
+
+/// `--parts-se` の値を読む: 種類ごとのファイルの並び（KINDS の順。書かなかった種類は空）
+pub fn parse_se(v: &str) -> Result<[Vec<SeFile>; 6], String> {
+    let mut out: [Vec<SeFile>; 6] = Default::default();
+    for part in v.split(',') {
+        let (k, list) = part.split_once('=').ok_or_else(|| format!("--parts-se は 種類=ファイル[@倍率]+…,… です: {part}"))?;
+        let k = k.trim();
+        let i = KINDS.iter().position(|&x| x == k).ok_or_else(|| format!("--parts-se の種類は {} です: {k}", KINDS.join("・")))?;
+        if !out[i].is_empty() {
+            return Err(format!("--parts-se で {k} が 2 回あります"));
+        }
+        for item in list.split('+') {
+            let item = item.trim();
+            // 最後の @数 だけを倍率と読む（数でなければ名前の一部）
+            let (path, gain) = match item.rsplit_once('@') {
+                Some((a, b)) if b.trim().parse::<f64>().is_ok() => (a.trim(), b.trim().parse::<f64>().unwrap()),
+                _ => (item, 1.0),
+            };
+            if path.is_empty() {
+                return Err(format!("--parts-se の {k} に空のファイル名があります（+ の前後）: {list}"));
+            }
+            if !(0.0..=2.0).contains(&gain) {
+                return Err(format!("--parts-se の @倍率 は 0〜2 です: {item}"));
+            }
+            out[i].push(SeFile { path: path.to_string(), gain });
+        }
+    }
+    Ok(out)
+}
+
+/// `--parts-se-duck` の値を読む: 種類ごとの、鳴っている間の曲の大きさ（既定 land 1・ほか 0.6）
+pub fn parse_duck(v: &str) -> Result<[f64; 6], String> {
+    let mut d = [1.0, 0.6, 0.6, 0.6, 0.6, 0.6];
+    let v = v.trim();
+    if v.is_empty() {
+        return Ok(d);
+    }
+    let rng = |x: f64, s: &str| if (0.0..=1.0).contains(&x) { Ok(x) } else { Err(format!("--parts-se-duck の値は 0〜1 です: {s}")) };
+    if let Ok(x) = v.parse::<f64>() {
+        let x = rng(x, v)?;
+        for e in d.iter_mut().skip(1) {
+            *e = x;
+        }
+        return Ok(d);
+    }
+    for part in v.split(',') {
+        let (k, x) = part.split_once('=').ok_or_else(|| format!("--parts-se-duck は 数 か 種類=倍率,… です: {part}"))?;
+        let i = KINDS.iter().position(|&w| w == k.trim()).ok_or_else(|| format!("--parts-se-duck の種類は {} です: {k}", KINDS.join("・")))?;
+        d[i] = rng(x.trim().parse().map_err(|_| format!("--parts-se-duck の値が読めません: {part}"))?, part)?;
+    }
+    Ok(d)
+}
+
+/// 選び方
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pick {
+    Cycle,
+    Random,
+    Shuffle,
+}
+
+fn mix64(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+fn unit(seed: u64, a: u64, b: u64) -> f64 {
+    (mix64(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ mix64(a.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ b)) >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// n 本から選ぶ番号の並びを count 回ぶん作る（pool は並びを分ける札）
+pub fn picks(n: usize, count: usize, pick: Pick, seed: u64, pool: u64) -> Vec<usize> {
+    if n <= 1 {
+        return vec![0; count];
+    }
+    match pick {
+        Pick::Cycle => (0..count).map(|k| k % n).collect(),
+        Pick::Random => (0..count).map(|k| ((unit(seed, pool, k as u64) * n as f64) as usize).min(n - 1)).collect(),
+        Pick::Shuffle => {
+            let mut out = Vec::with_capacity(count);
+            let mut r = 0u64;
+            while out.len() < count {
+                let mut perm: Vec<usize> = (0..n).collect();
+                for i in (1..n).rev() {
+                    let j = ((unit(seed, pool ^ 0x5bd1_e995, r * 64 + i as u64) * (i + 1) as f64) as usize).min(i);
+                    perm.swap(i, j);
+                }
+                // 一巡の境目でも、直前と同じ本にしない
+                if out.last() == Some(&perm[0]) {
+                    perm.swap(0, 1);
+                }
+                out.extend(perm);
+                r += 1;
+            }
+            out.truncate(count);
+            out
+        }
+    }
+}
+
+/// 効果音の鳴らし方（`--parts-se-*`）
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeCfg {
+    pub volume: f64,
+    pub land_min: f64,
+    pub voices: usize,
+    pub voice_fade: f64,
+    pub duck: [f64; 6],
+    pub attack: f64,
+    pub release: f64,
+    pub pick: Pick,
+    pub seed: u64,
+    pub fade_out: f64,
+}
+
+impl SeCfg {
+    pub fn from(s: &Set) -> Result<SeCfg, String> {
+        Ok(SeCfg {
+            volume: s.num("volume"),
+            land_min: s.num("land-min"),
+            voices: s.num("voices").round() as usize,
+            voice_fade: s.num("voice-fade"),
+            duck: parse_duck(s.str("duck"))?,
+            attack: s.num("duck-attack"),
+            release: s.num("duck-release"),
+            pick: match s.str("pick") {
+                "random" => Pick::Random,
+                "shuffle" => Pick::Shuffle,
+                _ => Pick::Cycle,
+            },
+            seed: s.num("seed").round() as u64,
+            fade_out: s.num("fade-out"),
+        })
+    }
+}
+
+/// 合図 1 つ（標本の位置・種類の番号（KINDS）・強さ）
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CueAt {
+    pub at: usize,
+    pub kind: usize,
+    pub strength: f64,
+}
+
+/// 効果音の音の列と、曲に掛ける大きさ（1 標本ごと。曲がなくても作る）を作る（GDR-IO-018）。
+/// files は種類ごとの（音の列（fmt の形）・倍率）の並び（KINDS の順）
+pub fn render_se(cues: &[CueAt], files: &[Vec<(Vec<f32>, f64)>; 6], c: &SeCfg, f: Fmt, total: usize) -> (Vec<f32>, Vec<f32>) {
+    let ch = f.ch;
+    let mut out = vec![0.0f32; total * ch];
+    let mut duck = vec![1.0f32; total];
+    // 鳴らす音: big の音がなければ land の音（選ぶ順も land と一緒）
+    let pool = |k: usize| if k == 1 && files[1].is_empty() { 0 } else { k };
+    let mut count = [0usize; 6];
+    for q in cues {
+        if !files[pool(q.kind)].is_empty() {
+            count[pool(q.kind)] += 1;
+        }
+    }
+    let seqs: Vec<Vec<usize>> = (0..6).map(|k| picks(files[k].len(), count[k], c.pick, c.seed, k as u64)).collect();
+    let mut used = [0usize; 6];
+    // 声: (始まり・終わり・止め始め・ファイル・音量・種類)
+    let mut voices: Vec<(usize, usize, Option<usize>, (usize, usize), f64, usize)> = Vec::new();
+    let mut active: Vec<usize> = Vec::new();
+    let vf = f.frames(c.voice_fade).max(1);
+    for q in cues {
+        let pk = pool(q.kind);
+        if files[pk].is_empty() || q.at >= total {
+            continue;
+        }
+        let fi = seqs[pk][used[pk]];
+        used[pk] += 1;
+        let (pcm, g) = &files[pk][fi];
+        let len = pcm.len() / ch;
+        let st = if q.kind == 0 { q.strength.max(c.land_min) } else { q.strength };
+        let id = voices.len();
+        voices.push((q.at, (q.at + len).min(total), None, (pk, fi), g * c.volume * st, q.kind));
+        // 同時の数の上限は land・big だけで数える（1 度きりの音は止めない）
+        if q.kind <= 1 {
+            active.retain(|&v| voices[v].1 > q.at && voices[v].2.is_none());
+            if active.len() >= c.voices {
+                let old = active.remove(0);
+                voices[old].2 = Some(q.at);
+                voices[old].1 = voices[old].1.min(q.at + vf);
+            }
+            active.push(id);
+        }
+    }
+    let (att, rel) = (f.frames(c.attack).max(1), f.frames(c.release).max(1));
+    for &(s0, e, stop, (pk, fi), g, kind) in &voices {
+        let pcm = &files[pk][fi].0;
+        for k in s0..e {
+            let mut gg = g;
+            if let Some(sa) = stop
+                && k >= sa
+            {
+                gg *= 1.0 - (k - sa) as f64 / vf as f64;
+            }
+            for c in 0..ch {
+                out[k * ch + c] += (pcm[(k - s0) * ch + c] as f64 * gg) as f32;
+            }
+        }
+        // 曲を下げる: 合図の attack 前から下げ始め、合図で下がりきり、鳴り終わりから release で戻す。重なるときは小さいほう
+        let d = c.duck[kind];
+        if d < 1.0 {
+            let a0 = s0.saturating_sub(att);
+            for (k, v) in duck.iter_mut().enumerate().take((e + rel).min(total)).skip(a0) {
+                let lv = if k < s0 {
+                    1.0 - (1.0 - d) * (k - a0 + 1) as f64 / (s0 - a0).max(1) as f64
+                } else if k < e {
+                    d
+                } else {
+                    d + (1.0 - d) * (k - e) as f64 / rel as f64
+                };
+                *v = v.min(lv as f32);
+            }
+        }
+    }
+    // 動画の終わりで鳴り残りを 0 まで絞る
+    let fo = f.frames(c.fade_out).max(1).min(total);
+    for k in total - fo..total {
+        let g = (total - 1 - k) as f32 / fo as f32;
+        for c in 0..ch {
+            out[k * ch + c] *= g;
+        }
+    }
+    (out, duck)
+}
+
+/// 曲に大きさを掛ける（1 標本ごと。左右に同じ）
+pub fn apply_gain(buf: &mut [f32], g: &[f32], ch: usize) {
+    for (k, &v) in g.iter().enumerate() {
+        for c in 0..ch {
+            buf[k * ch + c] *= v;
+        }
+    }
+}
+
 /// 表の値から曲の使い方を作る
 pub fn music(s: &Set, looped: bool) -> Music {
     let start = s.num("start");
@@ -165,8 +427,7 @@ pub fn music_track(src: &[f32], f: Fmt, m: &Music, total: usize) -> (Vec<f32>, b
     (out, short)
 }
 
-/// 音の列を足す（長さは dst に合わせる）。効果音・ジングル（GDR-IO-018・019）で使う
-#[allow(dead_code)]
+/// 音の列を足す（長さは dst に合わせる）
 pub fn mix_into(dst: &mut [f32], src: &[f32]) {
     for (d, s) in dst.iter_mut().zip(src) {
         *d += *s;
@@ -307,6 +568,68 @@ mod tests {
         assert_eq!((o[99], o[100], o[205]), (99.0, 0.0, 5.0));
         let (o, short) = music_track(&src, F, &a, 60);
         assert!(!short && o[59] == 59.0);
+    }
+
+    #[test]
+    fn se_parse() {
+        let v = parse_se("land=a.wav@0.5+b@x.wav+c.wav,big=d.wav").unwrap();
+        assert_eq!(v[0], vec![SeFile { path: "a.wav".into(), gain: 0.5 }, SeFile { path: "b@x.wav".into(), gain: 1.0 }, SeFile { path: "c.wav".into(), gain: 1.0 }]);
+        assert_eq!((v[1].len(), v[2].len()), (1, 0));
+        assert!(parse_se("land=a.wav,land=b.wav").unwrap_err().contains("2 回"));
+        assert!(parse_se("boom=a.wav").is_err());
+        assert!(parse_se("land=a.wav++b.wav").unwrap_err().contains("空"));
+        assert!(parse_se("land=a.wav@3").is_err());
+        assert!(parse_se("land").is_err());
+        assert_eq!(parse_duck("").unwrap(), [1.0, 0.6, 0.6, 0.6, 0.6, 0.6]);
+        assert_eq!(parse_duck("0.3").unwrap(), [1.0, 0.3, 0.3, 0.3, 0.3, 0.3]);
+        assert_eq!(parse_duck("charge=0.2,land=0.9").unwrap(), [0.9, 0.6, 0.6, 0.2, 0.6, 0.6]);
+        assert!(parse_duck("1.5").is_err() && parse_duck("x=0.1").is_err());
+    }
+
+    #[test]
+    fn se_picks() {
+        assert_eq!(picks(3, 7, Pick::Cycle, 0, 0), vec![0, 1, 2, 0, 1, 2, 0]);
+        assert_eq!(picks(1, 3, Pick::Shuffle, 5, 0), vec![0, 0, 0]);
+        // shuffle: 一巡で全部を 1 度ずつ・境目で同じ本が続かない・同じ種で同じ並び
+        for seed in 0..20 {
+            let p = picks(4, 40, Pick::Shuffle, seed, 2);
+            for r in p.chunks(4) {
+                let mut x = r.to_vec();
+                x.sort();
+                assert_eq!(x, vec![0, 1, 2, 3]);
+            }
+            assert!(p.windows(2).all(|w| w[0] != w[1]));
+            assert_eq!(p, picks(4, 40, Pick::Shuffle, seed, 2));
+            let two = picks(2, 10, Pick::Shuffle, seed, 0);
+            assert!(two.windows(2).all(|w| w[0] != w[1]));
+        }
+        let r = picks(3, 300, Pick::Random, 1, 0);
+        assert!(r.iter().all(|&i| i < 3) && (0..3).all(|i| r.contains(&i)));
+        assert_ne!(picks(5, 20, Pick::Random, 1, 0), picks(5, 20, Pick::Random, 2, 0));
+    }
+
+    #[test]
+    fn se_render() {
+        // 1 ch・1000 Hz。land は長さ 50 の 1、box は長さ 300 の 1
+        let cfg = SeCfg { volume: 1.0, land_min: 0.4, voices: 2, voice_fade: 0.01, duck: [1.0, 0.6, 0.6, 0.6, 0.6, 0.6], attack: 0.1, release: 0.2, pick: Pick::Cycle, seed: 0, fade_out: 0.01 };
+        let mut files: [Vec<(Vec<f32>, f64)>; 6] = Default::default();
+        files[0] = vec![(vec![1.0; 50], 1.0), (vec![0.5; 50], 1.0)];
+        files[2] = vec![(vec![1.0; 300], 1.0)];
+        let c = |at, kind, strength| CueAt { at, kind, strength };
+        // 合図の位置に鳴る・強さの下限・cycle で 2 本を交互・big は land の音で
+        let (o, d) = render_se(&[c(100, 0, 0.1), c(200, 0, 1.0), c(300, 1, 1.0)], &files, &cfg, F, 1000);
+        assert_eq!((o[99], o[100], o[149], o[150]), (0.0, 0.4, 0.4, 0.0));
+        assert_eq!((o[200], o[300]), (0.5, 1.0));
+        // land では曲を下げない・big は 0.6 に下げる（attack 前から下がり始め、合図で下がりきり、鳴り終わりから戻す）
+        assert_eq!(d[150], 1.0);
+        assert!(d[199] == 1.0 && d[200] < 1.0 && d[250] > 0.6 && (d[299] - 0.6).abs() < 1e-6 && (d[349] - 0.6).abs() < 1e-6 && (d[449] - 0.798).abs() < 1e-3 && d[549] > 0.99 && d[550] == 1.0);
+        // 同時の数の上限は land・big だけ: 3 つ目の land で 1 つ目を絞って止める。box は止めない
+        let (o, _) = render_se(&[c(10, 2, 1.0), c(100, 0, 1.0), c(110, 0, 1.0), c(120, 0, 1.0)], &files, &cfg, F, 1000);
+        // 125: box 1 + 1 つ目（絞りの半ば 0.5）+ 2 つ目 0.5 + 3 つ目 1。131: 1 つ目は止まった
+        assert!((o[125] - 3.0).abs() < 1e-6 && (o[131] - 2.5).abs() < 1e-6 && o[200] == 1.0 && o[305] == 1.0 && o[310] == 0.0);
+        // 終わりで 0 まで絞る
+        let (o, _) = render_se(&[c(990, 2, 1.0)], &files, &cfg, F, 1000);
+        assert_eq!(o[999], 0.0);
     }
 
     #[test]
