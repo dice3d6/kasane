@@ -1317,6 +1317,8 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     // 数字の列の出た数（GDR-FIT-016）: ふだんは着いた数に合わせ、印の桁だけ 1 桁ずつ遅らせて、出そろったら止め、後で追いつく
     let mut shown = 0usize;
     let (mut budget, mut hold_until) = (0.0f64, f64::NEG_INFINITY);
+    // 止めた後に流している印の終わり（列の添字）と、前のコマで左の端に見えていた最初の添字
+    let (mut trail, mut first_vis): (Option<usize>, usize) = (None, 0);
     // 印の範囲を列の添字（円周率は「3」が 0・小数の k 桁目が k。ほかは k 桁目が k − 1）の [始め, 終わり) にする
     let mark_idx: Vec<(usize, usize)> = {
         let pi = inp.digit.as_ref().is_some_and(|d| d.pi);
@@ -1576,7 +1578,19 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                     let slow = hyp.map_or(0.0, |h| h.meter_mark_step);
                     if tgt < shown {
                         shown = tgt;
-                    } else if tr >= hold_until {
+                    } else if tr < hold_until {
+                    } else if let Some(e) = trail {
+                        // 印の桁が左の端で全部切れるまで、1 桁ずつゆっくり流す
+                        if first_vis >= e || h.meter_mark_scroll <= 0.0 {
+                            trail = None;
+                        } else {
+                            budget += 1.0 / FPS;
+                            while budget >= h.meter_mark_scroll && shown < tgt {
+                                shown += 1;
+                                budget -= h.meter_mark_scroll;
+                            }
+                        }
+                    } else {
                         let zone = mark_idx.iter().find(|&&(_, e)| e > shown).copied().filter(|_| slow > 0.0);
                         match zone {
                             Some((a, e)) if shown >= a => {
@@ -1588,6 +1602,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                                 if shown == e {
                                     hold_until = tr + h.meter_mark_hold;
                                     budget = 0.0;
+                                    trail = Some(e);
                                 }
                             }
                             z => {
@@ -1619,6 +1634,8 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                     while cut < s.len() && gl.width(&s[cut..]) > room {
                         cut += 1;
                     }
+                    // 左の端に見える最初の文字の、列の添字（円周率は「3.」の小数点の分を引く）
+                    first_vis = if dg.pi && dg.seq.len() > 0 && cut >= 2 { cut - 1 } else { cut };
                     let ty = (by_1 - h.meter_bar - 2.0 - gl.h as f64).max(my0);
                     // 1 文字ずつ: 列の中の位置から小数の桁の番号（円周率は「3.」の後が 1 桁目、ほかは頭が 1 桁目）を出し、印の桁は色を変える
                     let mut x = bx_1 - gl.width(&s[cut..]);

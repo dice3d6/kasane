@@ -39,6 +39,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "meter-digits-mark", ty: Ty::Text("auto"), help: "数字の列で色を変える桁（小数の桁の番号の範囲 762-767 をカンマで並べる。auto は --digit-order pi のときファインマン・ポイント 762-767。off でなし）" },
     Spec { name: "meter-digits-mark-step", ty: Ty::Num(0.0, 2.0, 0.25), help: "色を変える桁を 1 桁ずつ出す間（秒。数字の流れをそこだけ遅くする。0 で遅くしない）" },
     Spec { name: "meter-digits-mark-hold", ty: Ty::Num(0.0, 10.0, 1.0), help: "色を変える桁が出そろってから止める長さ（秒）" },
+    Spec { name: "meter-digits-mark-scroll", ty: Ty::Num(0.0, 2.0, 0.1), help: "止めた後、色を変えた桁が左の端で全部切れるまで 1 桁ずつ流す間（秒。0 ですぐ追いつく）" },
     Spec { name: "meter-digits-catch", ty: Ty::Num(10.0, 5000.0, 600.0), help: "遅らせた後に着いた数へ追いつく速さ（桁/秒）" },
     Spec { name: "meter-digits-mark-color", ty: Ty::Color("ff3b30"), help: "色を変える桁の文字の色" },
     Spec { name: "meter-hide", ty: Ty::Choice(&["gap", "reveal", "never"], "reveal"), help: "消える場面（しめの間・答えの始まり・消さない）" },
@@ -124,6 +125,7 @@ pub struct Hype {
     /// 印の桁を出す間・出そろってから止める長さ（秒）・追いつく速さ（桁/秒）
     pub meter_mark_step: f64,
     pub meter_mark_hold: f64,
+    pub meter_mark_scroll: f64,
     pub meter_catch: f64,
     pub rank: [String; 5],
     pub rank_time: f64,
@@ -206,6 +208,7 @@ impl Hype {
             meter_mark_color: s.color("meter-digits-mark-color"),
             meter_mark_step: n("meter-digits-mark-step"),
             meter_mark_hold: n("meter-digits-mark-hold"),
+            meter_mark_scroll: n("meter-digits-mark-scroll"),
             meter_catch: n("meter-digits-catch"),
             meter_hide: match s.str("meter-hide") {
                 "gap" => MeterHide::Gap,
