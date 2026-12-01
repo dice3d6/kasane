@@ -196,6 +196,13 @@
   --effect in_00/effect_tornado-build.mp4 --effect-type tornado-build --effect-at 300,700</pre>
         <p class="meta">15 秒・竜巻で崩れるの逆再生。竜巻が図形を吐き出して絵を組み上げ、最後に写真になる。<code>--effect-at</code> で竜巻の足元を選ぶ</p></div>
     </div>
+    <div class="card wide">
+      <video src="in_00/effect_snow_alpha.mp4" controls muted playsinline preload="metadata" loop></video>
+      <div class="body"><h3>エフェクト・透明な雪（<code>--effect-alpha</code>）</h3>
+        <pre>kasane in_00.jpg in_00/effect.svg -q low \
+  --effect in_00/effect_snow_alpha.mov --effect-alpha --effect-type snow</pre>
+        <p class="meta">15 秒のループ・写真を入れず、雪だけを透明付きの <code>.mov</code>（ProRes 4444・29MB）で書く。編集ソフトで写真や人物の層と重ねる。見本の動画は、左が市松模様の上・右が写真の上に ffmpeg で重ねたもの（<code>.mov</code> は大きいので置いていない）</p></div>
+    </div>
   </div>
 
   <footer>動画は見本の大きさを抑えるため、kasane の出力を H.264（CRF 28）で圧縮し直しています。</footer>

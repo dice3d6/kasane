@@ -211,6 +211,7 @@ kasane in.png out.svg -q low --effect sakura.mp4
 kasane in.png out.svg -q low --effect petals.mp4 --effect-type petals --effect-color d9655f
 kasane in.png out.svg -q low --effect fireworks.mp4 --effect-type fireworks --effect-dim 0.6
 kasane in.png out.svg -q low --effect away.mp4 --effect-type tornado-away --effect-at 300,700
+kasane in.png out.svg -q low --effect snow.mov --effect-alpha --effect-type snow
 ```
 
 描いた図形と元の写真から作る動画です（GDR-ANIM-017〜020）。崩す族のほかは、頭と終わりがつながるループです。種類は `--effect-type` で選び（既定 `sakura`）、5 つの族に分かれます。
@@ -233,6 +234,12 @@ kasane in.png out.svg -q low --effect away.mp4 --effect-type tornado-away --effe
 - **大きさ:** 画面（余白を含む）の長い辺が 1920 までの大きさで書きます。入力が描く大きさ（長い辺 800）より大きければ、背景は元の解像度から作ります（元の絵を直接渡すとくっきりします）。`--aspect 9:16` などで画面の比を変えると、余白はぼかした絵で埋まり、降るものは余白にも出ます
 - 背景は作風の下ごしらえの前の写真です（作風を付けても背景は写真のまま。種の色は作風の後の色）。図形を使わない種類でも SVG は描きます（`-q draft` で速く描いても動画は同じ）
 - 1 枚で描くときだけ使えます（`--layers`・`--morph` とは一緒に使えません）。`--movie`・`--quiz`・`--parts` とは一緒に書けます
+- **透明で書き出す:** `--effect-alpha`（`--effect` は `.mov`）。写真を入れず、エフェクトだけを透明付きの ProRes 4444 で書きます（GDR-ANIM-021・GDR-IO-016）。編集ソフトで写真や人物の層と重ねれば、空を人物の後ろに、雪を前後に、といった重ね方ができます。散る・降る・光る族で使えます（揺らす族と崩す族は写真ごと動かすので使えません）
+  - 画面の大きさと絵の置き場所は付けないときと同じで、知らせに「絵は左上 (x, y) に 幅×高さ」と出ます。`--aspect` の余白も透明です（ぼかした絵は入りません）
+  - 重ね方: 半透明の種類（散る族・降る族・月・虹・蝶）は**通常**で重ねます。光を足すだけの種類（`embers`・`fireworks`・`fireflies`・`aurora`・`meteor`・`meteor-shower`・`lightning`・`sparkle`・`stars`・`sun`）は**加算**で重ねると、付けないときと同じ明るさになります（通常で重ねると、明るい写真の上では光が弱く見えます）
+  - `--effect-dim` は黒い半透明の膜として入ります（通常の重ね方でだけ効きます）
+  - 透明は straight（透明を掛けない色）です。縁が白く飛ぶ・黒ずむときは、編集ソフトの素材の設定で straight を選んでください
+  - ProRes は大きく、縦長 1016×1804 の 15 秒で、雪 105MB・花火 39MB ほど。かかる時間は付けないときとほぼ同じです
 - 作るのにかかる時間は、1016×766 の 15 秒で 5 秒ほど、縦長 1016×1804 の 60 秒で 11 秒ほど（`-q low`）。崩す族は図形 44,391 枚（`-q normal`）でも描く時間を含めて 30 秒ほど
 
 ## 透明な絵・止めどころ
