@@ -3,6 +3,7 @@
 //! 図形は画面の座標の凸多角形（楕円は 24 角形）にして、縁をぼかして塗る（着いた図形も飛んでいる図形も同じ描き方）。
 
 use crate::fit::{Geom, Shape};
+use crate::hype::Hype;
 use crate::movie::{Open, Sink};
 use crate::quiz::{self, Item, Overlay};
 use std::f64::consts::PI;
@@ -234,6 +235,52 @@ fn blit(buf: &mut [f64], (sw, sh): (usize, usize), o: &Overlay, ow: usize, x0: f
             }
         }
     }
+}
+
+/// 四角 (x0, y0)〜(x1, y1) の中を (dx, dy) 画素ずらす。空いた所は色 bg（揺れ。GDR-ANIM-028）
+fn shift(buf: &mut [f64], (sw, sh): (usize, usize), r: (f64, f64, f64, f64), dx: f64, dy: f64, bg: [f64; 3]) {
+    let (dx, dy) = (dx.round() as i64, dy.round() as i64);
+    if dx == 0 && dy == 0 {
+        return;
+    }
+    let (x0, y0) = (r.0.max(0.0) as i64, r.1.max(0.0) as i64);
+    let (x1, y1) = ((r.2 as i64).min(sw as i64), (r.3 as i64).min(sh as i64));
+    let src = buf.to_vec();
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let (sx, sy) = (x - dx, y - dy);
+            let o = (y as usize * sw + x as usize) * 3;
+            if sx >= x0 && sx < x1 && sy >= y0 && sy < y1 {
+                let q = (sy as usize * sw + sx as usize) * 3;
+                buf[o..o + 3].copy_from_slice(&src[q..q + 3]);
+            } else {
+                buf[o..o + 3].copy_from_slice(&bg);
+            }
+        }
+    }
+}
+
+/// 揺れのずれ（画素）: 揺らす大きさの図形のうち、今いちばん大きく揺れているもの（GDR-ANIM-028）
+fn shake_offset(h: &Hype, grp: &[usize], land_r: &[f64], tr: f64, amp0: f64) -> (f64, f64) {
+    if h.shake <= 0.0 || h.shake_time <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let mut best = (0.0, 0.0, 0usize);
+    for (i, &g) in grp.iter().enumerate() {
+        let e = tr - land_r[i];
+        if Hype::upto(g, h.shake_to) && (0.0..h.shake_time).contains(&e) {
+            let a = amp0 * (1.0 - e / h.shake_time).powf(h.shake_curve);
+            if a > best.0 {
+                best = (a, e, i);
+            }
+        }
+    }
+    let (a, e, i) = best;
+    if a <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let w = 2.0 * PI * h.shake_freq * e;
+    (a * (w + 2.0 * PI * rnd(i, 21)).sin(), a * (1.17 * w + 2.0 * PI * rnd(i, 22)).sin())
 }
 
 /// 動画の材料（評価の大きさ w×h の絵と、置いた順の図形）
@@ -794,6 +841,10 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     let mut bytes = vec![0u8; sw * sh * 3];
     let mut buf = vec![0.0; sw * sh * 3];
     let al = inp.alpha;
+    // 刺激の演出（GDR-ANIM-028）: 図形が着く実際の時刻と、揺れの振れ幅
+    let hy = inp.hype.as_ref();
+    let land_r: Vec<f64> = if hy.is_some() { (0..n).map(|i| real(p.launch[i] + p.dur[i], &p.stops, pause)).collect() } else { Vec::new() };
+    let amp0 = hy.map_or(0.0, |h| 0.01 * sw.min(sh) as f64 * h.shake);
     let to_screen = |i: usize, px: f64, py: f64, ang: f64, scale: f64| -> Vec<(f64, f64)> {
         let (ca, sa) = (ang.cos(), ang.sin());
         geo[i].1.iter().map(|q| (px + (q.0 * ca - q.1 * sa) * scale, py + (q.0 * sa + q.1 * ca) * scale)).collect()
@@ -804,6 +855,17 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         for q in buf.chunks_exact_mut(3) {
             q.copy_from_slice(&PAGE);
         }
+        // 演出の経過は実際の時刻で数える（止めている間も進む。GDR-ANIM-028）
+        let tr = f as f64 / FPS;
+        let popk = |i: usize| -> f64 {
+            match hy {
+                Some(h) if h.pop > 0.0 && h.pop_time > 0.0 && Hype::upto(grp[i], h.pop_to) => {
+                    let e = tr - land_r[i];
+                    if (0.0..h.pop_time).contains(&e) { 1.0 + 0.15 * h.pop * (1.0 - e / h.pop_time).powi(2) } else { 1.0 }
+                }
+                _ => 1.0,
+            }
+        };
         // 絵: 下地と、着いた図形を描いた順に重ねる
         let ba = ((t - 0.2) / 0.7).clamp(0.0, 1.0);
         let su = ((t - p.t_sc) / SCATTER).clamp(0.0, 1.0);
@@ -856,12 +918,23 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                     if t >= p.launch[i] {
                         let u = ((t - p.launch[i]) / p.dur[i]).clamp(0.0, 1.0);
                         let e = ease_out(u);
-                        let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc * (1.25 - 0.25 * e));
+                        let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc * (1.25 - 0.25 * e) * popk(i));
                         fill(&mut buf, dim, &pts, col(i), al * e, Some(clip), 0.0);
                     }
                 } else if t >= p.launch[i] + p.dur[i] {
-                    let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc);
+                    let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc * popk(i));
                     fill(&mut buf, dim, &pts, col(i), al, Some(clip), 0.0);
+                }
+            }
+            // 着いた図形の縁の光: 全部の図形を描いた後にまとめて（後の図形に隠れない。GDR-ANIM-028）
+            if let Some(h) = hy.filter(|h| h.glow > 0.0 && h.glow_time > 0.0) {
+                for i in 0..n {
+                    let e = tr - land_r[i];
+                    if Hype::upto(grp[i], h.glow_to) && (0.0..h.glow_time).contains(&e) {
+                        let (c, _, _) = &geo[i];
+                        let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc * popk(i));
+                        fill(&mut buf, dim, &pts, h.glow_color, (0.35 * h.glow * (1.0 - e / h.glow_time)).min(1.0), Some(clip), 0.0);
+                    }
                 }
             }
         }
@@ -873,6 +946,11 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                     buf[o..o + 3].copy_from_slice(&PAGE);
                 }
             }
+        }
+        // 揺れ（絵だけ。GDR-ANIM-028）
+        let shk = hy.map_or((0.0, 0.0), |h| shake_offset(h, &grp, &land_r, tr, amp0));
+        if hy.is_some_and(|h| h.shake_picture) {
+            shift(&mut buf, dim, clip, shk.0, shk.1, PAGE);
         }
         // 箱（横に滑って入れ替わる）とラベル
         for g in 0..G {
@@ -938,9 +1016,18 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
             let (c, _, _) = &geo[i];
             // 逆向きは、ゆっくり離れて加速して箱に飛び込む（逆の時刻で見て。GDR-ANIM-014）
             let u = (t - p.launch[i]) / p.dur[i];
-            let e = if inp.reverse { 1.0 - (1.0 - u) * (1.0 - u) } else { ease(u) };
-            let g = grp[i];
-            let _ = g;
+            let mut e = if inp.reverse { 1.0 - (1.0 - u) * (1.0 - u) } else { ease(u) };
+            // 着く直前の溜め: 早めに直前の姿まで来て止まり、元の時刻にはまる（GDR-ANIM-028）
+            let mut sc_end = sc;
+            if let Some(h) = hy.filter(|h| h.hold > 0.0 && Hype::upto(grp[i], h.hold_to)) {
+                let hd = h.hold.min(h.hold_max * p.dur[i]);
+                if hd > 0.0 {
+                    let uu = ((t - p.launch[i]) / (p.dur[i] - hd)).min(1.0);
+                    e = ease(uu) * (1.0 - h.hold_near);
+                    // 直前の姿（e = 1 − hold-near）で大きさがちょうど sc × hold-scale になるように
+                    sc_end = fitk[i] + (sc * h.hold_scale - fitk[i]) / (1.0 - h.hold_near).max(1e-6);
+                }
+            }
             let (sx, sy) = (bx0 + cell[i].0, by0 + cell[i].1);
             let (ex, ey) = (ox + c.0 * sc, oy + c.1 * sc);
             let (mx, mut my) = ((sx + ex) / 2.0 + (rnd(i, 1) - 0.5) * 200.0, sy.min(ey) - 100.0 - rnd(i, 2) * 120.0);
@@ -950,7 +1037,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
             }
             let u = 1.0 - e;
             let (px, py) = (u * u * sx + 2.0 * u * e * mx + e * e * ex, u * u * sy + 2.0 * u * e * my + e * e * ey);
-            let scale = fitk[i] + (sc - fitk[i]) * e;
+            let scale = fitk[i] + (sc_end - fitk[i]) * e;
             let ang = (1.0 - e) * (rnd(i, 3) - 0.5) * 2.0 * PI;
             fill(&mut buf, dim, &to_screen(i, px, py, ang, scale), col(i), 1.0 + (al - 1.0) * e, Some(clip), 1.0 - e);
         }
@@ -1003,6 +1090,10 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                 }
             }
         }
+        // 揺れ（画面全体。GDR-ANIM-028）
+        if hy.is_some_and(|h| !h.shake_picture) {
+            shift(&mut buf, dim, (0.0, 0.0, sw as f64, sh as f64), shk.0, shk.1, PAGE);
+        }
         for (o, v) in bytes.iter_mut().zip(&buf) {
             *o = v.round().clamp(0.0, 255.0) as u8;
         }
@@ -1037,6 +1128,24 @@ mod tests {
         let (s0, _) = p.stops[0];
         assert_eq!(warp(s0 + 0.2, &p.stops, 0.5), s0);
         assert!((warp(s0 + 0.7, &p.stops, 0.5) - (s0 + 0.2)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn hype_shake() {
+        // 揺れ: 揺らす大きさの図形が着いた直後だけ、経過で小さくなる。大の箱の外（中）は揺らさない（GDR-ANIM-028）
+        let h = crate::hype::Hype::from(&crate::hype::defaults());
+        let (grp, land) = (vec![0, 2], vec![1.0, 1.0]);
+        let mag = |tr: f64| { let (x, y) = shake_offset(&h, &grp, &land, tr, 10.0); (x * x + y * y).sqrt() };
+        assert_eq!(mag(0.99), 0.0);
+        assert_eq!(mag(1.01 + h.shake_time), 0.0);
+        let env = |e: f64| 10.0 * (1.0 - e / h.shake_time).powf(h.shake_curve) * 2f64.sqrt();
+        assert!(mag(1.05) <= env(0.05) + 1e-9 && mag(1.2) <= env(0.2) + 1e-9 && env(0.2) < env(0.05));
+        assert_eq!(shake_offset(&h, &[2], &[1.0], 1.05, 10.0), (0.0, 0.0));
+        // ずらす: 空いた所は地の色
+        let mut b = vec![0.0; 4 * 1 * 3];
+        b[0] = 9.0;
+        shift(&mut b, (4, 1), (0.0, 0.0, 4.0, 1.0), 1.0, 0.0, [5.0; 3]);
+        assert_eq!((b[0], b[3]), (5.0, 9.0));
     }
 
     #[test]
