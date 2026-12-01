@@ -13,6 +13,8 @@ pub enum Ty {
     Text(&'static str),
     /// 数をカンマで並べる（下限・上限・既定。段ごとの値。GDR-ANIM-030）
     Nums(f64, f64, &'static str),
+    /// 数をカンマで並べる（下限・上限）。既定は場合で決まる（説明の語）。付けなければ空（GDR-ANIM-032）
+    NumsOr(f64, f64, &'static str),
     /// 決まった語をカンマで並べる（語・既定）
     Words(&'static [&'static str], &'static str),
     /// 色 1 つ（rrggbb。既定）
@@ -74,7 +76,7 @@ fn parse(prefix: &str, s: &Spec, v: &str) -> Result<Val, String> {
             }
         }
         Ty::Text(_) => Ok(Val::Str(v.to_string())),
-        Ty::Nums(lo, hi, _) => {
+        Ty::Nums(lo, hi, _) | Ty::NumsOr(lo, hi, _) => {
             for x in v.split(',') {
                 let n: f64 = x.trim().parse().map_err(|_| format!("{k} の値が読めません: {x}"))?;
                 if !n.is_finite() || n < *lo || n > *hi {
@@ -115,6 +117,7 @@ fn default(s: &Spec) -> Val {
     match &s.ty {
         Ty::Num(_, _, d) => Val::Num(*d),
         Ty::NumOr(..) => Val::Num(f64::NAN),
+        Ty::NumsOr(..) => Val::Str(String::new()),
         Ty::Choice(_, d) | Ty::Text(d) | Ty::Nums(_, _, d) | Ty::Words(_, d) => Val::Str(d.to_string()),
         Ty::Color(d) => Val::Colors(vec![color(d).expect("表の既定の色")]),
         Ty::Colors(d) => Val::Colors(if d.is_empty() { Vec::new() } else { d.split(',').map(|w| color(w).expect("表の既定の色")).collect() }),
@@ -201,6 +204,15 @@ impl Set {
         }
     }
 
+    /// 数をカンマで並べた値（`Nums`・`NumsOr`。付けない `NumsOr` は空）
+    pub fn nums(&self, name: &str) -> Vec<f64> {
+        let v = self.str(name);
+        if v.trim().is_empty() {
+            return Vec::new();
+        }
+        v.split(',').map(|x| x.trim().parse().unwrap_or_else(|_| panic!("{name} は数の並びではありません: {v}"))).collect()
+    }
+
     pub fn list(&self, name: &str) -> &[String] {
         match self.get(name) {
             Val::List(l) => l,
@@ -218,7 +230,7 @@ impl Set {
                     Ty::NumOr(lo, hi, d) => (format!("{}〜{}", fmt(*lo), fmt(*hi)), d.to_string()),
                     Ty::Choice(ws, d) => (ws.join("|"), d.to_string()),
                     Ty::Text(d) => ("文字".into(), format!("「{d}」")),
-                    Ty::Nums(lo, hi, d) => (format!("{}〜{},…", fmt(*lo), fmt(*hi)), d.to_string()),
+                    Ty::Nums(lo, hi, d) | Ty::NumsOr(lo, hi, d) => (format!("{}〜{},…", fmt(*lo), fmt(*hi)), d.to_string()),
                     Ty::Words(ws, d) => (format!("{},…", ws.join("|")), d.to_string()),
                     Ty::Color(d) => ("rrggbb".into(), d.to_string()),
                     Ty::Colors(d) => ("rrggbb,…".into(), if d.is_empty() { "種類の色".into() } else { d.to_string() }),

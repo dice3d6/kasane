@@ -15,8 +15,9 @@ pub const PREFIX: &str = "--effect-fire-";
 
 /// オプションの表（GDR-ANIM-031 の決定の表と同じ。名前・型と範囲・既定・説明）
 pub const SPECS: &[Spec] = &[
-    Spec { name: "spread", ty: Ty::NumOr(3.0, 55.0, "長さから（長さ − hold − 終わり）"), help: "燃え広がる時間（秒。長いほどゆっくり燃える。--effect-len を付けなければ長さをこれに合わせる）" },
-    Spec { name: "hold", ty: Ty::Num(0.0, 5.0, 1.5), help: "火が付くまで写真のままの長さ（秒）" },
+    Spec { name: "spread", ty: Ty::NumsOr(3.0, 55.0, "長さから"), help: "段ごとの燃え広がる時間（秒。長いほどゆっくり燃える。--effect-len を付けなければ長さをこれに合わせる）" },
+    Spec { name: "hold", ty: Ty::Nums(0.0, 5.0, "1.5"), help: "段ごとの、燃やす絵を見せてから火が付くまでの長さ（秒）" },
+    Spec { name: "last", ty: Ty::Choice(&["keep", "burn"], "keep"), help: "--effect-under の最後の絵を残すか（keep）燃やすか（burn。描いた絵か焼け野原が現れる）" },
     Spec { name: "fuel", ty: Ty::Num(0.0, 0.9, 0.6), help: "燃えやすさのむら（0 で丸く広がる）" },
     Spec { name: "patch", ty: Ty::Num(20.0, 400.0, 160.0), help: "むらの大きさ（長い辺 1280 の画面の画素。大きいと太い舌・大きな島）" },
     Spec { name: "bias", ty: Ty::Num(0.0, 0.9, 0.5), help: "風の強さ（--effect-wind の向きの風下へ速く広がる。0 で風なし）" },
@@ -57,9 +58,15 @@ pub const SPREAD_MIN: f64 = 3.0;
 /// 表の値
 #[derive(Clone, Debug, PartialEq)]
 pub struct Params {
-    /// 燃え広がる時間（付けたとき。秒）
+    /// 燃え広がる時間（付けたとき。秒）。段に分けたときはその段の値
     pub spread_set: Option<f64>,
+    /// 火が付く時刻（秒）。段に分けたときはその段の火の時刻
     pub hold: f64,
+    /// 段ごとの見せる長さ・燃え広がる時間（GDR-ANIM-032。足りない段は最後の値）
+    pub holds: Vec<f64>,
+    pub spreads: Vec<f64>,
+    /// 最後の絵も燃やすか
+    pub burn_last: bool,
     pub fuel: f64,
     pub patch: f64,
     pub bias: f64,
@@ -85,10 +92,13 @@ impl Default for Params {
 
 impl Params {
     pub fn from(s: &Set) -> Params {
-        let sp = s.num("spread");
+        let (holds, spreads) = (s.nums("hold"), s.nums("spread"));
         Params {
-            spread_set: (!sp.is_nan()).then_some(sp),
-            hold: s.num("hold"),
+            spread_set: spreads.first().copied(),
+            hold: holds[0],
+            holds,
+            spreads,
+            burn_last: s.str("last") == "burn",
             fuel: s.num("fuel"),
             patch: s.num("patch"),
             bias: s.num("bias"),
@@ -124,37 +134,50 @@ impl Params {
         self.spread_set.unwrap_or(total - self.hold - self.end())
     }
 
-    /// 広がる時間が足りる最短の長さ（秒）
-    pub fn min_len(&self) -> f64 {
-        self.hold + self.end() + self.spread_set.unwrap_or(SPREAD_MIN)
+    /// 段の表（GDR-ANIM-032）: n 段の、段ごとの (火が付く時刻・燃え広がる時間) と動画の長さ（秒）。given は `--effect-len`。
+    /// 段は [見せる hold_k][燃え広がる S_k][終わり E] を順に並べる。S を書いたら長さを合わせ（`--effect-len` があれば足りるか確かめ）、
+    /// 書かなければ長さ（なければ 15 × 段の数）から S をどの段も同じに割る。長さを合わせるときの上限は 180 秒
+    pub fn plan(&self, n: usize, given: Option<f64>) -> Result<(Vec<(f64, f64)>, f64), String> {
+        let at = |v: &[f64], k: usize| v[k.min(v.len() - 1)];
+        let e = self.end();
+        let holds: Vec<f64> = (0..n).map(|k| at(&self.holds, k)).collect();
+        let hsum: f64 = holds.iter().sum();
+        let (spreads, len) = if self.spreads.is_empty() {
+            let l = given.unwrap_or(15.0 * n as f64);
+            let s = (l - hsum - n as f64 * e) / n as f64;
+            if s < SPREAD_MIN {
+                let need = hsum + n as f64 * (e + SPREAD_MIN);
+                return Err(format!(
+                    "野火の広がる時間が足りません（長さ {l} 秒 − 見せる {hsum} 秒 − 終わり {e} 秒 × {n} 段 を {n} 段で割ると 3 秒より短い）。--effect-len を {} 秒以上にするか、--effect-fire-spread で段ごとの時間を書くか、--effect-fire-hold・burn・char・fade を短く",
+                    (need * 10.0).ceil() / 10.0
+                ));
+            }
+            (vec![s; n], l)
+        } else {
+            let sp: Vec<f64> = (0..n).map(|k| at(&self.spreads, k)).collect();
+            let need = ((hsum + sp.iter().sum::<f64>() + n as f64 * e) * 30.0).ceil() / 30.0;
+            match given {
+                None if need > 180.0 => return Err(format!("野火の長さが 180 秒を超えます（見せる {hsum} 秒 + 燃え広がる {} 秒 + 終わり {e} 秒 × {n} 段 = {need:.1} 秒）。--effect-fire-spread を短く", sp.iter().sum::<f64>())),
+                None => (sp, need.max(10.0)),
+                Some(l) if l + 1e-9 < need => {
+                    return Err(format!("野火の長さが足りません（見せる {hsum} 秒 + 燃え広がる {} 秒 + 終わり {e} 秒 × {n} 段 = {need:.2} 秒 > --effect-len {l}）。--effect-len を延ばすか、--effect-len を付けずに長さを合わせる", sp.iter().sum::<f64>()));
+                }
+                Some(l) => (sp, l),
+            }
+        };
+        let mut cum = 0.0;
+        let mut out = Vec::with_capacity(n);
+        for k in 0..n {
+            let start = cum + holds[k];
+            out.push((start, spreads[k]));
+            cum = start + spreads[k] + e;
+        }
+        Ok((out, len))
     }
 
-    /// 動画の長さ（秒）。given は `--effect-len`。広がる時間を付けて長さを付けなければ、長さを合わせる（10 秒より短ければ 10 秒）
-    pub fn len(&self, given: Option<f64>) -> Result<f64, String> {
-        let need = (self.min_len() * 30.0).ceil() / 30.0;
-        match (self.spread_set, given) {
-            (Some(s), None) => {
-                if need > 60.0 {
-                    return Err(format!("野火の長さが 60 秒を超えます（火が付くまで {} 秒 + 燃え広がる {s} 秒 + 終わり {} 秒）。--effect-fire-spread を短く", self.hold, self.end()));
-                }
-                Ok(need.max(10.0))
-            }
-            (Some(s), Some(l)) if l + 1e-9 < need => Err(format!(
-                "野火の長さが足りません（火が付くまで {} 秒 + 燃え広がる {s} 秒 + 終わり {} 秒 = {need:.2} 秒 > --effect-len {l}）。--effect-len を延ばすか、--effect-len を付けずに長さを合わせる",
-                self.hold,
-                self.end()
-            )),
-            (None, l) if l.unwrap_or(15.0) + 1e-9 < need => {
-                let l = l.unwrap_or(15.0);
-                Err(format!(
-                    "野火の広がる時間が足りません（長さ {l} 秒 − 火が付くまで {} 秒 − 終わり {} 秒 が 3 秒より短い）。--effect-len を {} 秒以上にするか、--effect-fire-hold・burn・char・fade を短く",
-                    self.hold,
-                    self.end(),
-                    (self.min_len() * 10.0).ceil() / 10.0
-                ))
-            }
-            (_, l) => Ok(l.unwrap_or(15.0)),
-        }
+    /// 段 k の値（火が付く時刻 start・燃え広がる時間 spread を入れた写し）
+    pub fn stage(&self, start: f64, spread: f64) -> Params {
+        Params { hold: start, spread_set: Some(spread), ..self.clone() }
     }
 }
 
@@ -625,6 +648,23 @@ impl Fx for Wildfire<'_> {
     }
 }
 
+/// 段ごとに燃え継ぐ（GDR-ANIM-032）: 段 k を、その段の終わり（燃え尽きて煙も消える）まで描き、次の段へ
+pub struct Stages<'a> {
+    pub stages: Vec<Wildfire<'a>>,
+    /// 段ごとの終わりの時刻（秒）
+    pub ends: Vec<f64>,
+}
+
+impl Fx for Stages<'_> {
+    fn draw(&self, buf: &mut [u8], t: f64) {
+        let k = self.ends.iter().position(|&e| t < e).unwrap_or(self.stages.len() - 1);
+        self.stages[k].draw(buf, t);
+    }
+    fn note(&self) -> String {
+        self.stages.iter().enumerate().map(|(k, s)| format!("段 {}: {}", k + 1, s.note())).collect::<Vec<_>>().join(" ／ ")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -647,22 +687,67 @@ mod tests {
         assert!((p.spread(15.0) - 9.5).abs() < 1e-9);
         let q = set(&[("burn", "3"), ("char", "5"), ("fade", "3")]);
         assert!((q.end() - 11.5).abs() < 1e-9);
-        assert!(q.min_len() > 10.0);
+        assert!(q.plan(1, Some(10.0)).is_err());
     }
 
     #[test]
     fn spread_sets_speed() {
         // 燃え広がる時間を付けると、長さを付けなければ合わせる・付けたら足りるか確かめる。いちばん遅い画素は hold + spread
+        let len = |p: &Params, n: usize, g: Option<f64>| p.plan(n, g).map(|x| x.1);
         let p = set(&[("spread", "20")]);
-        assert_eq!(p.len(None).unwrap(), 25.5);
-        assert!(p.len(Some(25.0)).is_err() && p.len(Some(30.0)).unwrap() == 30.0);
-        assert_eq!(set(&[("spread", "3")]).len(None).unwrap(), 10.0);
-        assert!(set(&[("spread", "55")]).len(None).is_err());
-        assert!(Params::default().len(None).unwrap() == 15.0 && Params::default().len(Some(30.0)).unwrap() == 30.0);
+        assert_eq!(len(&p, 1, None).unwrap(), 25.5);
+        assert!(len(&p, 1, Some(25.0)).is_err() && len(&p, 1, Some(30.0)).unwrap() == 30.0);
+        assert_eq!(len(&set(&[("spread", "3")]), 1, None).unwrap(), 10.0);
+        // 上限は段の数によらず 180 秒（GDR-ANIM-032）
+        assert!(len(&set(&[("spread", "55")]), 1, None).unwrap() == 60.5 && len(&set(&[("spread", "55")]), 4, None).is_err());
+        assert!(len(&Params::default(), 1, None).unwrap() == 15.0 && len(&Params::default(), 1, Some(30.0)).unwrap() == 30.0);
         let total = 30.0;
         let f = Front::new(60, 40, (30.0, 36.0), 90.0, &p, 1, total);
         let hi = f.tc.iter().cloned().fold(0.0, f64::max);
         assert!(hi <= p.hold + 20.0 + 1e-9 && hi > p.hold + 20.0 - p.rough - 0.01 && hi <= total - p.end(), "{hi}");
+    }
+
+    #[test]
+    fn stage_plan() {
+        // 段の表: [hold][S][E] を並べる・足りない段は最後の値・長さの決め方 3 通り
+        let d = Params::default();
+        let (st, l) = d.plan(1, None).unwrap();
+        assert!(st == vec![(1.5, 9.5)] && l == 15.0);
+        let (st, l) = d.plan(3, None).unwrap();
+        assert!(l == 45.0 && st.iter().all(|s| (s.1 - 9.5).abs() < 1e-9) && (st[1].0 - (1.5 + 9.5 + 4.0 + 1.5)).abs() < 1e-9);
+        let p = set(&[("spread", "25,15"), ("hold", "1,2")]);
+        let (st, l) = p.plan(3, None).unwrap();
+        assert_eq!(st, vec![(1.0, 25.0), (1.0 + 25.0 + 4.0 + 2.0, 15.0), (32.0 + 15.0 + 4.0 + 2.0, 15.0)]);
+        assert!((l - (st[2].0 + 15.0 + 4.0)).abs() < 1e-9);
+        let (st, l) = d.plan(2, Some(40.0)).unwrap();
+        assert!(l == 40.0 && (st[0].1 - (40.0 - 3.0 - 8.0) / 2.0).abs() < 1e-9);
+        assert!(d.plan(3, Some(20.0)).is_err());
+    }
+
+    #[test]
+    fn stages_frames() {
+        // 段: 段 2 の火の前は 1 枚目の絵で止まり、最後のコマは最後の絵。1 段目の始めは写真
+        let (w, h) = (40, 30);
+        let l0: Vec<f64> = (0..w * h * 3).map(|i| (i % 200) as f64).collect();
+        let (l1, l2) = (vec![60.0; w * h * 3], vec![200.0; w * h * 3]);
+        let p = set(&[("spread", "4"), ("hold", "1")]);
+        let (plan, len) = p.plan(2, None).unwrap();
+        let o = Opts { len, ..Opts::default() };
+        let (n, total) = o.frames();
+        let scr = Screen::new(w, h, None);
+        let fr: Vec<Front> = plan.iter().enumerate().map(|(k, &(st, sp))| Front::new(w, h, (20.0, 27.0), 90.0, &p.stage(st, sp), k as u64, total)).collect();
+        let layers = [&l0, &l1, &l2];
+        let stages = (0..2).map(|k| Wildfire::new(&fr[k], layers[k], layers[k + 1].clone(), scr, &p.stage(plan[k].0, plan[k].1), [255.0, 140.0, 40.0], 90.0, 1.0, k as u64)).collect();
+        let ends = plan.iter().map(|&(st, sp)| st + sp + p.end()).collect();
+        let fx = Stages { stages, ends };
+        let at = |t: f64| {
+            let mut b = vec![0u8; scr.fw * scr.fh * 3];
+            fx.draw(&mut b, t);
+            b
+        };
+        assert!(at(0.0) == scr.render(&l0));
+        assert!(at(plan[1].0 - 0.05) == scr.render(&l1));
+        assert!(at((n - 1) as f64 / 30.0) == scr.render(&l2));
     }
 
     #[test]
