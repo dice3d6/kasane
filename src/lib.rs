@@ -23,5 +23,6 @@ mod parts;
 mod platform;
 mod prep;
 mod quiz;
+mod synth;
 
 pub use cli::{cli_main, run_args};
