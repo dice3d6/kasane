@@ -13,6 +13,7 @@ mod ffi;
 mod finale;
 mod fit;
 mod geom;
+mod glyph;
 mod hype;
 mod layers;
 mod mask;

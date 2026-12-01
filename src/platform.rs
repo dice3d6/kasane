@@ -16,6 +16,7 @@ mod sys {
         pub fn kp_video_close(e: *mut c_void, cancel: i32, err: *mut *mut std::ffi::c_char) -> i32;
         pub fn kp_video_error(e: *mut c_void) -> *mut std::ffi::c_char;
         pub fn kp_text_render(spec: *const std::ffi::c_char, w: usize, h: usize, out: *mut u8, err: *mut *mut std::ffi::c_char) -> i32;
+        pub fn kp_glyph_outline(name: *const std::ffi::c_char, chars: *const std::ffi::c_char, out: *mut *mut std::ffi::c_char, err: *mut *mut std::ffi::c_char) -> i32;
     }
 
     /// malloc の C の文字列を String にして放す
@@ -68,6 +69,22 @@ pub fn text_render(spec: &str, w: usize, h: usize) -> Result<Vec<[u8; 4]>, Strin
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn text_render(_spec: &str, _w: usize, _h: usize) -> Result<Vec<[u8; 4]>, String> {
     Err("文字の絵はこの OS では作れません（macOS か iOS が要ります）".into())
+}
+
+/// フォント（PostScript 名）の字の輪郭の列（GDR-FIT-016。書式は platform/swift/Glyph.swift の頭）
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub fn glyph_outline(font: &str, chars: &str) -> Result<String, String> {
+    let (f, c) = (std::ffi::CString::new(font).map_err(|_| "フォントの名前に NUL があります".to_string())?, std::ffi::CString::new(chars).map_err(|_| "字に NUL があります".to_string())?);
+    let (mut out, mut err) = (std::ptr::null_mut(), std::ptr::null_mut());
+    // SAFETY: 戻りの列と誤りの文は malloc で返り、ここで放す
+    let ok = unsafe { sys::kp_glyph_outline(f.as_ptr(), c.as_ptr(), &mut out, &mut err) } == 1;
+    let (o, e) = unsafe { (sys::take(out), sys::take(err)) };
+    if ok { o.ok_or_else(|| "字の輪郭を取れません".into()) } else { Err(e.unwrap_or_else(|| "字の輪郭を取れません".into())) }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub fn glyph_outline(_font: &str, _chars: &str) -> Result<String, String> {
+    Err("数字の図形はこの OS では使えません（フォントの字形を取るのに macOS か iOS が要ります）".into())
 }
 
 /// 音のファイルの長さ（秒。GDR-IO-017）
