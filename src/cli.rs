@@ -71,6 +71,9 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --effect-alpha  エフェクトだけを透明付きの動画で（--effect は .mov。ProRes 4444。写真は入れない。編集ソフトで写真と重ねる。散る・降る・光る族と砂。砂は崩れた所が透明）
       --effect-slide 向き[,速さ]|none  砂で絵が流れる向き（度。0 右へ・90 上へ・180 左へ・270 下へ）と速さ（絵の幅の割合毎秒。0〜0.5。既定 180,0.09。
                     none で流れない。sand・sand-away・sakura・petals・leaves（花びらの組はループがつながるよう速さを丸める）。砂の粒は、--effect-wind を付けなければ流れの向きへ飛ぶ）
+      --effect-sway 組  sway でそよがせる色の組（何回でも）。組 = 色,色,…[:tol=許す差][:amp=強さ][:speed=速さ][:near=近くの範囲][:region=ファイル+ファイル…]
+                    （既定 tol=48・amp=1・speed=1・near=0.022。region はその組だけの範囲で --region と同じ形（いくつでも。region= の繰り返しでもよい。どれかの中なら選ぶ）。
+                    --effect-region は全部の組の範囲。--effect-color 色 だけでも 1 組になる）
       --effect-at X,Y  竜巻の足元（元の絵の座標。tornado・tornado-away・tornado-build。崩す族の既定は下の端の真ん中）
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
       --colors N     絵から N 色（2〜64）を選び、図形の色をその中から選ぶ
@@ -146,6 +149,8 @@ struct Opt {
     effect_at: Option<(f64, f64)>,
     /// エフェクトだけを透明付きの .mov で（GDR-ANIM-021）
     effect_alpha: bool,
+    /// そよぐ色の組（GDR-ANIM-027。何回でも）
+    effect_sway: Vec<effect::SwayGroup>,
     /// 花びらの組の量を「画面に同時に出ている枚数の平均」で（GDR-ANIM-025）
     effect_count: Option<usize>,
     /// 砂で絵が流れる向き（度）と速さ（絵の幅の割合毎秒）。none は (0, 0)（GDR-ANIM-023）
@@ -338,6 +343,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         effect_alpha: false,
         effect_slide: None,
         effect_count: None,
+        effect_sway: Vec::new(),
         paper: None,
         morph: None,
         to: None,
@@ -420,6 +426,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "--effect-amount" => o.effect_amount = Some(num(&a, it.next())?),
             "--effect-len" => o.effect_len = Some(num(&a, it.next())?),
             "--effect-dim" => o.effect_dim = Some(num(&a, it.next())?),
+            "--effect-sway" => o.effect_sway.push(effect::sway_group(&it.next().ok_or("--effect-sway に値がありません")?)?),
             "--effect-count" => {
                 let v = it.next().ok_or("--effect-count に値がありません")?;
                 o.effect_count = Some(v.trim().parse::<usize>().ok().filter(|n| (1..=10000).contains(n)).ok_or(format!("--effect-count は 1〜10000 の整数（画面の中に同時に出ている枚数の平均）です: {v}"))?);
@@ -677,8 +684,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         return Err(format!("--parts の --aspect は 9:16（縦長 720×1280。既定）か 16:9（横長 1280×720）です: {}:{}", a.0, a.1));
     }
     // エフェクト（GDR-ANIM-017）
-    if (o.effect_type.is_some() || o.effect_region.is_some() || o.effect_color.is_some() || o.effect_wind.is_some() || o.effect_amount.is_some() || o.effect_len.is_some() || o.effect_dim.is_some() || o.effect_at.is_some() || o.effect_alpha || o.effect_slide.is_some() || o.effect_count.is_some()) && o.effect.is_none() {
-        return Err("--effect-type・--effect-region・--effect-color・--effect-wind・--effect-amount・--effect-len・--effect-dim・--effect-at・--effect-alpha・--effect-slide・--effect-count は --effect と一緒に使います".into());
+    if (o.effect_type.is_some() || o.effect_region.is_some() || o.effect_color.is_some() || o.effect_wind.is_some() || o.effect_amount.is_some() || o.effect_len.is_some() || o.effect_dim.is_some() || o.effect_at.is_some() || o.effect_alpha || o.effect_slide.is_some() || o.effect_count.is_some() || !o.effect_sway.is_empty()) && o.effect.is_none() {
+        return Err("--effect-type・--effect-region・--effect-color・--effect-wind・--effect-amount・--effect-len・--effect-dim・--effect-at・--effect-alpha・--effect-slide・--effect-count・--effect-sway は --effect と一緒に使います".into());
     }
     if let Some(c) = &o.effect {
         let ext = if o.effect_alpha { ".mov" } else { ".mp4" };
@@ -707,6 +714,15 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         }
         if o.effect_at.is_some() && !effect::uses_at(name) {
             return Err(format!("{name} は --effect-at を使いません（竜巻の足元。tornado・tornado-away・tornado-build）"));
+        }
+        if !o.effect_sway.is_empty() && name != "sway" {
+            return Err(format!("{name} は --effect-sway を使いません（そよぐ色の組。sway）"));
+        }
+        if !o.effect_sway.is_empty() && o.effect_color.is_some() {
+            return Err("--effect-sway と --effect-color は一緒に使えません（--effect-color は既定の値の 1 組の手軽な書き方）".into());
+        }
+        if name == "sway" && o.effect_sway.is_empty() && o.effect_color.is_none() {
+            return Err("sway は --effect-sway 組（色,色[:tol=][:amp=][:speed=][:near=]）か --effect-color 色 で、そよがせる色を指定します".into());
         }
         if o.effect_count.is_some() && !matches!(name, "sakura" | "petals" | "leaves") {
             return Err(format!("{name} は --effect-count を使いません（枚数で指定できるのは sakura・petals・leaves。ほかは --effect-amount）"));
@@ -1495,6 +1511,49 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
         return Ok(());
     }
     let area = o.effect_region.as_ref().map(|p| mask::Area::read(p, work.ow, work.oh)).transpose()?;
+    // そよぐ（GDR-ANIM-027）: 描いた絵を長い辺 1280 で毎コマ描き直し、指定の色の図形と近くの図形を風の場で動かす
+    if name == "sway" {
+        let opts = effect::Opts { wind: o.effect_wind.unwrap_or(180.0), amount: o.effect_amount.unwrap_or(1.0), len: o.effect_len.unwrap_or(15.0), seed: o.seed, dim: 0.0 };
+        let ks = 1280.0 / w.max(h) as f64;
+        let (iw, ih) = (((w as f64 * ks).round() as usize).max(1), ((h as f64 * ks).round() as usize).max(1));
+        let (scr, pl, _) = effect::sweep_place(iw, ih, o.aspect);
+        let groups = match &o.effect_color {
+            Some(cs) => vec![effect::SwayGroup::of(cs.clone())],
+            None => o.effect_sway.clone(),
+        };
+        let region = area.as_ref().map(|a| effect::Region::new(&pl, |x, y| a.contains(x * work.ow as f64 / iw as f64, y * work.oh as f64 / ih as f64)));
+        let big: Vec<_> = placed.iter().map(|s| effect::scaled(s, ks)).collect();
+        // 組ごとの範囲（GDR-ANIM-027）
+        let regions = groups
+            .iter()
+            .map(|g| -> Result<Option<effect::Region>, String> {
+                if g.region.is_empty() {
+                    return Ok(None);
+                }
+                let areas = g.region.iter().map(|p| mask::Area::read(p, work.ow, work.oh)).collect::<Result<Vec<_>, _>>()?;
+                Ok(Some(effect::Region::new(&pl, |x, y| areas.iter().any(|a| a.contains(x * work.ow as f64 / iw as f64, y * work.oh as f64 / ih as f64)))))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let fx = effect::Sway::new(t, &big, avg, scr, groups, region.as_ref(), &regions, &opts);
+        let chosen = fx.chosen();
+        if chosen.iter().all(|&c| c == 0) {
+            say!("エフェクト: そよがせる色の図形がないので、動画は書きません（--effect-sway の色・tol・region を見直してください）");
+            return Ok(());
+        }
+        for (i, _) in chosen.iter().enumerate().filter(|(_, c)| **c == 0) {
+            say!("エフェクト: 組 {} の色の図形がありません（その組はそよぎません）", i + 1);
+        }
+        let extra = if o.effect_dim.is_some() { "・使わない指定: --effect-dim" } else { "" };
+        say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fx.note());
+        for line in fx.groups_note() {
+            say!("  {line}");
+        }
+        let mut base = vec![0u8; scr.fw * scr.fh * 3];
+        fx.draw(&mut base, 0.0);
+        effect::write(&base, &pl, &fx, &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+        say!("→ {mp4}（エフェクト {name}。{:.1} 秒のループ・{}×{}）", opts.frames().1, scr.fw, scr.fh);
+        return Ok(());
+    }
     // 散る族と竜巻は種を選ぶ（GDR-ANIM-017・018）
     let seeds = if inf.family == effect::Family::Scatter {
         effect::pick(placed, |x, y| area.as_ref().is_none_or(|a| a.contains(x / k, y / k)), o.effect_color.as_deref(), effect::seed_rule(name), w.max(h) as f64, o.seed)
@@ -1949,6 +2008,13 @@ mod tests {
         assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type sand").is_ok());
         assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type sand-away --effect-slide none").is_ok());
         assert!(args("a b.svg --effect-alpha").is_err());
+        // そよぐ（GDR-ANIM-027）
+        assert_eq!(args("a b.svg --effect e.mp4 --effect-type sway --effect-sway d8665e:speed=0.75 --effect-sway 2f8597,3f95a0:amp=1.2").unwrap().effect_sway.len(), 2);
+        assert!(args("a b.svg --effect e.mp4 --effect-type sway --effect-color d8665e").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-type sway").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type snow --effect-sway d8665e").is_err());
+        assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type sway --effect-color d8665e").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type sway --effect-color d8665e --effect-sway 2f8597").is_err());
         // 枚数（GDR-ANIM-025）
         assert_eq!(args("a b.svg --effect e.mp4 --effect-type leaves --effect-count 200").unwrap().effect_count, Some(200));
         assert!(args("a b.svg --effect e.mp4 --effect-type leaves --effect-count 0").is_err());

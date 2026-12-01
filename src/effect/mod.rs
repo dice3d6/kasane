@@ -7,6 +7,7 @@ mod light;
 mod sand;
 mod scatter;
 mod sweep;
+mod sway;
 mod warp;
 
 use crate::fit::Shape;
@@ -15,6 +16,7 @@ use crate::movie::{Open, Sink};
 
 pub use scatter::{leaf_color, sakura_color, vivid_color};
 pub use sand::Sand;
+pub use sway::{parse_group as sway_group, Group as SwayGroup, Sway};
 
 /// 図形を原点から k 倍する（砂で描いた絵を大きく描き直す。GDR-ANIM-023）
 pub fn scaled(s: &Shape, k: f64) -> Shape {
@@ -70,7 +72,7 @@ const ALL: (f64, f64, f64, f64) = (0.0, 0.0, 1.0, 1.0);
 const TOP: (f64, f64, f64, f64) = (0.0, 0.0, 1.0, 0.5);
 
 /// 種類の表（GDR-ANIM-019）
-pub const INFOS: [Info; 27] = [
+pub const INFOS: [Info; 28] = [
     Info { name: "sakura", ja: "桜", family: Family::Scatter, region: true, color: true, wind: Some(180.0), amount: true, rect: ALL },
     Info { name: "petals", ja: "花びら", family: Family::Scatter, region: true, color: true, wind: Some(180.0), amount: true, rect: ALL },
     Info { name: "leaves", ja: "落ち葉", family: Family::Scatter, region: true, color: true, wind: Some(200.0), amount: true, rect: ALL },
@@ -94,6 +96,7 @@ pub const INFOS: [Info; 27] = [
     Info { name: "butterflies", ja: "蝶", family: Family::Light, region: true, color: true, wind: None, amount: true, rect: ALL },
     Info { name: "mirage", ja: "蜃気楼", family: Family::Warp, region: true, color: false, wind: None, amount: true, rect: (0.0, 2.0 / 3.0, 1.0, 1.0) },
     Info { name: "ripple", ja: "波紋", family: Family::Warp, region: true, color: false, wind: None, amount: true, rect: (0.0, 0.5, 1.0, 1.0) },
+    Info { name: "sway", ja: "そよぐ", family: Family::Warp, region: true, color: true, wind: Some(180.0), amount: true, rect: ALL },
     Info { name: "tornado-away", ja: "竜巻で崩れる", family: Family::Sweep, region: false, color: false, wind: None, amount: false, rect: ALL },
     Info { name: "tornado-build", ja: "竜巻が組み上げる", family: Family::Sweep, region: false, color: false, wind: None, amount: false, rect: ALL },
     Info { name: "sand", ja: "砂になって描いた絵へ", family: Family::Sweep, region: false, color: true, wind: Some(180.0), amount: true, rect: ALL },
@@ -842,11 +845,12 @@ pub(crate) mod tests {
     #[test]
     fn table() {
         // 24 種類・名前は重ならない・降る族と揺らす族は範囲を使わない／揺らす族は色を使わない
-        assert_eq!(INFOS.len(), 27);
+        assert_eq!(INFOS.len(), 28);
         for (i, a) in INFOS.iter().enumerate() {
             assert!(INFOS[i + 1..].iter().all(|b| b.name != a.name));
             assert!(!(a.family == Family::Fall && a.region));
-            assert!(!(a.family == Family::Warp && a.color));
+            // 揺らす族で色を使うのは sway だけ（そよぐ図形の色。GDR-ANIM-027）
+            assert!(!(a.family == Family::Warp && a.color) || a.name == "sway");
         }
         assert!(info("snow").is_some() && info("hail").is_none());
     }
