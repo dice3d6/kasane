@@ -155,6 +155,13 @@
         <p class="meta">15 秒のループ・秋の色の図形が大きめの葉になってひらひら落ちる</p></div>
     </div>
     <div class="card wide">
+      <video src="in_00/effect_leaves_alpha.mp4" controls muted playsinline preload="metadata" loop></video>
+      <div class="body"><h3>エフェクト・落ち葉をエフェクトだけで（<code>--effect-alpha</code>）</h3>
+        <pre>kasane in_00.jpg in_00/effect.svg -q low \
+  --effect in_00/effect_leaves.mov --effect-alpha --effect-type leaves</pre>
+        <p class="meta">上の落ち葉と同じコマンドに <code>--effect-alpha</code> を足し、出力を <code>.mov</code> にしたもの。葉は元の絵の図形から作るので絵は要るが、写真は入れずに葉だけを透明付きの動画（ProRes 4444・257MB）で書く。編集ソフトで別の写真や動画に重ねられる。見本の動画は、左が市松模様の上・右が元の写真の上に ffmpeg で重ねたもの（<code>.mov</code> は大きいので置いていない）。<code>--effect-color</code> で葉にする図形の色を選べる</p></div>
+    </div>
+    <div class="card wide">
       <video src="in_00/effect_sakura-storm.mp4" controls muted playsinline preload="metadata" loop></video>
       <div class="body"><h3>エフェクト・桜吹雪（<code>--effect-type sakura-storm</code>）</h3>
         <pre>kasane in_00.jpg in_00/effect.svg -q low \
