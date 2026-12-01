@@ -160,14 +160,14 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "decay", ty: Ty::Num(0.01, 3.0, 0.5), help: "面積 1% の図形の響きの長さ（秒。60 dB 下がるまで）" },
     Spec { name: "decay-size", ty: Ty::Num(0.0, 1.0, 0.3), help: "大きさが響きの長さに効く強さ" },
     Spec { name: "pan", ty: Ty::Num(0.0, 1.0, 0.7), help: "横の位置で左右に振る幅" },
-    Spec { name: "click", ty: Ty::Text(""), help: "叩いた瞬間の接触音の大きさ（0〜1。数か land=値,big=値。既定 0）" },
-    Spec { name: "damp", ty: Ty::Text(""), help: "響きの長さに掛ける倍率（0.1〜2。数か land=値,big=値。既定 1）" },
-    Spec { name: "octave", ty: Ty::Text(""), help: "基音をオクターブで上げ下げ（−2〜2 の整数。数か land=値,big=値。既定 0）" },
+    Spec { name: "click", ty: Ty::Text(""), help: "叩いた瞬間の接触音の大きさ（0〜1。数か land=値,big=値。既定 land 0・big 0.6）" },
+    Spec { name: "damp", ty: Ty::Text(""), help: "響きの長さに掛ける倍率（0.1〜2。数か land=値,big=値。既定 land 1・big 0.3）" },
+    Spec { name: "octave", ty: Ty::Text(""), help: "基音をオクターブで上げ下げ（−2〜2 の整数。数か land=値,big=値。既定 land 0・big 1）" },
 ];
 
 /// land・big ごとの値: 空なら既定、数 1 つなら両方、`land=値,big=値` なら種類ごと
-fn kind_vals(v: &str, def: f64, lo: f64, hi: f64, opt: &str) -> Result<[f64; 2], String> {
-    let mut d = [def; 2];
+fn kind_vals(v: &str, def: [f64; 2], lo: f64, hi: f64, opt: &str) -> Result<[f64; 2], String> {
+    let mut d = def;
     let v = v.trim();
     if v.is_empty() {
         return Ok(d);
@@ -233,10 +233,10 @@ impl SynthCfg {
             decay: s.num("decay"),
             decay_size: s.num("decay-size"),
             pan: s.num("pan"),
-            click: kind_vals(s.str("click"), 0.0, 0.0, 1.0, "--parts-se-synth-click")?,
-            damp: kind_vals(s.str("damp"), 1.0, 0.1, 2.0, "--parts-se-synth-damp")?,
+            click: kind_vals(s.str("click"), [0.0, 0.6], 0.0, 1.0, "--parts-se-synth-click")?,
+            damp: kind_vals(s.str("damp"), [1.0, 0.3], 0.1, 2.0, "--parts-se-synth-damp")?,
             octave: {
-                let o = kind_vals(s.str("octave"), 0.0, -2.0, 2.0, "--parts-se-synth-octave")?;
+                let o = kind_vals(s.str("octave"), [0.0, 1.0], -2.0, 2.0, "--parts-se-synth-octave")?;
                 if o.iter().any(|x| x.fract() != 0.0) {
                     return Err("--parts-se-synth-octave は整数です".into());
                 }
@@ -422,17 +422,21 @@ mod tests {
         // 同じ引数で同じ音
         assert_eq!(voice(&tap(0.3, [10.0, 200.0, 90.0], 0.3), &c, 0, 48000, 2), voice(&tap(0.3, [10.0, 200.0, 90.0], 0.3), &c, 0, 48000, 2));
         // 接触音・響きの倍率・オクターブ（大物だけに効かせる）
+        // 既定は大物だけに掛かる（land 0・1・0 / big 0.6・0.3・1）
+        assert_eq!((c.click, c.damp, c.octave), ([0.0, 0.6], [1.0, 0.3], [0.0, 1.0]));
         let mut cb = c.clone();
+        let mut c = c.clone();
+        c.click = [0.0; 2];
+        c.damp = [1.0; 2];
+        c.octave = [0.0; 2];
         cb.click = [0.0, 0.8];
-        cb.damp = [1.0, 0.3];
-        cb.octave = [0.0, 1.0];
         let tb = tap(2.0, [40.0; 3], 0.5);
         assert_eq!(voice(&tb, &cb, 0, 48000, 1), voice(&tb, &c, 0, 48000, 1));
         let vb = voice(&tb, &cb, 1, 48000, 1);
         assert!(vb.len() < voice(&tb, &c, 1, 48000, 1).len() && vb.iter().all(|x| x.abs() <= 1.0));
-        assert_eq!(kind_vals("big=0.5", 0.0, 0.0, 1.0, "x").unwrap(), [0.0, 0.5]);
-        assert_eq!(kind_vals("0.3", 0.0, 0.0, 1.0, "x").unwrap(), [0.3, 0.3]);
-        assert!(kind_vals("box=0.3", 0.0, 0.0, 1.0, "x").is_err());
+        assert_eq!(kind_vals("big=0.5", [0.0, 0.6], 0.0, 1.0, "x").unwrap(), [0.0, 0.5]);
+        assert_eq!(kind_vals("0.3", [0.0, 0.6], 0.0, 1.0, "x").unwrap(), [0.3, 0.3]);
+        assert!(kind_vals("box=0.3", [0.0, 0.6], 0.0, 1.0, "x").is_err());
         // high < 2 low は誤り
         let mut s = Set::new(PREFIX, SPECS);
         let mut it = ["600".to_string()].into_iter();
