@@ -605,6 +605,34 @@ pub fn build(c: &Ctx) -> Box<dyn Fx> {
     }
 }
 
+/// 花びらの組の、同時に出ている写しの枚数の平均（GDR-ANIM-025）
+pub fn on_screen(c: &Ctx, vel: (f64, f64)) -> f64 {
+    scatter::petals_slide(c, vel).on_screen()
+}
+
+/// 花びらの組を、絵が流れる形で作る（vel はカメラの速さ。画素毎秒。GDR-ANIM-026）
+pub fn build_slide(c: &Ctx, vel: (f64, f64)) -> Box<dyn Fx> {
+    Box::new(scatter::petals_slide(c, vel))
+}
+
+/// 流れの速さを、ループの長さで鏡写しの 1 周（絵 2 枚分）の整数倍になるように丸める（ループがつながる。GDR-ANIM-026）。
+/// dir は絵が流れる向き（度）・speed は画素毎秒・(iw, ih) は絵の大きさ・period はループの長さ。返すのはカメラの速さ
+pub fn loop_slide(dir: f64, speed: f64, iw: usize, ih: usize, period: f64) -> (f64, f64) {
+    let th = dir.to_radians();
+    let (cx, cy) = (-speed * th.cos(), speed * th.sin());
+    let snap = |v: f64, n: usize| (v * period / (2.0 * n as f64)).round() * 2.0 * n as f64 / period;
+    let (mut x, mut y) = (snap(cx, iw), snap(cy, ih));
+    if speed > 0.0 && x == 0.0 && y == 0.0 {
+        // 遅すぎて 0 に丸まったら、向きの強い側を 1 周に
+        if cx.abs() >= cy.abs() {
+            x = cx.signum() * 2.0 * iw as f64 / period;
+        } else {
+            y = cy.signum() * 2.0 * ih as f64 / period;
+        }
+    }
+    (x, y)
+}
+
 /// 種類の既定の色（`--effect-color` も写真からの色もないとき。写真から取るときの補いにも使う）
 pub fn default_colors(name: &str) -> Vec<[f64; 3]> {
     match name {
@@ -923,6 +951,25 @@ pub(crate) mod tests {
         assert_eq!(matte(&[0, 0, 0], &[255, 255, 255]), vec![0, 0, 0, 0]);
         assert_eq!(matte(&[64, 64, 64], &[191, 191, 191]), vec![128, 128, 128, 128]);
         assert_eq!(matte(&[200, 100, 50], &[200, 100, 50]), vec![200, 100, 50, 255]);
+    }
+
+    #[test]
+    fn slides_and_loops() {
+        // 花びらの組が流れる（GDR-ANIM-026）: 速さを丸めればループがつながる・絵が動く
+        let pl = place(216, 384);
+        let base: Vec<u8> = (0..216 * 384 * 3).map(|i| ((i / 3 % 216) * 5 + (i / 3 / 216) * 3 + i % 3 * 40) as u8).collect();
+        let seeds: Vec<Seed> = (0..40).map(|i| seed_of(&sh(10.0 + i as f64 * 5.0, 30.0 + i as f64 * 8.0, 4.0, PINK))).collect();
+        for (dir, len) in [(180.0, 10.0), (45.0, 15.0), (270.0, 23.4)] {
+            let o = Opts { len, ..Opts::default() };
+            let (n, period) = o.frames();
+            let vel = loop_slide(dir, 30.0, 216, 384, period);
+            assert!(((vel.0 * period / 432.0).fract().abs() < 1e-9) && ((vel.1 * period / 768.0).fract().abs() < 1e-9) && vel != (0.0, 0.0));
+            let c = Ctx { name: "petals", seeds: &seeds, pl, o, region: Region::rect(&pl, ALL), colors: vec![], base: &base, at: None };
+            let fx = build_slide(&c, vel);
+            assert!(frame(&base, fx.as_ref(), 0) == frame(&base, fx.as_ref(), n), "dir {dir} len {len}");
+            assert!(frame(&base, fx.as_ref(), 0) != frame(&base, fx.as_ref(), n / 3));
+        }
+        assert_eq!(loop_slide(180.0, 0.001, 100, 50, 10.0), (20.0, 0.0));
     }
 
     #[test]

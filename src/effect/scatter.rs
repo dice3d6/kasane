@@ -124,10 +124,80 @@ pub struct Petals {
     fw: usize,
     fh: usize,
     seeds: usize,
+    /// 絵が流れる（GDR-ANIM-026）: 絵の範囲の写真（画面の地から切り出したもの）・左上・大きさと、カメラの速さ（画素毎秒）
+    slide: Option<Slide>,
+}
+
+/// 流れる絵（上下左右に鏡写しで並べる。GDR-ANIM-026）
+pub struct Slide {
+    img: Vec<u8>,
+    ox: usize,
+    oy: usize,
+    iw: usize,
+    ih: usize,
+    vel: (f64, f64),
+}
+
+/// 鏡写しで並べた絵の座標 x が、絵のどの列か
+fn fold(x: i64, n: usize) -> usize {
+    let m = x.rem_euclid(2 * n as i64) as usize;
+    if m < n { m } else { 2 * n - 1 - m }
+}
+
+/// 絵の中の位置 l（0〜n）の写しのうち、カメラが cam のとき画面の真ん中にいちばん近いものの画面の位置
+fn nearest_copy(l: f64, n: usize, cam: f64) -> f64 {
+    let (n, per) = (n as f64, 2.0 * n as f64);
+    [l, per - l]
+        .iter()
+        .map(|&b| {
+            let s = b - cam;
+            s - per * ((s - n / 2.0) / per).round()
+        })
+        .min_by(|a, b| (a - n / 2.0).abs().total_cmp(&(b - n / 2.0).abs()))
+        .unwrap()
+}
+
+impl Slide {
+    /// 時刻 t の絵の範囲を buf に描く（流れの端数は隣の画素と混ぜる）
+    fn draw(&self, buf: &mut [u8], fw: usize, t: f64) {
+        let (cx, cy) = (self.vel.0 * t, self.vel.1 * t);
+        let (ix, fx, iy, fy) = (cx.floor() as i64, cx - cx.floor(), cy.floor() as i64, cy - cy.floor());
+        let px = |x: i64, y: i64, k: usize| self.img[(fold(y, self.ih) * self.iw + fold(x, self.iw)) * 3 + k] as f64;
+        for y in 0..self.ih as i64 {
+            for x in 0..self.iw as i64 {
+                let o = ((y as usize + self.oy) * fw + x as usize + self.ox) * 3;
+                let (wx, wy) = (x + ix, y + iy);
+                for k in 0..3 {
+                    let v = (px(wx, wy, k) * (1.0 - fx) + px(wx + 1, wy, k) * fx) * (1.0 - fy) + (px(wx, wy + 1, k) * (1.0 - fx) + px(wx + 1, wy + 1, k) * fx) * fy;
+                    buf[o + k] = v.round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+}
+
+impl Petals {
+    /// 画面の中に同時に出ている写しの枚数の平均（ループを 0.1 秒ごとに見て、中心が画面の中にあり見えているものを数える。GDR-ANIM-025）
+    pub fn on_screen(&self) -> f64 {
+        let n = (self.period / 0.1).round().max(1.0) as usize;
+        let (fw, fh) = (self.fw as f64, self.fh as f64);
+        let seen: usize = (0..n)
+            .map(|k| {
+                let t = k as f64 * self.period / n as f64;
+                self.petals.iter().filter(|p| pose(p, t, self.period, self.u).is_some_and(|q| q.5 > 0.0 && (0.0..fw).contains(&q.0) && (0.0..fh).contains(&q.1))).count()
+            })
+            .sum();
+        seen as f64 / n as f64
+    }
 }
 
 /// 花びらの組（sakura・petals・leaves）を作る（種ごとに、ふだん・突風・上の外から）
 pub fn petals(c: &Ctx) -> Petals {
+    petals_slide(c, (0.0, 0.0))
+}
+
+/// 花びらの組。vel が 0 でなければ絵が流れ（カメラの速さ。画素毎秒）、写しは飛び立つ時刻の絵の上の位置から出る（GDR-ANIM-026）
+pub fn petals_slide(c: &Ctx, vel: (f64, f64)) -> Petals {
     let st = match c.name {
         "leaves" => &LEAVES,
         _ => &SAKURA,
@@ -162,6 +232,8 @@ pub fn petals(c: &Ctx) -> Petals {
             }
         }
         for t0 in times {
+            // 絵が流れるときは、飛び立つ時刻に画面の真ん中にいちばん近い写しの位置から
+            let (x, y) = if vel == (0.0, 0.0) { (x, y) } else { (pl.ox + nearest_copy(x - pl.ox, pl.iw, vel.0 * t0), pl.oy + nearest_copy(y - pl.oy, pl.ih, vel.1 * t0)) };
             let gust = gusts.iter().any(|&tg| (t0 - tg).rem_euclid(period) < window);
             let k = if gust { 1.6 } else { 1.0 };
             let pr = (size * (st.size.0 + st.size.1 * r.f())).clamp(st.clamp.0 * u, st.clamp.1 * u);
@@ -230,7 +302,12 @@ pub fn petals(c: &Ctx) -> Petals {
         q.vy = (60.0 + 160.0 * r.f()) * u;
         out.push(q);
     }
-    Petals { petals: out, period, u, fw: pl.fw, fh: pl.fh, seeds: seeds.len() }
+    let slide = (vel != (0.0, 0.0)).then(|| {
+        let (ox, oy) = (pl.ox.round() as usize, pl.oy.round() as usize);
+        let img = (0..pl.ih).flat_map(|y| (0..pl.iw * 3).map(move |i| (y, i))).map(|(y, i)| c.base[((y + oy) * pl.fw) * 3 + ox * 3 + i]).collect();
+        Slide { img, ox, oy, iw: pl.iw, ih: pl.ih, vel }
+    });
+    Petals { petals: out, period, u, fw: pl.fw, fh: pl.fh, seeds: seeds.len(), slide }
 }
 
 /// 時刻 t の花びらの位置・大きさ・向き・濃さ（見えなければ None）
@@ -265,6 +342,9 @@ fn pose(p: &Petal, t: f64, period: f64, u: f64) -> Option<(f64, f64, f64, f64, f
 
 impl Fx for Petals {
     fn draw(&self, buf: &mut [u8], t: f64) {
+        if let Some(sl) = &self.slide {
+            sl.draw(buf, self.fw, t);
+        }
         for p in &self.petals {
             if let Some(q) = pose(p, t, self.period, self.u) {
                 draw::ellipse(buf, self.fw, self.fh, q, p.col);
@@ -272,7 +352,7 @@ impl Fx for Petals {
         }
     }
     fn note(&self) -> String {
-        format!("写しにする図形 {}・舞う写し {}", self.seeds, self.petals.len())
+        format!("写しにする図形 {}・舞う写し {}・同時に平均 {:.0} 枚", self.seeds, self.petals.len(), self.on_screen())
     }
 }
 

@@ -65,11 +65,12 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
                     光る: 光の色 ／ 紙吹雪・蝶: 紙と羽の色（既定は写真から取る）
       --effect-wind 度  風の向き（0 右へ・90 上へ・180 左へ・270 下へ。既定は種類ごと。sakura 180）
       --effect-amount 倍率  量（0.1〜5。既定 1）
+      --effect-count 枚数  量を「画面の中に同時に出ている枚数の平均」で（1〜10000。sakura・petals・leaves。--effect-amount とは一緒に使えない）
       --effect-len 秒  長さ（10〜60。既定 15。頭と終わりがつながる。崩す族は一度きり）。散り方は --seed で変わる
       --effect-dim 割合  背景を暗くする（0〜1。既定 0。光る族を明るい写真で見せるとき）
       --effect-alpha  エフェクトだけを透明付きの動画で（--effect は .mov。ProRes 4444。写真は入れない。編集ソフトで写真と重ねる。散る・降る・光る族と砂。砂は崩れた所が透明）
       --effect-slide 向き[,速さ]|none  砂で絵が流れる向き（度。0 右へ・90 上へ・180 左へ・270 下へ）と速さ（絵の幅の割合毎秒。0〜0.5。既定 180,0.09。
-                    none で流れない。sand・sand-away。砂の粒は、--effect-wind を付けなければ流れの向きへ飛ぶ）
+                    none で流れない。sand・sand-away・sakura・petals・leaves（花びらの組はループがつながるよう速さを丸める）。砂の粒は、--effect-wind を付けなければ流れの向きへ飛ぶ）
       --effect-at X,Y  竜巻の足元（元の絵の座標。tornado・tornado-away・tornado-build。崩す族の既定は下の端の真ん中）
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。既定 ellipse）
       --colors N     絵から N 色（2〜64）を選び、図形の色をその中から選ぶ
@@ -145,6 +146,8 @@ struct Opt {
     effect_at: Option<(f64, f64)>,
     /// エフェクトだけを透明付きの .mov で（GDR-ANIM-021）
     effect_alpha: bool,
+    /// 花びらの組の量を「画面に同時に出ている枚数の平均」で（GDR-ANIM-025）
+    effect_count: Option<usize>,
     /// 砂で絵が流れる向き（度）と速さ（絵の幅の割合毎秒）。none は (0, 0)（GDR-ANIM-023）
     effect_slide: Option<(f64, f64)>,
     paper: Option<([f64; 3], [f64; 3])>,
@@ -334,6 +337,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         effect_at: None,
         effect_alpha: false,
         effect_slide: None,
+        effect_count: None,
         paper: None,
         morph: None,
         to: None,
@@ -416,6 +420,10 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "--effect-amount" => o.effect_amount = Some(num(&a, it.next())?),
             "--effect-len" => o.effect_len = Some(num(&a, it.next())?),
             "--effect-dim" => o.effect_dim = Some(num(&a, it.next())?),
+            "--effect-count" => {
+                let v = it.next().ok_or("--effect-count に値がありません")?;
+                o.effect_count = Some(v.trim().parse::<usize>().ok().filter(|n| (1..=10000).contains(n)).ok_or(format!("--effect-count は 1〜10000 の整数（画面の中に同時に出ている枚数の平均）です: {v}"))?);
+            }
             "--effect-slide" => {
                 let v = it.next().ok_or("--effect-slide に値がありません")?;
                 let bad = || format!("--effect-slide は 向き（度）[,速さ（絵の幅の割合毎秒。0〜0.5）] か none です: {v}");
@@ -669,8 +677,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         return Err(format!("--parts の --aspect は 9:16（縦長 720×1280。既定）か 16:9（横長 1280×720）です: {}:{}", a.0, a.1));
     }
     // エフェクト（GDR-ANIM-017）
-    if (o.effect_type.is_some() || o.effect_region.is_some() || o.effect_color.is_some() || o.effect_wind.is_some() || o.effect_amount.is_some() || o.effect_len.is_some() || o.effect_dim.is_some() || o.effect_at.is_some() || o.effect_alpha || o.effect_slide.is_some()) && o.effect.is_none() {
-        return Err("--effect-type・--effect-region・--effect-color・--effect-wind・--effect-amount・--effect-len・--effect-dim・--effect-at・--effect-alpha・--effect-slide は --effect と一緒に使います".into());
+    if (o.effect_type.is_some() || o.effect_region.is_some() || o.effect_color.is_some() || o.effect_wind.is_some() || o.effect_amount.is_some() || o.effect_len.is_some() || o.effect_dim.is_some() || o.effect_at.is_some() || o.effect_alpha || o.effect_slide.is_some() || o.effect_count.is_some()) && o.effect.is_none() {
+        return Err("--effect-type・--effect-region・--effect-color・--effect-wind・--effect-amount・--effect-len・--effect-dim・--effect-at・--effect-alpha・--effect-slide・--effect-count は --effect と一緒に使います".into());
     }
     if let Some(c) = &o.effect {
         let ext = if o.effect_alpha { ".mov" } else { ".mp4" };
@@ -700,8 +708,14 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         if o.effect_at.is_some() && !effect::uses_at(name) {
             return Err(format!("{name} は --effect-at を使いません（竜巻の足元。tornado・tornado-away・tornado-build）"));
         }
-        if o.effect_slide.is_some() && !name.starts_with("sand") {
-            return Err(format!("{name} は --effect-slide を使いません（絵が流れる。sand・sand-away）"));
+        if o.effect_count.is_some() && !matches!(name, "sakura" | "petals" | "leaves") {
+            return Err(format!("{name} は --effect-count を使いません（枚数で指定できるのは sakura・petals・leaves。ほかは --effect-amount）"));
+        }
+        if o.effect_count.is_some() && o.effect_amount.is_some() {
+            return Err("--effect-count と --effect-amount は一緒に使えません（枚数か倍率のどちらか）".into());
+        }
+        if o.effect_slide.is_some() && !name.starts_with("sand") && !matches!(name, "sakura" | "petals" | "leaves") {
+            return Err(format!("{name} は --effect-slide を使いません（絵が流れる。sand・sand-away・sakura・petals・leaves）"));
         }
         if o.effect_dim.is_some_and(|v| !(0.0..=1.0).contains(&v)) {
             return Err("--effect-dim は 0〜1 です".into());
@@ -1530,7 +1544,35 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
         None => effect::default_colors(name),
     };
     let at = o.effect_at.map(|(x, y)| (pl.ox + x * iw as f64 / work.ow as f64, pl.oy + y * ih as f64 / work.oh as f64));
-    let fx = effect::build(&effect::Ctx { name, seeds: &seeds, pl, o: opts.clone(), region, colors: colors.clone(), base: &base, at });
+    // 絵が流れる（花びらの組。GDR-ANIM-026）: ループがつながるよう速さを丸める
+    let vel = match o.effect_slide {
+        Some((d, sp)) if sp > 0.0 => effect::loop_slide(d, sp * iw as f64, iw, ih, opts.frames().1),
+        _ => (0.0, 0.0),
+    };
+    // 枚数で指定（GDR-ANIM-025）: 倍率 1 で数えた同時の枚数から倍率を決め、丸めのずれを 1 度直す
+    let mut opts = opts;
+    if let Some(nc) = o.effect_count {
+        // 作って数え、合うまで倍率を直す（2% 以内か 12 回まで）。0 枚なら倍率を 4 倍にして作り直す。倍率は 0.1〜5 の外でもよい
+        let mut best = (f64::INFINITY, opts.amount);
+        for _ in 0..12 {
+            let c = effect::on_screen(&effect::Ctx { name, seeds: &seeds, pl, o: opts.clone(), region: region.clone(), colors: colors.clone(), base: &base, at }, vel);
+            if c <= 0.0 {
+                opts.amount *= 4.0;
+                continue;
+            }
+            let err = (c - nc as f64).abs() / nc as f64;
+            if err < best.0 {
+                best = (err, opts.amount);
+            }
+            if err <= 0.02 {
+                break;
+            }
+            opts.amount *= nc as f64 / c;
+        }
+        opts.amount = best.1;
+    }
+    let ctx = effect::Ctx { name, seeds: &seeds, pl, o: opts.clone(), region, colors: colors.clone(), base: &base, at };
+    let fx = if vel != (0.0, 0.0) { effect::build_slide(&ctx, vel) } else { effect::build(&ctx) };
     let mut unused = Vec::new();
     if o.effect_wind.is_some() && inf.wind.is_none() {
         unused.push("--effect-wind");
@@ -1541,7 +1583,12 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
     let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
     let cols = if matches!(name, "confetti" | "butterflies") && o.effect_color.is_none() { format!("・写真から取った色 {}", palette::label(&colors)) } else { String::new() };
     let picked = if inf.family == effect::Family::Scatter { format!("（{cond}）") } else { String::new() };
-    say!("エフェクト {name}（{}）: {}{picked}{cols}{extra}", inf.ja, fx.note());
+    let mut cnt = o.effect_count.map_or(String::new(), |n| format!("（--effect-count {n}。倍率 {:.3}）", opts.amount));
+    if vel != (0.0, 0.0) {
+        let (sp, dir) = (vel.0.hypot(vel.1), (vel.1).atan2(-vel.0).to_degrees().rem_euclid(360.0));
+        cnt += &format!("・絵が流れる（ループがつながるよう {:.0} 度・絵の幅の {:.3}/秒 に丸めた）", dir, sp / iw as f64);
+    }
+    say!("エフェクト {name}（{}）: {}{cnt}{picked}{cols}{extra}", inf.ja, fx.note());
     if o.effect_alpha {
         effect::write_alpha(&pl, fx.as_ref(), &opts, o.threads, movie::open_alpha(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
         say!("→ {mp4}（エフェクト {name}。{:.1} 秒のループ・{}×{}・透明。写真なし・ProRes 4444。絵は左上 ({}, {}) に {}×{}）", opts.frames().1, scr.fw, scr.fh, scr.ox, scr.oy, iw, ih);
@@ -1902,11 +1949,18 @@ mod tests {
         assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type sand").is_ok());
         assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type sand-away --effect-slide none").is_ok());
         assert!(args("a b.svg --effect-alpha").is_err());
+        // 枚数（GDR-ANIM-025）
+        assert_eq!(args("a b.svg --effect e.mp4 --effect-type leaves --effect-count 200").unwrap().effect_count, Some(200));
+        assert!(args("a b.svg --effect e.mp4 --effect-type leaves --effect-count 0").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type leaves --effect-count 10001").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type snow --effect-count 100").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type leaves --effect-count 100 --effect-amount 2").is_err());
         // 砂の流れ（GDR-ANIM-023）
         assert_eq!(args("a b.svg --effect e.mp4 --effect-type sand --effect-slide none").unwrap().effect_slide, Some((0.0, 0.0)));
         assert_eq!(args("a b.svg --effect e.mp4 --effect-type sand --effect-slide 270").unwrap().effect_slide, Some((270.0, SLIDE_SPEED)));
         assert_eq!(args("a b.svg --effect e.mp4 --effect-type sand-away --effect-slide 45,0.2").unwrap().effect_slide, Some((45.0, 0.2)));
         assert!(args("a b.svg --effect e.mp4 --effect-type snow --effect-slide 180").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type petals --effect-slide 180").is_ok());
         assert!(args("a b.svg --effect e.mp4 --effect-type sand --effect-slide 180,0.8").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type sand --effect-slide left").is_err());
         assert!(args("a b.svg --effect b.svg").is_err());
