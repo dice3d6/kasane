@@ -160,7 +160,33 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "decay", ty: Ty::Num(0.01, 3.0, 0.5), help: "面積 1% の図形の響きの長さ（秒。60 dB 下がるまで）" },
     Spec { name: "decay-size", ty: Ty::Num(0.0, 1.0, 0.3), help: "大きさが響きの長さに効く強さ" },
     Spec { name: "pan", ty: Ty::Num(0.0, 1.0, 0.7), help: "横の位置で左右に振る幅" },
+    Spec { name: "click", ty: Ty::Text(""), help: "叩いた瞬間の接触音の大きさ（0〜1。数か land=値,big=値。既定 0）" },
+    Spec { name: "damp", ty: Ty::Text(""), help: "響きの長さに掛ける倍率（0.1〜2。数か land=値,big=値。既定 1）" },
+    Spec { name: "octave", ty: Ty::Text(""), help: "基音をオクターブで上げ下げ（−2〜2 の整数。数か land=値,big=値。既定 0）" },
 ];
+
+/// land・big ごとの値: 空なら既定、数 1 つなら両方、`land=値,big=値` なら種類ごと
+fn kind_vals(v: &str, def: f64, lo: f64, hi: f64, opt: &str) -> Result<[f64; 2], String> {
+    let mut d = [def; 2];
+    let v = v.trim();
+    if v.is_empty() {
+        return Ok(d);
+    }
+    let rng = |x: f64, s: &str| if (lo..=hi).contains(&x) { Ok(x) } else { Err(format!("{opt} の値は {lo}〜{hi} です: {s}")) };
+    if let Ok(x) = v.parse::<f64>() {
+        return Ok([rng(x, v)?; 2]);
+    }
+    for part in v.split(',') {
+        let (k, x) = part.split_once('=').ok_or_else(|| format!("{opt} は 数 か land=値,big=値 です: {part}"))?;
+        let i = match k.trim() {
+            "land" => 0,
+            "big" => 1,
+            _ => return Err(format!("{opt} の種類は land・big です: {k}")),
+        };
+        d[i] = rng(x.trim().parse().map_err(|_| format!("{opt} の値が読めません: {part}"))?, part)?;
+    }
+    Ok(d)
+}
 
 /// 音の作り方の値（`--parts-se-synth-*`）
 #[derive(Clone, Debug, PartialEq)]
@@ -180,6 +206,10 @@ pub struct SynthCfg {
     pub decay: f64,
     pub decay_size: f64,
     pub pan: f64,
+    /// land・big ごとの、接触音の大きさ・響きの倍率・オクターブ（[land, big]）
+    pub click: [f64; 2],
+    pub damp: [f64; 2],
+    pub octave: [f64; 2],
 }
 
 impl SynthCfg {
@@ -203,6 +233,15 @@ impl SynthCfg {
             decay: s.num("decay"),
             decay_size: s.num("decay-size"),
             pan: s.num("pan"),
+            click: kind_vals(s.str("click"), 0.0, 0.0, 1.0, "--parts-se-synth-click")?,
+            damp: kind_vals(s.str("damp"), 1.0, 0.1, 2.0, "--parts-se-synth-damp")?,
+            octave: {
+                let o = kind_vals(s.str("octave"), 0.0, -2.0, 2.0, "--parts-se-synth-octave")?;
+                if o.iter().any(|x| x.fract() != 0.0) {
+                    return Err("--parts-se-synth-octave は整数です".into());
+                }
+                o
+            },
         })
     }
 }
@@ -241,17 +280,20 @@ pub fn t60(t: &Tap, c: &SynthCfg) -> f64 {
     (c.decay * t.area_pct.max(1e-9).powf(c.decay_size) * (0.6 + 0.8 * s * c.sat)).clamp(0.02, 3.0)
 }
 
-/// 図形 1 つの音を作る（ch の数ぶん交互の f32。振幅は 1 を超えない。音量は呼ぶ側で掛ける）
-pub fn voice(t: &Tap, c: &SynthCfg, rate: u32, ch: usize) -> Vec<f32> {
+/// 図形 1 つの音を作る（ch の数ぶん交互の f32。振幅は 1 を超えない。音量は呼ぶ側で掛ける）。kind は 0 land・1 big
+pub fn voice(t: &Tap, c: &SynthCfg, kind: usize, rate: u32, ch: usize) -> Vec<f32> {
     let r = ratios(capped(t.form, c), c.split, c.modes);
+    let k = kind.min(1);
     let (f0, _) = pitch(t, c);
+    let f0 = f0 * 2f64.powf(c.octave[k]);
+    let click = c.click[k];
     let (l, _) = lum_sat(t.color);
     let p = (2.2 - 1.4 * l * c.bright).max(0.0);
     let nyq = rate as f64 / 2.0;
     // 鳴らす振動（標本化の半分より下）と大きさ（和を 1 にそろえる）
     let parts: Vec<(f64, f64)> = r.iter().filter(|x| f0 * x.0 < nyq).map(|&(ri, w, i)| (ri, w * (1.0 / i as f64).powf(p))).collect();
     let norm: f64 = parts.iter().map(|x| x.1).sum::<f64>().max(1e-12);
-    let t1 = t60(t, c);
+    let t1 = (t60(t, c) * c.damp[k]).clamp(0.02, 3.0);
     let n = ((t1 * rate as f64).round() as usize).max(1);
     let att = 0.002 * rate as f64;
     let x = t.x.clamp(0.0, 1.0);
@@ -266,6 +308,13 @@ pub fn voice(t: &Tap, c: &SynthCfg, rate: u32, ch: usize) -> Vec<f32> {
             s += a * (2.0 * PI * f0 * ri * tt).sin() * (-6.907_755 * tt / ti).exp();
         }
         s *= (k as f64 / att).min(1.0) / norm;
+        // 叩いた瞬間の接触音: 短い雑音（決まった並び）を高い所に寄せ、1.5 ミリ秒で消す
+        if click > 0.0 && tt < 0.012 {
+            let nz = |j: usize| (((j as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 33) % 2001) as f64 / 1000.0 - 1.0;
+            s = s * (1.0 - 0.5 * click) + 0.5 * click * (nz(k) - nz(k.saturating_sub(1))) * 0.5 * (-tt / 0.0015).exp();
+        } else {
+            s *= 1.0 - 0.5 * click;
+        }
         for (o, g) in v.iter_mut().zip(&gains) {
             *o = (s * g) as f32;
         }
@@ -343,12 +392,12 @@ mod tests {
         c1.modes = 1;
         c1.decay = 3.0;
         let tp = tap(1.0, [40.0; 3], 0.5);
-        let v = voice(&tp, &c1, 48000, 1);
+        let v = voice(&tp, &c1, 0, 48000, 1);
         let f0 = pitch(&tp, &c1).0;
         let zc = v[..24000.min(v.len())].windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count() as f64 * 48000.0 / 24000.0_f64.min(v.len() as f64);
         assert!((zc - f0).abs() < 3.0, "{zc} {f0}");
         // 彩度で長く・大きいほど低い（折り返す前）・T₁ の上限と下限
-        assert!(voice(&tap(1.0, [255.0, 0.0, 0.0], 0.5), &c, 48000, 1).len() > voice(&tap(1.0, [128.0; 3], 0.5), &c, 48000, 1).len());
+        assert!(voice(&tap(1.0, [255.0, 0.0, 0.0], 0.5), &c, 0, 48000, 1).len() > voice(&tap(1.0, [128.0; 3], 0.5), &c, 0, 48000, 1).len());
         assert!(fundamental(4.0, 330.0, 0.5) < fundamental(0.25, 330.0, 0.5));
         assert_eq!(t60(&tap(0.001, [128.0; 3], 0.5), &c), 0.02f64.max(t60(&tap(0.001, [128.0; 3], 0.5), &c)));
         let mut cx = c.clone();
@@ -357,21 +406,33 @@ mod tests {
         assert_eq!(t60(&tap(154.0, [255.0, 0.0, 0.0], 0.5), &cx), 3.0);
         // 振幅は 1 を超えない（明るい色・暗い色）・モノラル・中心が絵の外
         for col in [[255.0; 3], [0.0; 3], [255.0, 0.0, 0.0]] {
-            assert!(voice(&tap(0.02, col, 0.5), &c, 48000, 2).iter().all(|x| x.abs() <= 1.0));
+            assert!(voice(&tap(0.02, col, 0.5), &c, 0, 48000, 2).iter().all(|x| x.abs() <= 1.0));
         }
-        assert!(!voice(&tap(0.02, [90.0; 3], -0.3), &c, 48000, 1).is_empty());
+        assert!(!voice(&tap(0.02, [90.0; 3], -0.3), &c, 0, 48000, 1).is_empty());
         // 左右: 左の図形は左が大きい
-        let l = voice(&tap(1.0, [128.0; 3], 0.0), &c, 48000, 2);
+        let l = voice(&tap(1.0, [128.0; 3], 0.0), &c, 0, 48000, 2);
         let en = |k: usize| l.iter().skip(k).step_by(2).map(|x| (x * x) as f64).sum::<f64>();
         assert!(en(0) > en(1) * 2.0);
         // 明るい色ほど高い振動の割合が大きい（零交差が多い）
         let zcount = |v: &[f32]| v.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
-        let dark = voice(&tap(1.0, [20.0, 20.0, 20.0], 0.5), &c, 48000, 1);
-        let bright = voice(&tap(1.0, [240.0, 240.0, 240.0], 0.5), &c, 48000, 1);
+        let dark = voice(&tap(1.0, [20.0, 20.0, 20.0], 0.5), &c, 0, 48000, 1);
+        let bright = voice(&tap(1.0, [240.0, 240.0, 240.0], 0.5), &c, 0, 48000, 1);
         let k = dark.len().min(bright.len()).min(4800);
         assert!(zcount(&bright[..k]) >= zcount(&dark[..k]));
         // 同じ引数で同じ音
-        assert_eq!(voice(&tap(0.3, [10.0, 200.0, 90.0], 0.3), &c, 48000, 2), voice(&tap(0.3, [10.0, 200.0, 90.0], 0.3), &c, 48000, 2));
+        assert_eq!(voice(&tap(0.3, [10.0, 200.0, 90.0], 0.3), &c, 0, 48000, 2), voice(&tap(0.3, [10.0, 200.0, 90.0], 0.3), &c, 0, 48000, 2));
+        // 接触音・響きの倍率・オクターブ（大物だけに効かせる）
+        let mut cb = c.clone();
+        cb.click = [0.0, 0.8];
+        cb.damp = [1.0, 0.3];
+        cb.octave = [0.0, 1.0];
+        let tb = tap(2.0, [40.0; 3], 0.5);
+        assert_eq!(voice(&tb, &cb, 0, 48000, 1), voice(&tb, &c, 0, 48000, 1));
+        let vb = voice(&tb, &cb, 1, 48000, 1);
+        assert!(vb.len() < voice(&tb, &c, 1, 48000, 1).len() && vb.iter().all(|x| x.abs() <= 1.0));
+        assert_eq!(kind_vals("big=0.5", 0.0, 0.0, 1.0, "x").unwrap(), [0.0, 0.5]);
+        assert_eq!(kind_vals("0.3", 0.0, 0.0, 1.0, "x").unwrap(), [0.3, 0.3]);
+        assert!(kind_vals("box=0.3", 0.0, 0.0, 1.0, "x").is_err());
         // high < 2 low は誤り
         let mut s = Set::new(PREFIX, SPECS);
         let mut it = ["600".to_string()].into_iter();

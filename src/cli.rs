@@ -1346,7 +1346,7 @@ fn audio_fn<'a>(o: &'a Opt, q: &'a [parts::Cue], shapes: &'a [Shape], w: usize, 
                         hi = hi.max(f0);
                         folded += fo as usize;
                         made += 1;
-                        voices[i] = Some(synth::voice(&t, &sc, fmt.rate, fmt.ch));
+                        voices[i] = Some(synth::voice(&t, &sc, c.kind as usize, fmt.rate, fmt.ch));
                     }
                 }
                 say!("はまる音を図形から {made} 個作りました（基音 {lo:.0}〜{hi:.0} Hz・範囲へ折り返した {folded} 個。GDR-IO-020）");
