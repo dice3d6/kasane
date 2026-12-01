@@ -190,6 +190,20 @@
         <p class="meta">15 秒・竜巻で崩れるの逆再生。竜巻が図形を吐き出して絵を組み上げ、最後に写真になる。<code>--effect-at</code> で竜巻の足元を選ぶ</p></div>
     </div>
     <div class="card wide">
+      <video src="in_00/effect_sand.mp4" controls muted playsinline preload="metadata"></video>
+      <div class="body"><h3>エフェクト・砂になって描いた絵へ（<code>--effect-type sand</code>）</h3>
+        <pre>kasane in_00.jpg in_00/effect.svg --style sketch \
+  --effect in_00/effect_sand.mp4 --effect-type sand</pre>
+        <p class="meta">15 秒・1280×966・絵が左へ流れながら、真ん中から写真が砂になって崩れ、縁が光り、下から描いた絵（ここでは線画の作風）が現れる。<code>--effect-slide 向き,速さ</code> で流れる向きを選べ（<code>none</code> で止める）、砂の舞う向きは流れに合わせて決まる。<code>--effect-at</code> で崩れの始まり、<code>--effect-color</code> で縁の色</p></div>
+    </div>
+    <div class="card wide">
+      <video src="in_00/effect_sand-away.mp4" controls muted playsinline preload="metadata"></video>
+      <div class="body"><h3>エフェクト・砂になって消える（<code>--effect-type sand-away</code>）</h3>
+        <pre>kasane in_00.jpg in_00/effect.svg -q low \
+  --effect in_00/effect_sand-away.mp4 --effect-type sand-away --effect-slide 45,0.12</pre>
+        <p class="meta">15 秒・絵が右上へ流れながら砂になって崩れ、暗い地が残る（地の色は <code>--effect-color</code> で変えられる）。砂の粒は流れの向きへ飛ぶ</p></div>
+    </div>
+    <div class="card wide">
       <video src="in_00/effect_snow_alpha.mp4" controls muted playsinline preload="metadata" loop></video>
       <div class="body"><h3>エフェクト・透明な雪（<code>--effect-alpha</code>）</h3>
         <pre>kasane in_00.jpg in_00/effect.svg -q low \

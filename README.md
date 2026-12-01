@@ -213,6 +213,7 @@ kasane in.png out.svg -q low --effect petals.mp4 --effect-type petals --effect-c
 kasane in.png out.svg -q low --effect aurora.mp4 --effect-type aurora --effect-dim 0.6
 kasane in.png out.svg -q low --effect away.mp4 --effect-type tornado-away --effect-at 300,700
 kasane in.png out.svg -q low --effect snow.mov --effect-alpha --effect-type snow
+kasane in.png out.svg --style sketch --effect sand.mp4 --effect-type sand --effect-slide 180,0.09
 ```
 
 描いた図形と元の写真から作る動画です（GDR-ANIM-017〜020）。崩す族のほかは、頭と終わりがつながるループです。種類は `--effect-type` で選び（既定 `sakura`）、5 つの族に分かれます。
@@ -223,10 +224,11 @@ kasane in.png out.svg -q low --effect snow.mov --effect-alpha --effect-type snow
 | 降る | `snow` 雪・`rain` 雨・`confetti` 紙吹雪・`sakura-storm` 桜吹雪・`bubbles` シャボン玉 | 画面全体に新しく作る粒 | 使わない（付けると誤り） | 紙吹雪の紙の色だけ |
 | 光る | `fireflies` 蛍・`aurora` オーロラ・`rainbow` 虹・`meteor` 流れ星・`meteor-shower` 流星群・`lightning` 雷・`sparkle` 光の粒・`stars` 星空・`moon` 月・`sun` 太陽・`butterflies` 蝶 | 範囲の中に新しく作る光（蝶・虹は半透明） | 出る所（既定は種類ごと。空のものは絵の上半分） | 光の色（使う種類だけ） |
 | 揺らす | `mirage` 蜃気楼（陽炎）・`ripple` 波紋 | 写真そのものをずらす | 揺らす所（既定は絵の下 1/3・下半分） | 使わない（付けると誤り） |
-| 崩す（一度きり） | `tornado-away` 竜巻で崩れる・`tornado-build` 竜巻が組み上げる | 描いた図形の全部 | 使わない（付けると誤り） | 使わない（付けると誤り） |
+| 崩す（一度きり） | `tornado-away` 竜巻で崩れる・`tornado-build` 竜巻が組み上げる・`sand` 砂になって描いた絵へ・`sand-away` 砂になって消える | 描いた図形の全部（竜巻）・写真と描いた絵（砂） | 使わない（付けると誤り） | 竜巻は使わない（付けると誤り）・砂は縁の光の色（`sand`）か現れる地の色（`sand-away`） |
 
 - **散る族:** 図形の写しが現れて舞い、消えます。`sakura` は淡い桃と白の図形を桜色の花びらに、`petals` は選んだ図形を**その色のまま**花びらにします（花柄の絵の花を散らすなら `--effect-color` に花の色を渡す）。`leaves` は秋の色の図形が大きめの葉になってひらひら落ち、`embers` は火の色の図形から光る粒が立ちのぼります（火の色がなければ画面の下から）。`tornado` は範囲の真ん中に渦を回し、範囲の中の小さな図形を巻き上げます。種は小さい図形（大きさが絵の長い辺の 0.16〜1.35%）だけで、5000 を超えたら間引きます。種がなければ動画は書きません
 - **崩す族:** ループしない一度きりの動画です。`tornado-away` は、写真 → 描いた絵 → 足元に竜巻が立ち、足元に近い細かい図形から順に剥がれて渦に吸い込まれ、昇って消える → 何もないキャンバス、の流れです（部品箱の動画の逆向きの型の竜巻版）。`tornado-build` はその逆再生で、竜巻が図形を吐き出して絵を組み上げ、最後に写真になります。竜巻の足元は `--effect-at X,Y`（元の絵の座標。付けなければ絵の下の端の真ん中）。`tornado`（ループの竜巻）にも `--effect-at` を付けられます。図形をそのまま描き直すので、動画は描く大きさ（長い辺 800 まで）で書きます。風・量・`--effect-dim` は使いません
+- **砂:** `sand` は、絵が流れながら 1 点（`--effect-at X,Y`。既定は絵の真ん中）から写真が砂になって崩れ、縁が橙に光り、下から描いた絵が現れます（`--style sketch` で描くと線画が現れる）。`sand-away` は暗い地が残ります。絵の流れは `--effect-slide 向き[,速さ]`（向きは度で 0 右へ・90 上へ・180 左へ・270 下へ、速さは絵の幅の割合毎秒で 0〜0.5。既定 `180,0.09`。`none` で流れない）で、絵を上下左右に鏡写しで並べてつなぎます。砂の粒は流れの向きへ飛びます（`--effect-wind` で変えられる）。量は粒の数。長い辺 1280 で描きます（GDR-ANIM-023）
 - **色:** `--effect-color rrggbb,…`。散る族は図形の塗りの色（SVG の `fill`）との差が 48 以内のもの。半透明の図形の塗りの色は、写真の見た目より明るい・濃い側に振れます。紙吹雪と蝶の色は、付けなければ写真から取ります（鮮やかな色を多い順に 6 色まで）
 - **風の向き:** `--effect-wind 度`（0 右へ・90 上へ・180 左へ・270 下へ）。既定は種類ごと（桜 180・雪 200・雨 250・流れ星 210 など）。風を使わない種類に付けても誤りにはせず、「使わない指定」と知らせます（量も同じ）
 - **量:** `--effect-amount 倍率`（0.1〜5。既定 1）。**長さ:** `--effect-len 秒`（10〜60。既定 15）。散り方は `--seed` で変わります（描く図形も少し変わります）
