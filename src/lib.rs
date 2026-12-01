@@ -4,6 +4,7 @@
 //! 精度を段階で選べ（GDR-CLI-001）、制作の過程を MP4 の動画に書ける（GDR-IO-003）。クイズの演出の動画も書ける（GDR-IO-005）。エフェクトの動画（GDR-ANIM-017）も書ける。
 
 mod anim;
+mod audio;
 mod bmp;
 mod camera;
 mod cli;
