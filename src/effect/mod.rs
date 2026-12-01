@@ -4,6 +4,7 @@
 
 mod fall;
 mod light;
+mod sand;
 mod scatter;
 mod sweep;
 mod warp;
@@ -13,6 +14,17 @@ use crate::geom::Geom;
 use crate::movie::{Open, Sink};
 
 pub use scatter::{leaf_color, sakura_color, vivid_color};
+pub use sand::Sand;
+
+/// 図形を原点から k 倍する（砂で描いた絵を大きく描き直す。GDR-ANIM-023）
+pub fn scaled(s: &Shape, k: f64) -> Shape {
+    let e = match s.e {
+        Geom::Ellipse(e) => Geom::Ellipse(crate::geom::Ellipse { x: e.x * k, y: e.y * k, rx: e.rx * k, ry: e.ry * k, a: e.a }),
+        Geom::Rect(e) => Geom::Rect(crate::geom::Ellipse { x: e.x * k, y: e.y * k, rx: e.rx * k, ry: e.ry * k, a: e.a }),
+        Geom::Tri(p) => Geom::Tri(p.map(|(x, y)| (x * k, y * k))),
+    };
+    Shape { e, color: s.color, delta: s.delta }
+}
 pub use sweep::{place as sweep_place, Sweep};
 
 /// コマの数（毎秒）
@@ -58,7 +70,7 @@ const ALL: (f64, f64, f64, f64) = (0.0, 0.0, 1.0, 1.0);
 const TOP: (f64, f64, f64, f64) = (0.0, 0.0, 1.0, 0.5);
 
 /// 種類の表（GDR-ANIM-019）
-pub const INFOS: [Info; 25] = [
+pub const INFOS: [Info; 27] = [
     Info { name: "sakura", ja: "桜", family: Family::Scatter, region: true, color: true, wind: Some(180.0), amount: true, rect: ALL },
     Info { name: "petals", ja: "花びら", family: Family::Scatter, region: true, color: true, wind: Some(180.0), amount: true, rect: ALL },
     Info { name: "leaves", ja: "落ち葉", family: Family::Scatter, region: true, color: true, wind: Some(200.0), amount: true, rect: ALL },
@@ -84,11 +96,13 @@ pub const INFOS: [Info; 25] = [
     Info { name: "ripple", ja: "波紋", family: Family::Warp, region: true, color: false, wind: None, amount: true, rect: (0.0, 0.5, 1.0, 1.0) },
     Info { name: "tornado-away", ja: "竜巻で崩れる", family: Family::Sweep, region: false, color: false, wind: None, amount: false, rect: ALL },
     Info { name: "tornado-build", ja: "竜巻が組み上げる", family: Family::Sweep, region: false, color: false, wind: None, amount: false, rect: ALL },
+    Info { name: "sand", ja: "砂になって描いた絵へ", family: Family::Sweep, region: false, color: true, wind: Some(180.0), amount: true, rect: ALL },
+    Info { name: "sand-away", ja: "砂になって消える", family: Family::Sweep, region: false, color: true, wind: Some(180.0), amount: true, rect: ALL },
 ];
 
 /// `--effect-at` を使う種類（竜巻の足元。GDR-ANIM-020）
 pub fn uses_at(name: &str) -> bool {
-    matches!(name, "tornado" | "tornado-away" | "tornado-build")
+    matches!(name, "tornado" | "tornado-away" | "tornado-build" | "sand" | "sand-away")
 }
 
 /// 名前から種類の表の行を引く
@@ -763,7 +777,7 @@ pub(crate) mod tests {
     #[test]
     fn table() {
         // 24 種類・名前は重ならない・降る族と揺らす族は範囲を使わない／揺らす族は色を使わない
-        assert_eq!(INFOS.len(), 25);
+        assert_eq!(INFOS.len(), 27);
         for (i, a) in INFOS.iter().enumerate() {
             assert!(INFOS[i + 1..].iter().all(|b| b.name != a.name));
             assert!(!(a.family == Family::Fall && a.region));
