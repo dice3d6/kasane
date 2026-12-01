@@ -56,7 +56,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "flash", ty: Ty::Num(0.0, 4.0, 1.0), help: "答えの閃光の明るさの倍率" },
     Spec { name: "flash-time", ty: Ty::Num(0.0, 1.0, 0.1), help: "閃光の長さ（秒）" },
     Spec { name: "flash-color", ty: Ty::Color("ffffff"), help: "閃光の色" },
-    Spec { name: "confetti", ty: Ty::Num(0.0, 5.0, 1.0), help: "紙吹雪の量の倍率（0 でなし）" },
+    Spec { name: "confetti", ty: Ty::Num(0.0, 10.0, 3.0), help: "紙吹雪の量（エフェクト confetti の既定の量に掛ける倍率。0 でなし）" },
     Spec { name: "confetti-time", ty: Ty::Num(0.0, 10.0, 4.0), help: "紙吹雪を降らせる長さ（秒。動画の終わりで切れる）" },
     Spec { name: "confetti-fade", ty: Ty::Num(0.0, 3.0, 1.0), help: "紙吹雪が薄れる長さ（秒）" },
     Spec { name: "confetti-colors", ty: Ty::Colors("ff506e,ffc83c,46aaff,78dc6e,c878ff,ff963c"), help: "紙吹雪の色" },

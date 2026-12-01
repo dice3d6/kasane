@@ -313,6 +313,29 @@ fn blit_scaled(buf: &mut [f64], (sw, sh): (usize, usize), o: &Overlay, ow: usize
     }
 }
 
+/// 四角 r の中を、真ん中から倍率 z で寄せる（双一次。正解前の寄り。GDR-ANIM-028）
+fn zoom(buf: &mut [f64], (sw, _): (usize, usize), r: (f64, f64, f64, f64), z: f64) {
+    if z <= 1.0 {
+        return;
+    }
+    let (x0, y0, x1, y1) = (r.0 as usize, r.1 as usize, r.2 as usize, r.3 as usize);
+    let (w, h) = (x1 - x0, y1 - y0);
+    let mut src = vec![0.0; w * h * 3];
+    for y in 0..h {
+        let o = ((y0 + y) * sw + x0) * 3;
+        src[y * w * 3..(y + 1) * w * 3].copy_from_slice(&buf[o..o + w * 3]);
+    }
+    let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
+    for y in 0..h {
+        for x in 0..w {
+            let (u, v) = ((x as f64 + 0.5 - cx) / z + cx - 0.5, (y as f64 + 0.5 - cy) / z + cy - 0.5);
+            let c = crate::movie::bilinear(&src, w, h, u, v);
+            let o = ((y0 + y) * sw + x0 + x) * 3;
+            buf[o..o + 3].copy_from_slice(&c);
+        }
+    }
+}
+
 /// 色相（0〜1）の鮮やかな色（虹色の縁）
 fn rainbow(hh: f64) -> [f64; 3] {
     let h = hh.rem_euclid(1.0) * 6.0;
@@ -975,6 +998,17 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         MeterHide::Reveal => real(p.t_sc, &p.stops, pause),
         MeterHide::Never => f64::INFINITY,
     });
+    // 正解前の溜め（しめの間の止め始め〜答えの始まり）と、紙吹雪（GDR-ANIM-028）
+    let (cs, ce) = (stop_start(p.t_gap), real(p.t_sc, &p.stops, pause));
+    let v_end = total as f64 / FPS;
+    let confetti: Option<Box<dyn crate::effect::Fx>> = hyp.filter(|h| h.confetti > 0.0 && h.confetti_time > 0.0).map(|h| {
+        let pl = crate::effect::Place { ox: 0.0, oy: 0.0, scale: 1.0, fw: sw, fh: sh, iw: sw, ih: sh };
+        let colors = if h.confetti_colors.is_empty() { crate::hype::Hype::from(&crate::hype::defaults()).confetti_colors } else { h.confetti_colors.clone() };
+        let o = crate::effect::Opts { wind: h.confetti_wind, amount: h.confetti, len: 15.0, seed: 0, dim: 0.0 };
+        let region = crate::effect::Region::new(&pl, |_, _| true);
+        crate::effect::build(&crate::effect::Ctx { name: "confetti", seeds: &[], pl, o, region, colors, base: &[], at: None })
+    });
+    let mut cbytes = if confetti.is_some() { vec![0u8; sw * sh * 3] } else { Vec::new() };
     // 写真（評価の大きさ）を絵の場所の大きさに（双一次）
     let (pwi, phi) = (pw as usize, ph as usize);
     let photo: Vec<f64> = (0..pwi * phi * 3)
@@ -1119,6 +1153,19 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                     buf[o..o + 3].copy_from_slice(&PAGE);
                 }
             }
+        }
+        // 正解前の寄り（絵の場所の中。GDR-ANIM-028）
+        if let Some(h) = hyp.filter(|h| h.charge_zoom > 0.0) {
+            let z = if tr < cs {
+                1.0
+            } else if tr < ce {
+                1.0 + h.charge_zoom * ease((tr - cs) / (ce - cs).max(1e-6))
+            } else if h.charge_zoom_back > 0.0 {
+                1.0 + h.charge_zoom * (1.0 - ease((tr - ce) / h.charge_zoom_back))
+            } else {
+                1.0
+            };
+            zoom(&mut buf, dim, clip, z);
         }
         // 揺れ（絵だけ。GDR-ANIM-028）
         let shk = hy.map_or((0.0, 0.0), |h| shake_offset(h, &grp, &land_r, tr, amp0));
@@ -1277,6 +1324,23 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                 }
             }
         }
+        // 正解前の集中線（画面の外から絵の真ん中へ。GDR-ANIM-028）
+        if let Some(h) = hyp.filter(|h| h.charge > 0.0 && h.charge_lines > 0)
+            && tr >= cs
+            && tr < ce + 0.15
+        {
+            let la = (0.35 * h.charge).min(1.0) * ((tr - cs) / 0.3).clamp(0.0, 1.0) * ((ce + 0.15 - tr) / 0.15).clamp(0.0, 1.0);
+            let (pcx, pcy) = (ox + pw / 2.0, oy + ph / 2.0);
+            let (rout, rin0) = ((sw as f64).hypot(sh as f64), 0.5 * pw.hypot(ph) / 2.0);
+            for j in 0..h.charge_lines {
+                let a = 2.0 * PI * (j as f64 + 0.5 * rnd(j, 31)) / h.charge_lines as f64 + 2.0 * PI * h.charge_spin * (tr - cs);
+                let rin = rin0 * (1.0 + 0.5 * rnd(j, 32));
+                let (ca, sa) = (a.cos(), a.sin());
+                let wd = h.charge_width * (0.6 + 0.8 * rnd(j, 33)) * 2.0;
+                let tri = [(pcx + ca * rin, pcy + sa * rin), (pcx + ca * rout - sa * wd, pcy + sa * rout + ca * wd), (pcx + ca * rout + sa * wd, pcy + sa * rout - ca * wd)];
+                fill(&mut buf, dim, &tri, h.charge_color, la, None, 1.0);
+            }
+        }
         // 大きな文字（しめの間・完成形）
         let spans = [(p.t_gap, p.t_sc + 0.5), (p.t_sc + SCATTER * 0.6, p.end + 1.0)];
         for (k, &(a0, a1)) in spans.iter().enumerate() {
@@ -1285,7 +1349,16 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                 && t <= a1
             {
                 let fa = ((t - a0) / 0.25).min((a1 - t) / 0.25).clamp(0.0, 1.0);
-                blit(&mut buf, dim, o, txw, tx, (((by0 + by1) / 2.0) as usize - BH / 2) as f64, fa);
+                let y0 = (((by0 + by1) / 2.0) as usize - BH / 2) as f64;
+                match hyp.filter(|h| k == 0 && h.charge_pulses > 0 && h.charge_pulse_size > 0.0) {
+                    // しめの間の文字が脈打つ（GDR-ANIM-028）
+                    Some(h) => {
+                        let u = ((tr - cs) / (ce - cs).max(1e-6)).clamp(0.0, 1.0);
+                        let kk = 1.0 + h.charge_pulse_size * (PI * h.charge_pulses as f64 * u).sin().powi(2);
+                        blit_scaled(&mut buf, dim, o, txw, tx + txw as f64 / 2.0, y0 + BH as f64 / 2.0, kk, fa);
+                    }
+                    None => blit(&mut buf, dim, o, txw, tx, y0, fa),
+                }
             }
         }
         // 完成形: 写真が絵の場所から画面いっぱいへ広がり、背景はぼかした写真へ移る（GDR-ANIM-011）
@@ -1317,12 +1390,33 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                 }
             }
         }
+        // 答えの閃光（GDR-ANIM-028）
+        if let Some(h) = hyp.filter(|h| h.flash > 0.0 && h.flash_time > 0.0)
+            && (0.0..h.flash_time).contains(&(tr - ce))
+        {
+            rect(&mut buf, dim, 0.0, 0.0, sw as f64, sh as f64, h.flash_color, (0.45 * h.flash).min(1.0) * (1.0 - (tr - ce) / h.flash_time));
+        }
         // 揺れ（画面全体。GDR-ANIM-028）
         if hy.is_some_and(|h| !h.shake_picture) {
             shift(&mut buf, dim, (0.0, 0.0, sw as f64, sh as f64), shk.0, shk.1, PAGE);
         }
         for (o, v) in bytes.iter_mut().zip(&buf) {
             *o = v.round().clamp(0.0, 255.0) as u8;
+        }
+        // 紙吹雪: 答えの始まりから。写しに描いて、出入りの濃さで混ぜる（エフェクトの confetti。GDR-ANIM-028）
+        if let (Some(fx), Some(h)) = (&confetti, hyp) {
+            let fe = tr - ce;
+            if fe >= 0.0 && fe < h.confetti_time {
+                let out = |rest: f64| if h.confetti_fade > 0.0 { (rest / h.confetti_fade).clamp(0.0, 1.0) } else { 1.0 };
+                let ca = (fe / 0.1).clamp(0.0, 1.0) * out(h.confetti_time - fe).min(out(v_end - tr));
+                if ca > 0.0 {
+                    cbytes.copy_from_slice(&bytes);
+                    fx.draw(&mut cbytes, fe);
+                    for (b, c) in bytes.iter_mut().zip(&cbytes) {
+                        *b = (*b as f64 * (1.0 - ca) + *c as f64 * ca).round() as u8;
+                    }
+                }
+            }
         }
         mov.push(&bytes).map_err(|e| format!("部品箱: {e}"))?;
     }
