@@ -609,6 +609,127 @@ pub fn scenes_rev(groups: &[usize], pause: f64, avalanche: bool) -> Vec<Scene> {
     out
 }
 
+/// 合図の種類（GDR-ANIM-029）
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CueKind {
+    Land,
+    Big,
+    Box,
+    Charge,
+    Reveal,
+    Finale,
+}
+
+impl CueKind {
+    pub const ALL: [CueKind; 6] = [CueKind::Land, CueKind::Big, CueKind::Box, CueKind::Charge, CueKind::Reveal, CueKind::Finale];
+    pub fn name(self) -> &'static str {
+        match self {
+            CueKind::Land => "land",
+            CueKind::Big => "big",
+            CueKind::Box => "box",
+            CueKind::Charge => "charge",
+            CueKind::Reveal => "reveal",
+            CueKind::Finale => "finale",
+        }
+    }
+}
+
+/// 合図 1 つ（実際の時刻・種類・強さ）
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cue {
+    pub t: f64,
+    pub kind: CueKind,
+    pub strength: f64,
+}
+
+/// 合図の決め方（`--parts-cues-*`）
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CueCfg {
+    /// 着地を 1 行にまとめる幅（雪崩の前の箱・雪崩の中。秒）
+    pub merge: f64,
+    pub merge_av: f64,
+    /// land の強さが 1 になる個数
+    pub full: f64,
+    /// big にする大きさ（この番号まで。0 で big なし）
+    pub big_to: usize,
+}
+
+/// 合図の表のオプション（GDR-ANIM-029。`--parts-cues ファイル`・`--no-parts-cues` は表の外）
+pub const CUE_PREFIX: &str = "--parts-cues-";
+pub const CUE_SPECS: &[crate::opts::Spec] = &[
+    crate::opts::Spec { name: "merge", ty: crate::opts::Ty::Num(0.0, 1.0, 0.08), help: "雪崩の前の箱で、着地を 1 行にまとめる幅（秒）" },
+    crate::opts::Spec { name: "merge-av", ty: crate::opts::Ty::Num(0.0, 1.0, 0.1), help: "雪崩の中で、着地を 1 行にまとめる幅（秒）" },
+    crate::opts::Spec { name: "full", ty: crate::opts::Ty::Num(1.0, 1000.0, 20.0), help: "land の強さが 1 になる個数" },
+    crate::opts::Spec { name: "big-to", ty: crate::opts::Ty::Num(0.0, 6.0, 2.0), help: "big にする大きさ（1 特大 … 6 超極小。この番号まで。0 で big なし）" },
+    crate::opts::Spec { name: "digits", ty: crate::opts::Ty::Num(1.0, 6.0, 2.0), help: "時刻と強さの小数の桁" },
+];
+
+impl CueCfg {
+    pub fn from(s: &crate::opts::Set) -> CueCfg {
+        CueCfg { merge: s.num("merge"), merge_av: s.num("merge-av"), full: s.num("full"), big_to: s.num("big-to").round() as usize }
+    }
+}
+
+/// 合図の表の文字（見出しの行と、1 行に 1 つ）
+pub fn cue_table(q: &[Cue], digits: usize) -> String {
+    let mut out = String::from("時刻（秒）\t種類\t強さ\n");
+    for c in q {
+        out += &format!("{:.d$}\t{}\t{:.d$}\n", c.t, c.kind.name(), c.strength, d = digits);
+    }
+    out
+}
+
+/// 合図の表（GDR-ANIM-029）。時刻は、その出来事が初めて映るコマの時刻（コマの番号 ÷ 30）。
+/// 図形の位置で雪崩の着地が決まるので、図形を受け取る。逆向きの型には使わない
+pub fn cues(shapes: &[Shape], w: usize, h: usize, pause: f64, avalanche: bool, full_finale: bool, c: &CueCfg) -> Vec<Cue> {
+    let grp = groups(shapes, w, h);
+    let (wf, hf) = (w as f64, h as f64);
+    let diag: Vec<f64> = shapes.iter().map(|s| { let (x, y) = s.e.center(); ((x / wf + y / hf) / 2.0).clamp(0.0, 1.0) }).collect();
+    let p = plan(&grp, avalanche.then_some(&diag[..]));
+    let total = frames(&grp, pause, avalanche);
+    // コマごとの描く時刻（増える一方）。出来事の時刻 x が初めて映るコマ: 描く時刻が x 以上（strict なら x より大きい）
+    let tw: Vec<f64> = (0..total).map(|f| warp(f as f64 / FPS, &p.stops, pause)).collect();
+    let first = |x: f64, strict: bool| -> Option<f64> {
+        let k = tw.partition_point(|&t| if strict { t <= x } else { t < x });
+        (k < total).then(|| k as f64 / FPS)
+    };
+    let mut out = Vec::new();
+    // 着地: land と big を別に、幅の中の着地を 1 行にまとめる
+    let in_av = |g: usize| p.av.as_ref().is_some_and(|av| av.tiers.iter().any(|&(gg, _)| gg == g));
+    for big in [false, true] {
+        let mut ls: Vec<(f64, bool)> = (0..grp.len())
+            .filter(|&i| Hype::upto(grp[i], c.big_to) == big)
+            .filter_map(|i| first(p.launch[i] + p.dur[i], false).map(|t| (t, in_av(grp[i]))))
+            .collect();
+        ls.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut k = 0;
+        while k < ls.len() {
+            let (t0, av) = ls[k];
+            let wd = if av { c.merge_av } else { c.merge };
+            let mut j = k + 1;
+            while j < ls.len() && (ls[j].0 - t0 < wd - 1e-9 || ls[j].0 == t0) {
+                j += 1;
+            }
+            let n = (j - k) as f64;
+            out.push(Cue { t: t0, kind: if big { CueKind::Big } else { CueKind::Land }, strength: if big { 1.0 } else { (n / c.full).min(1.0) } });
+            k = j;
+        }
+    }
+    for g in 0..G {
+        if !p.box_in[g].is_nan() && let Some(t) = first(p.box_in[g], false) {
+            out.push(Cue { t, kind: CueKind::Box, strength: 1.0 });
+        }
+    }
+    let t_full = p.t_sc + SCATTER;
+    for (x, strict, kind) in [(p.t_gap, false, CueKind::Charge), (p.t_sc, false, CueKind::Reveal), (t_full, full_finale, CueKind::Finale)] {
+        if let Some(t) = first(x, strict) {
+            out.push(Cue { t, kind, strength: 1.0 });
+        }
+    }
+    out.sort_by(|a, b| a.t.total_cmp(&b.t).then((a.kind as u8).cmp(&(b.kind as u8))));
+    out
+}
+
 /// 区切りの時刻の表（実際の時刻）
 pub fn scenes(groups: &[usize], pause: f64, avalanche: bool) -> Vec<Scene> {
     let z = vec![0.0; groups.len()];
@@ -1475,6 +1596,48 @@ mod tests {
         }
         assert_eq!(meter_text("完成度 {p}% {n}/{N}", 37, 5, 9), "完成度 37% 5/9");
         assert_eq!(rainbow(0.0), [255.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn cue_table() {
+        use crate::fit::{Ellipse, Shape};
+        // 大きな図形 2 つ（特大）と小さな図形をたくさん。雪崩あり（GDR-ANIM-029）
+        let mut sh = vec![Shape { e: Geom::Ellipse(Ellipse { x: 40.0, y: 40.0, rx: 30.0, ry: 20.0, a: 0.0 }), color: [1.0; 3], delta: 0.0 }; 2];
+        for k in 0..60 {
+            sh.push(Shape { e: Geom::Ellipse(Ellipse { x: 5.0 + k as f64, y: 50.0 + (k % 7) as f64, rx: 0.6, ry: 0.5, a: 0.0 }), color: [1.0; 3], delta: 0.0 });
+        }
+        let c = CueCfg { merge: 0.08, merge_av: 0.1, full: 20.0, big_to: 2 };
+        let q = cues(&sh, 100, 100, PAUSE, true, true, &c);
+        let count = |k: CueKind, q: &[Cue]| q.iter().filter(|x| x.kind == k).count();
+        assert_eq!((count(CueKind::Charge, &q), count(CueKind::Reveal, &q), count(CueKind::Finale, &q)), (1, 1, 1));
+        // 時刻はコマの時刻・増える順・強さは 0〜1
+        assert!(q.iter().all(|x| ((x.t * FPS).round() - x.t * FPS).abs() < 1e-9 && x.strength > 0.0 && x.strength <= 1.0));
+        assert!(q.windows(2).all(|w| w[0].t <= w[1].t));
+        // 区切りの表と同じ時刻（charge はしめの間の始まり・reveal ははじけるの始まり）
+        let grp = groups(&sh, 100, 100);
+        let sc = scenes(&grp, PAUSE, true);
+        let at = |n: &str| sc.iter().find(|x| x.name == n).unwrap().start;
+        let tq = |k: CueKind| q.iter().find(|x| x.kind == k).unwrap().t;
+        assert!((tq(CueKind::Charge) - at("しめの間")).abs() < 1.0 / FPS + 1e-9);
+        assert!((tq(CueKind::Reveal) - at("はじける")).abs() < 1.0 / FPS + 1e-9);
+        // 全画面の finale は止めた後（完成形の場面の始まり + 止める長さ）
+        assert!(tq(CueKind::Finale) >= at("完成形（写真）") + PAUSE - 1e-9);
+        assert!((cues(&sh, 100, 100, PAUSE, true, false, &c).iter().find(|x| x.kind == CueKind::Finale).unwrap().t - at("完成形（写真）")).abs() < 1.0 / FPS + 1e-9);
+        // 着地: 全部で図形の数ぶん（まとめた数の和）。land と big は分かれ、big_to 0 で big なし
+        let n_land = |q: &[Cue], full: f64| q.iter().filter(|x| x.kind == CueKind::Land).map(|x| (x.strength * full).round()).sum::<f64>();
+        let c1 = CueCfg { full: 1000.0, ..c };
+        let q1 = cues(&sh, 100, 100, PAUSE, true, true, &c1);
+        assert_eq!(n_land(&q1, 1000.0) as usize, 60);
+        assert!(count(CueKind::Big, &q1) >= 1);
+        let q0 = cues(&sh, 100, 100, PAUSE, true, true, &CueCfg { big_to: 0, full: 1000.0, ..c });
+        assert_eq!(count(CueKind::Big, &q0), 0);
+        assert_eq!(n_land(&q0, 1000.0) as usize, 62);
+        // 幅を広げると行が減る
+        let wide = cues(&sh, 100, 100, PAUSE, true, true, &CueCfg { merge: 1.0, merge_av: 1.0, ..c });
+        assert!(count(CueKind::Land, &wide) < count(CueKind::Land, &q));
+        // 止める長さを変えると、実際の時刻で後ろへ動く
+        let q2 = cues(&sh, 100, 100, 1.0, true, true, &c);
+        assert!(q2.iter().find(|x| x.kind == CueKind::Reveal).unwrap().t > tq(CueKind::Reveal));
     }
 
     #[test]

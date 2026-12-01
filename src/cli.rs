@@ -146,6 +146,10 @@ struct Opt {
     music_loop: bool,
     music_set: opts::Set,
     audio_set: opts::Set,
+    /// 合図の表（GDR-ANIM-029）: 書き先・書かない・--parts-cues-* の値
+    cues: Option<String>,
+    no_cues: bool,
+    cue_set: opts::Set,
     /// エフェクトの動画（GDR-ANIM-017）: 出力・種類・範囲・色・共通の指定
     effect: Option<String>,
     effect_type: Option<String>,
@@ -347,6 +351,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         music_loop: false,
         music_set: opts::Set::new(audio::MUSIC_PREFIX, audio::MUSIC_SPECS),
         audio_set: opts::Set::new(audio::AUDIO_PREFIX, audio::AUDIO_SPECS),
+        cues: None,
+        no_cues: false,
+        cue_set: opts::Set::new(parts::CUE_PREFIX, parts::CUE_SPECS),
         effect: None,
         effect_type: None,
         effect_region: None,
@@ -436,6 +443,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "--parts-hype" => o.hype = true,
             "--parts-music" => o.music = Some(it.next().ok_or("--parts-music に値がありません")?),
             "--parts-music-loop" => o.music_loop = true,
+            "--parts-cues" => o.cues = Some(it.next().ok_or("--parts-cues に値がありません")?),
+            "--no-parts-cues" => o.no_cues = true,
             "--effect-alpha" => o.effect_alpha = true,
             "--effect" => o.effect = Some(it.next().ok_or("--effect に値がありません")?),
             "--effect-type" => o.effect_type = Some(it.next().ok_or("--effect-type に値がありません")?),
@@ -560,6 +569,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             s if o.hype_set.take(s, &mut it)? => {}
             s if o.music_set.take(s, &mut it)? => {}
             s if o.audio_set.take(s, &mut it)? => {}
+            s if o.cue_set.take(s, &mut it)? => {}
             s if s.starts_with('-') && s.len() > 1 => {
                 let hint = if s.starts_with("--shape") { "（図形の種類は --shape、数は -n / --shapes）" } else { "" };
                 return Err(format!("知らないオプション: {s}{hint}"));
@@ -801,6 +811,18 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     {
         return Err(format!("{k} は --parts-hype と一緒に使います"));
     }
+    // 合図の表（GDR-ANIM-029）
+    if let Some(k) = o.cue_set.given().or(o.cues.as_ref().map(|_| "--parts-cues".into())).or(o.no_cues.then(|| "--no-parts-cues".into()))
+        && o.parts.is_none()
+    {
+        return Err(format!("{k} は --parts と一緒に使います"));
+    }
+    if o.cues.is_some() && o.no_cues {
+        return Err("--parts-cues と --no-parts-cues は一緒に使えません".into());
+    }
+    if o.parts_reverse && (o.cues.is_some() || o.cue_set.given().is_some()) {
+        return Err("逆向きの型（--parts-reverse）は合図の表を書きません（--parts-cues・--parts-cues-* は使えません）".into());
+    }
     // 差し込む曲（GDR-IO-017）
     if o.music.is_some() && o.parts.is_none() {
         return Err("--parts-music は --parts と一緒に使います".into());
@@ -911,8 +933,9 @@ fn quiz_words(v: &str) -> Result<[String; 3], String> {
 fn usage() -> String {
     let music = opts::Set::new(audio::MUSIC_PREFIX, audio::MUSIC_SPECS).usage();
     let au = opts::Set::new(audio::AUDIO_PREFIX, audio::AUDIO_SPECS).usage();
+    let cu = opts::Set::new(parts::CUE_PREFIX, parts::CUE_SPECS).usage();
     format!(
-        "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}",
+        "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}\n部品箱の動画の合図の表（{{名前}}.cues.txt。時刻・種類 land big box charge reveal finale・強さ。GDR-ANIM-029）:\n      --parts-cues ファイル  書き先（既定は動画の名前.cues.txt）\n      --no-parts-cues  書かない\n{cu}",
         hype::defaults().usage()
     )
 }
@@ -1532,6 +1555,13 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         let txt = format!("{}.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4));
         write_file(&txt, &format!("始まり（秒）\t終わり（秒）\t場面\n{table}"))?;
         say!("→ {mp4}（部品箱の動画。{:.1} 秒）・{txt}（区切りの時刻）", scenes.last().map_or(0.0, |s| s.end));
+        // 合図の表（GDR-ANIM-029）。逆向きの型では書かない
+        if !o.parts_reverse && !o.no_cues {
+            let q = parts::cues(&placed, w, h, o.parts_pause, o.parts_avalanche, o.parts_quiz, &parts::CueCfg::from(&o.cue_set));
+            let path = o.cues.clone().unwrap_or_else(|| format!("{}.cues.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4)));
+            write_file(&path, &parts::cue_table(&q, o.cue_set.num("digits").round() as usize))?;
+            say!("→ {path}（合図の表。{} 行）", q.len());
+        }
     }
     if let Some(mp4) = &o.effect {
         write_effect(o, mp4, &work, &placed, &t, avg)?;
@@ -2126,6 +2156,15 @@ mod tests {
         let o = parse_args(&mut it).unwrap();
         assert_eq!(hype::Hype::from(&o.hype_set), d);
         assert!(usage().contains("--parts-hype-confetti-wind"));
+        // 合図の表（GDR-ANIM-029）: --parts が要る・書き先と書かないは一緒に使えない・逆向きでは使えない（--no-parts-cues は通る）
+        assert!(args("a b.svg --parts-cues c.txt").unwrap_err().contains("--parts と一緒"));
+        assert!(args("a b.svg --parts-cues-merge 0.2").unwrap_err().contains("--parts と一緒"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-cues c.txt --no-parts-cues").is_err());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-reverse --parts-cues-full 5").unwrap_err().contains("逆向き"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-reverse --no-parts-cues").is_ok());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-cues-big-to 7").is_err());
+        let cc = |x: &str| parts::CueCfg::from(&args(&format!("a b.svg -n 2000 --parts p.mp4 {x}")).unwrap().cue_set);
+        assert_eq!(cc(""), cc("--parts-cues-merge 0.08 --parts-cues-merge-av 0.1 --parts-cues-full 20 --parts-cues-big-to 2 --parts-cues-digits 2"));
         // 差し込む曲（GDR-IO-017）: --parts が要る・*-* は --parts-music が要る・ループの値はループが要る・抑えの組み合わせ
         let pm = "a b.svg -n 2000 --parts p.mp4";
         assert!(args("a b.svg --parts-music m.wav").unwrap_err().contains("--parts と一緒"));
