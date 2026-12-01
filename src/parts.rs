@@ -3,7 +3,7 @@
 //! 図形は画面の座標の凸多角形（楕円は 24 角形）にして、縁をぼかして塗る（着いた図形も飛んでいる図形も同じ描き方）。
 
 use crate::fit::{Geom, Shape};
-use crate::hype::Hype;
+use crate::hype::{Hype, MeterHide, MeterPos};
 use crate::movie::{Open, Sink};
 use crate::quiz::{self, Item, Overlay};
 use std::f64::consts::PI;
@@ -281,6 +281,93 @@ fn shake_offset(h: &Hype, grp: &[usize], land_r: &[f64], tr: f64, amp0: f64) -> 
     }
     let w = 2.0 * PI * h.shake_freq * e;
     (a * (w + 2.0 * PI * rnd(i, 21)).sin(), a * (1.17 * w + 2.0 * PI * rnd(i, 22)).sin())
+}
+
+/// RGBA の絵を、真ん中 (cx, cy)・倍率 k・濃さ a で重ねる（いちばん近い画素を取る。札。GDR-ANIM-028）
+fn blit_scaled(buf: &mut [f64], (sw, sh): (usize, usize), o: &Overlay, ow: usize, cx: f64, cy: f64, k: f64, a: f64) {
+    let oh = o.px.len() / ow;
+    let (w, h) = (ow as f64 * k, oh as f64 * k);
+    let (x0, y0) = (cx - w / 2.0, cy - h / 2.0);
+    let (xa, ya) = (x0.floor().max(0.0) as usize, y0.floor().max(0.0) as usize);
+    let (xb, yb) = (((x0 + w).ceil().max(0.0) as usize).min(sw), ((y0 + h).ceil().max(0.0) as usize).min(sh));
+    for y in ya..yb {
+        let v = ((y as f64 + 0.5 - y0) / k) as usize;
+        if v >= oh {
+            continue;
+        }
+        for x in xa..xb {
+            let u = ((x as f64 + 0.5 - x0) / k) as usize;
+            if u >= ow {
+                continue;
+            }
+            let p = o.px[v * ow + u];
+            let al = p[3] as f64 / 255.0 * a;
+            if al <= 0.0 {
+                continue;
+            }
+            let i = (y * sw + x) * 3;
+            for c in 0..3 {
+                buf[i + c] = buf[i + c] * (1.0 - al) + p[c] as f64 * al;
+            }
+        }
+    }
+}
+
+/// 色相（0〜1）の鮮やかな色（虹色の縁）
+fn rainbow(hh: f64) -> [f64; 3] {
+    let h = hh.rem_euclid(1.0) * 6.0;
+    let x = 1.0 - (h % 2.0 - 1.0).abs();
+    let (r, g, b) = match h as usize {
+        0 => (1.0, x, 0.0),
+        1 => (x, 1.0, 0.0),
+        2 => (0.0, 1.0, x),
+        3 => (0.0, x, 1.0),
+        4 => (x, 0.0, 1.0),
+        _ => (1.0, 0.0, x),
+    };
+    [r * 255.0, g * 255.0, b * 255.0]
+}
+
+/// 1 字ずつの文字の絵（メーター。数字は同じ幅の枠に置き、桁が揺れない。GDR-ANIM-028）
+struct Glyphs {
+    map: std::collections::HashMap<char, (Overlay, usize)>,
+    h: usize,
+}
+
+impl Glyphs {
+    fn new(chars: impl Iterator<Item = char>, font: f64, rgb: [f64; 3]) -> Result<Glyphs, String> {
+        let h = (font * 1.3).ceil() as usize;
+        let mut map = std::collections::HashMap::new();
+        for c in chars {
+            if map.contains_key(&c) {
+                continue;
+            }
+            let w = (font * if c.is_ascii() { 0.62 } else { 1.0 }).ceil().max(1.0) as usize;
+            let it = [Item::Text { x: w as f64 / 2.0, y: font, size: font, weight: 700, rgb: rgb.map(|v| v as u8), a: 1.0, text: c.to_string() }];
+            let o = if c == ' ' { Overlay { px: vec![[0; 4]; w * h] } } else { quiz::render(&it, w, h)? };
+            map.insert(c, (o, w));
+        }
+        Ok(Glyphs { map, h })
+    }
+
+    fn width(&self, s: &str) -> f64 {
+        s.chars().filter_map(|c| self.map.get(&c)).map(|g| g.1 as f64).sum()
+    }
+
+    fn draw(&self, buf: &mut [f64], dim: (usize, usize), s: &str, x: f64, y: f64, a: f64) {
+        let mut x = x;
+        for c in s.chars() {
+            if let Some((o, w)) = self.map.get(&c) {
+                blit(buf, dim, o, *w, x.round(), y.round(), a);
+                x += *w as f64;
+            }
+        }
+    }
+}
+
+/// メーターの文字: {p} 割合・{n} 着いた数・{N} 全部の数（GDR-ANIM-028）
+fn meter_text(fmt: &str, p: usize, n: usize, nn: usize) -> String {
+    fmt.replace("{p}", &p.to_string()).replace("{n}", &n.to_string()).replace("{N}", &nn.to_string())
 }
 
 /// 動画の材料（評価の大きさ w×h の絵と、置いた順の図形）
@@ -611,13 +698,51 @@ struct Layout {
     by1: f64,
     tx: f64,
     tw: usize,
+    /// 完成度のメーターの帯（左・上・右・下）と、絵に重ねるか（GDR-ANIM-028）
+    meter: Option<(f64, f64, f64, f64)>,
+    meter_over: bool,
 }
 
 /// 横長の絵の枠の最大の幅
 const LAND_PIC_W: f64 = 800.0;
 
 /// 縦長（720×1280）: 絵は上の枠（672×850）、その下にラベルの帯と箱。横長（1280×720）: 絵は左の枠（最大 800×672）、絵の右の残りにラベルの帯と箱
+#[cfg(test)]
 fn layout(iw: usize, ih: usize, landscape: bool, title: bool) -> Layout {
+    layout_m(iw, ih, landscape, title, None)
+}
+
+/// 配置。meter はメーターの場所と帯の高さ（top・bottom は帯を取って箱を縮める。overlay は絵の下の端に重ねる。GDR-ANIM-028）
+fn layout_m(iw: usize, ih: usize, landscape: bool, title: bool, meter: Option<(MeterPos, f64)>) -> Layout {
+    let mut l = layout_base(iw, ih, landscape, title);
+    if let Some((pos, mh)) = meter {
+        let (sw, _) = l.dim;
+        match pos {
+            MeterPos::Top if landscape => {
+                l.meter = Some((l.bx0, 24.0, l.bx1, 24.0 + mh));
+                l.ly = 24.0 + mh + 6.0;
+                l.by0 = l.ly + LH as f64 + 6.0;
+            }
+            MeterPos::Top => {
+                let y0 = l.oy + l.ph + 6.0;
+                l.meter = Some((24.0, y0, sw as f64 - 24.0, y0 + mh));
+                l.ly = y0 + mh + 6.0;
+                l.by0 = l.ly + LH as f64 + 6.0;
+            }
+            MeterPos::Bottom => {
+                l.by1 -= mh + 6.0;
+                l.meter = Some((l.bx0, l.by1 + 6.0, l.bx1, l.by1 + 6.0 + mh));
+            }
+            MeterPos::Overlay => {
+                l.meter = Some((l.ox, l.oy + l.ph - mh, l.ox + l.pw, l.oy + l.ph));
+                l.meter_over = true;
+            }
+        }
+    }
+    l
+}
+
+fn layout_base(iw: usize, ih: usize, landscape: bool, title: bool) -> Layout {
     let (w, h) = (iw as f64, ih as f64);
     if landscape {
         // 絵は左に寄せて最大 800×672、箱は絵の右の残り全部（レビュー A-1）
@@ -628,7 +753,7 @@ fn layout(iw: usize, ih: usize, landscape: bool, title: bool) -> Layout {
         let (ox, oy) = (24.0, (24.0 + (ah - ph) / 2.0).round());
         let (bx0, bx1) = (ox + pw + 24.0, sw as f64 - 24.0);
         let ly = 24.0;
-        Layout { dim: (sw, sh), sc, pw, ph, ox, oy, ly, bx0, by0: ly + LH as f64 + 6.0, bx1, by1: sh as f64 - 24.0, tx: bx0, tw: (bx1 - bx0) as usize }
+        Layout { dim: (sw, sh), sc, pw, ph, ox, oy, ly, bx0, by0: ly + LH as f64 + 6.0, bx1, by1: sh as f64 - 24.0, tx: bx0, tw: (bx1 - bx0) as usize, meter: None, meter_over: false }
     } else {
         // 題があれば、絵の上に題の帯を空けて枠を下げる（GDR-ANIM-015）
         let tb = if title { TITLE_BAND } else { 0.0 };
@@ -636,7 +761,7 @@ fn layout(iw: usize, ih: usize, landscape: bool, title: bool) -> Layout {
         let (pw, ph) = ((w * sc).round(), (h * sc).round());
         let (ox, oy) = (((W as f64 - pw) / 2.0).round(), 28.0 + tb);
         let ly = oy + ph + 10.0;
-        Layout { dim: (W, H), sc, pw, ph, ox, oy, ly, bx0: 24.0, by0: ly + LH as f64 + 6.0, bx1: W as f64 - 24.0, by1: H as f64 - 24.0, tx: 0.0, tw: W }
+        Layout { dim: (W, H), sc, pw, ph, ox, oy, ly, bx0: 24.0, by0: ly + LH as f64 + 6.0, bx1: W as f64 - 24.0, by1: H as f64 - 24.0, tx: 0.0, tw: W, meter: None, meter_over: false }
     }
 }
 
@@ -686,8 +811,8 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     let pause = inp.pause;
     let total = if inp.reverse { frames_rev(&grp, pause, inp.avalanche) } else { frames(&grp, pause, inp.avalanche) };
     let rv = rev(&p);
-    let lay = layout(inp.w, inp.h, inp.landscape, inp.title.is_some());
-    let Layout { dim, sc, pw, ph, ox, oy, ly, bx0, by0, bx1, by1, tx, tw: txw } = lay;
+    let lay = layout_m(inp.w, inp.h, inp.landscape, inp.title.is_some(), inp.hype.as_ref().filter(|h| h.meter).map(|h| (h.meter_pos, h.meter_h)));
+    let Layout { dim, sc, pw, ph, ox, oy, ly, bx0, by0, bx1, by1, tx, tw: txw, meter: meter_box, meter_over } = lay;
     let (sw, sh) = dim;
     let clip = (ox, oy, ox + pw, oy + ph);
     let (tw, th) = (bx1 - bx0 - 16.0, by1 - by0 - 16.0);
@@ -802,6 +927,54 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
             titles.push((quiz::render(&title_items(&s, tw2, th2), tw2, th2)?, x, y, tw2));
         }
     }
+    // メーターの文字と、札の絵（GDR-ANIM-028）
+    let hyp = inp.hype.as_ref();
+    let glyphs = match hyp.filter(|h| h.meter) {
+        Some(h) => {
+            let chars: String = format!("{}{}0123456789", h.meter_pct, h.meter_cnt).replace("{p}", "").replace("{n}", "").replace("{N}", "");
+            Some(Glyphs::new(chars.chars(), h.meter_font, h.meter_text_color)?)
+        }
+        None => None,
+    };
+    let areas: Vec<f64> = inp.shapes.iter().map(|s| area(&polygon(&s.e))).collect();
+    let area_all: f64 = areas.iter().sum::<f64>().max(1e-9);
+    let mut ranks: Vec<Option<(Overlay, usize)>> = Vec::new();
+    if let Some(h) = hyp {
+        for r in &h.rank {
+            ranks.push(if r.is_empty() {
+                None
+            } else {
+                let units: f64 = r.chars().map(|c| if c.is_ascii() { 0.62 } else { 1.0 }).sum();
+                let (rw, rh) = ((units * h.rank_size + 8.0).ceil() as usize, (h.rank_size * 1.35).ceil() as usize);
+                let rgb = h.rank_color.map(|v| v as u8);
+                let it = [
+                    Item::Text { x: rw as f64 / 2.0 + 3.0, y: h.rank_size * 1.05 + 3.0, size: h.rank_size, weight: 700, rgb: [0, 0, 0], a: 0.6, text: r.clone() },
+                    Item::Text { x: rw as f64 / 2.0, y: h.rank_size * 1.05, size: h.rank_size, weight: 700, rgb, a: 1.0, text: r.clone() },
+                ];
+                Some((quiz::render(&it, rw, rh)?, rw))
+            });
+        }
+    }
+    // 札の出来事: 箱が入りきった時（止め始め）か、雪崩の段の始まり（箱・大きさ・実際の時刻）
+    let stop_start = |x: f64| real(x, &p.stops, pause) - if p.stops.iter().any(|&(q, _)| q == x) { pause } else { 0.0 };
+    let mut rank_ev: Vec<(usize, usize, f64)> = Vec::new();
+    if hyp.is_some() {
+        for g in 0..G {
+            if p.members[g].is_empty() || p.box_in[g].is_nan() {
+                continue;
+            }
+            match p.av.as_ref().filter(|av| av.g == g) {
+                Some(av) => rank_ev.extend(av.tiers.iter().map(|&(gg, ws)| (g, gg, stop_start(ws)))),
+                None => rank_ev.push((g, g, stop_start(p.box_in[g] + SLIDE))),
+            }
+        }
+    }
+    // メーターが消える実際の時刻
+    let meter_end = hyp.map_or(f64::INFINITY, |h| match h.meter_hide {
+        MeterHide::Gap => stop_start(p.t_gap),
+        MeterHide::Reveal => real(p.t_sc, &p.stops, pause),
+        MeterHide::Never => f64::INFINITY,
+    });
     // 写真（評価の大きさ）を絵の場所の大きさに（双一次）
     let (pwi, phi) = (pw as usize, ph as usize);
     let photo: Vec<f64> = (0..pwi * phi * 3)
@@ -1007,6 +1180,34 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                 }
                 fill(&mut buf, dim, &to_screen(i, cx, cy, 0.0, fitk[i] * pop), col(i), 1.0, None, 1.0);
             }
+            // ランクの札と箱の縁の光（GDR-ANIM-028）
+            if let Some(h) = hyp {
+                for &(_, gg, ev) in rank_ev.iter().filter(|e| e.0 == g) {
+                    let e = tr - ev;
+                    if e < 0.0 {
+                        continue;
+                    }
+                    let k = seat(gg);
+                    let ea = (0.8 * h.rank_edge * (1.0 - e / (h.rank_time + 0.6))).clamp(0.0, 1.0);
+                    if ea > 0.0 {
+                        let th = 5.0;
+                        let (x0, y0, x1, y1) = (bx0 + dx - th, by0 + dy - th, bx1 + dx + th, by1 + dy + th);
+                        let rb = Hype::upto(gg, h.rainbow_to);
+                        let side = |j: usize| if rb { rainbow(tr * h.rainbow_speed + j as f64 * 0.25) } else { h.rank_edge_color };
+                        rect(&mut buf, dim, x0, y0, x1, y0 + th, side(0), ea);
+                        rect(&mut buf, dim, x1 - th, y0, x1, y1, side(1), ea);
+                        rect(&mut buf, dim, x0, y1 - th, x1, y1, side(2), ea);
+                        rect(&mut buf, dim, x0, y0, x0 + th, y1, side(3), ea);
+                    }
+                    if let Some(Some((o, ow))) = ranks.get(k) {
+                        let u = if h.rank_time > 0.0 { (e / h.rank_time).min(1.0) } else { 1.0 };
+                        let ra = (1.0 - (e - h.rank_time) / 0.4).clamp(0.0, 1.0);
+                        if ra > 0.0 {
+                            blit_scaled(&mut buf, dim, o, *ow, (bx0 + bx1) / 2.0 + dx, (by0 + by1) / 2.0 + dy, 1.0 - 0.5 * ease_out(u), ra);
+                        }
+                    }
+                }
+            }
         }
         // 飛んでいる図形（描いた順）。箱と飛び始めは不透明、着くにつれて作風の不透明度へ
         for i in 0..n {
@@ -1040,6 +1241,32 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
             let scale = fitk[i] + (sc_end - fitk[i]) * e;
             let ang = (1.0 - e) * (rnd(i, 3) - 0.5) * 2.0 * PI;
             fill(&mut buf, dim, &to_screen(i, px, py, ang, scale), col(i), 1.0 + (al - 1.0) * e, Some(clip), 1.0 - e);
+        }
+        // 完成度のメーター（GDR-ANIM-028）
+        if let (Some(h), Some((mx0, my0, mx1, my1))) = (hyp.filter(|h| h.meter), meter_box) {
+            let ma = ((tr - 0.3) / 0.5).clamp(0.0, 1.0).min(((meter_end + 0.3 - tr) / 0.3).clamp(0.0, 1.0));
+            if ma > 0.0 {
+                let landed: Vec<usize> = (0..n).filter(|&i| t >= p.launch[i] + p.dur[i]).collect();
+                let frac = landed.iter().map(|&i| areas[i]).sum::<f64>() / area_all;
+                if meter_over {
+                    rect(&mut buf, dim, mx0, my0, mx1, my1, [0.0; 3], 0.45 * ma);
+                }
+                let pad = if meter_over { 8.0 } else { 0.0 };
+                let (bx_0, bx_1, by_1) = (mx0 + pad, mx1 - pad, my1 - pad.min(4.0));
+                rect(&mut buf, dim, bx_0, by_1 - h.meter_bar, bx_1, by_1, [70.0, 72.0, 80.0], ma);
+                rect(&mut buf, dim, bx_0, by_1 - h.meter_bar, bx_0 + (bx_1 - bx_0) * frac.min(1.0), by_1, h.meter_color, ma);
+                if let Some(gl) = &glyphs {
+                    let pct = (frac * 100.0).floor().min(100.0) as usize;
+                    let ty = (by_1 - h.meter_bar - 2.0 - gl.h as f64).max(my0);
+                    if !h.meter_pct.is_empty() {
+                        gl.draw(&mut buf, dim, &meter_text(&h.meter_pct, pct, landed.len(), n), bx_0, ty, ma);
+                    }
+                    if !h.meter_cnt.is_empty() {
+                        let s = meter_text(&h.meter_cnt, pct, landed.len(), n);
+                        gl.draw(&mut buf, dim, &s, bx_1 - gl.width(&s), ty, ma);
+                    }
+                }
+            }
         }
         // 題: 0.3〜0.8 秒で現れ、しめの間の 0.5 秒前から消える（GDR-ANIM-015）
         if !titles.is_empty() {
@@ -1128,6 +1355,32 @@ mod tests {
         let (s0, _) = p.stops[0];
         assert_eq!(warp(s0 + 0.2, &p.stops, 0.5), s0);
         assert!((warp(s0 + 0.7, &p.stops, 0.5) - (s0 + 0.2)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn meter_layouts() {
+        // メーターの帯: top・bottom は帯を取って箱が縮み、画面に収まる。overlay は配置を変えない（GDR-ANIM-028）
+        for &(w, h) in &[(800, 448), (448, 800)] {
+            for land in [false, true] {
+                let base = layout(w, h, land, true);
+                for pos in [MeterPos::Top, MeterPos::Bottom, MeterPos::Overlay] {
+                    let l = layout_m(w, h, land, true, Some((pos, 36.0)));
+                    let (x0, y0, x1, y1) = l.meter.unwrap();
+                    let (sw, sh) = (l.dim.0 as f64, l.dim.1 as f64);
+                    assert!(x0 >= 0.0 && y0 >= 0.0 && x1 <= sw && y1 <= sh && y1 - y0 == 36.0);
+                    assert_eq!((l.ox, l.oy, l.pw, l.ph), (base.ox, base.oy, base.pw, base.ph));
+                    if pos == MeterPos::Overlay {
+                        assert_eq!((l.ly, l.by0, l.by1), (base.ly, base.by0, base.by1));
+                    } else {
+                        assert!(l.by1 - l.by0 < base.by1 - base.by0 && l.by0 < l.by1);
+                        // 帯はラベル・箱と重ならない
+                        assert!(y1 <= l.ly || y0 >= l.by1 || x1 <= l.bx0);
+                    }
+                }
+            }
+        }
+        assert_eq!(meter_text("完成度 {p}% {n}/{N}", 37, 5, 9), "完成度 37% 5/9");
+        assert_eq!(rainbow(0.0), [255.0, 0.0, 0.0]);
     }
 
     #[test]
