@@ -155,8 +155,11 @@ struct Opt {
     /// 効果音（GDR-IO-018）: 種類ごとのファイル・--parts-se-* の値
     se: Option<[Vec<audio::SeFile>; 6]>,
     se_set: opts::Set,
-    /// はまる音を図形から作る値（GDR-IO-020）
+    /// はまる音を図形から作る値（GDR-IO-020）と、答えのジャジャーンの値（GDR-IO-021）
     synth_set: opts::Set,
+    fanfare_set: opts::Set,
+    drumroll_set: opts::Set,
+    whoosh_set: opts::Set,
     /// ジングル（GDR-IO-019）: 場所ごとのファイル・完成形を延ばす・--parts-jingle-* の値
     jingle: Option<[Vec<audio::SeFile>; 5]>,
     jingle_extend: bool,
@@ -368,6 +371,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         se: None,
         se_set: opts::Set::new(audio::SE_PREFIX, audio::SE_SPECS),
         synth_set: opts::Set::new(synth::PREFIX, synth::SPECS),
+        fanfare_set: opts::Set::new(synth::FANFARE_PREFIX, synth::FANFARE_SPECS),
+        drumroll_set: opts::Set::new(synth::DRUMROLL_PREFIX, synth::DRUMROLL_SPECS),
+        whoosh_set: opts::Set::new(synth::WHOOSH_PREFIX, synth::WHOOSH_SPECS),
         jingle: None,
         jingle_extend: false,
         jingle_set: opts::Set::new(audio::JINGLE_PREFIX, audio::JINGLE_SPECS),
@@ -591,6 +597,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             s if o.audio_set.take(s, &mut it)? => {}
             s if o.cue_set.take(s, &mut it)? => {}
             s if o.synth_set.take(s, &mut it)? => {}
+            s if o.fanfare_set.take(s, &mut it)? => {}
+            s if o.drumroll_set.take(s, &mut it)? => {}
+            s if o.whoosh_set.take(s, &mut it)? => {}
             s if o.se_set.take(s, &mut it)? => {}
             s if o.jingle_set.take(s, &mut it)? => {}
             s if s.starts_with('-') && s.len() > 1 => {
@@ -890,6 +899,26 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         return Err(format!("{k} は --parts-se の land か big に synth を書いたときに使います"));
     }
     synth::SynthCfg::from(&o.synth_set)?;
+    // 答えのジャジャーン（GDR-IO-021）
+    let uses_fanfare = o.se.as_ref().is_some_and(|se| audio::is_synth(&se[4]) || audio::is_synth(&se[5]));
+    if let Some(k) = o.fanfare_set.given()
+        && !uses_fanfare
+    {
+        return Err(format!("{k} は --parts-se の reveal か finale に synth を書いたときに使います"));
+    }
+    synth::FanfareCfg::from(&o.fanfare_set)?;
+    // 箱の音（GDR-IO-021）
+    if let Some(k) = o.whoosh_set.given()
+        && !o.se.as_ref().is_some_and(|se| audio::is_synth(&se[2]))
+    {
+        return Err(format!("{k} は --parts-se の box に synth を書いたときに使います"));
+    }
+    // ドラムロール（GDR-IO-021）
+    if let Some(k) = o.drumroll_set.given()
+        && !o.se.as_ref().is_some_and(|se| audio::is_synth(&se[3]))
+    {
+        return Err(format!("{k} は --parts-se の charge に synth を書いたときに使います"));
+    }
     // ジングル（GDR-IO-019）
     if o.jingle.is_some() && o.parts.is_none() {
         return Err("--parts-jingle は --parts と一緒に使います".into());
@@ -1019,9 +1048,13 @@ fn usage() -> String {
     let cu = opts::Set::new(parts::CUE_PREFIX, parts::CUE_SPECS).usage();
     let se = opts::Set::new(audio::SE_PREFIX, audio::SE_SPECS).usage();
     let sy = opts::Set::new(synth::PREFIX, synth::SPECS).usage();
+    let ff = opts::Set::new(synth::FANFARE_PREFIX, synth::FANFARE_SPECS).usage();
+    let dr = opts::Set::new(synth::DRUMROLL_PREFIX, synth::DRUMROLL_SPECS).usage();
+    let wh = opts::Set::new(synth::WHOOSH_PREFIX, synth::WHOOSH_SPECS).usage();
     let ji = opts::Set::new(audio::JINGLE_PREFIX, audio::JINGLE_SPECS).usage();
     format!(
-        "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}\n部品箱の動画の合図の表（{{名前}}.cues.txt。時刻・種類 land big box charge reveal finale・強さ。GDR-ANIM-029）:\n      --parts-cues ファイル  書き先（既定は動画の名前.cues.txt）\n      --no-parts-cues  書かない\n{cu}\n部品箱の動画の効果音（合図の表の行の時刻に鳴らす。GDR-IO-018）:\n      --parts-se 種類=ファイル[@倍率]+ファイル…,…  種類は land big box charge reveal finale。+ で並べると選び方で替わる。big を書かなければ land の音\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}",
+        "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}\n部品箱の動画の合図の表（{{名前}}.cues.txt。時刻・種類 land big box charge reveal finale・強さ。GDR-ANIM-029）:\n      --parts-cues ファイル  書き先（既定は動画の名前.cues.txt）\n      --no-parts-cues  書かない\n{cu}\n部品箱の動画の効果音（合図の表の行の時刻に鳴らす。GDR-IO-018）:\n      --parts-se 種類=ファイル[@倍率]+ファイル…,…  種類は land big box charge reveal finale。+ で並べると選び方で替わる。big を書かなければ land の音。
+                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}",
         hype::defaults().usage()
     )
 }
@@ -1195,7 +1228,7 @@ fn check_audio(o: &Opt) -> Result<(), String> {
         return Ok(());
     }
     // 効果音・ジングルのファイルは並べた全部を確かめる（シリーズの途中で初めて誤りにならないように。GDR-IO-018・019）
-    for f in o.se.iter().flatten().flatten().filter(|f| f.path != audio::SYNTH) {
+    for f in o.se.iter().flatten().flatten().filter(|f| f.path != audio::SYNTH && f.path != audio::NONE) {
         crate::platform::audio_duration(&f.path).map_err(|e| format!("--parts-se: {e}"))?;
     }
     for f in o.jingle.iter().flatten().flatten() {
@@ -1319,8 +1352,25 @@ fn audio_fn<'a>(o: &'a Opt, q: &'a [parts::Cue], shapes: &'a [Shape], w: usize, 
             let cfg = audio::SeCfg::from(&o.se_set)?;
             let mut files: [Vec<(Vec<f32>, f64)>; 6] = Default::default();
             for (k, list) in se.iter().enumerate() {
+                if audio::is_none(list) {
+                    continue;
+                }
                 if audio::is_synth(list) {
-                    files[k].push((Vec::new(), list[0].gain));
+                    // reveal・finale はジャジャーン（GDR-IO-021）、land・big は合図ごとに図形から作る（GDR-IO-020）
+                    let pcm = if k >= 4 {
+                        synth::fanfare(&synth::FanfareCfg::from(&o.fanfare_set)?, fmt.rate, fmt.ch)
+                    } else if k == 2 {
+                        synth::whoosh(&synth::WhooshCfg::from(&o.whoosh_set), fmt.rate, fmt.ch)
+                    } else if k == 3 {
+                        // ドラムロール: 長さは既定で合図 charge から reveal まで（答えの瞬間に鳴り終わる）
+                        let dc = synth::DrumrollCfg::from(&o.drumroll_set);
+                        let at = |kind: parts::CueKind| q.iter().find(|c| c.kind == kind).map(|c| c.t);
+                        let len = dc.len.or_else(|| Some(at(parts::CueKind::Reveal)? - at(parts::CueKind::Charge)?)).filter(|l| *l > 0.05).unwrap_or(1.7);
+                        synth::drumroll(&dc, len, fmt.rate, fmt.ch)
+                    } else {
+                        Vec::new()
+                    };
+                    files[k].push((pcm, list[0].gain));
                     continue;
                 }
                 for f in list {
@@ -1331,6 +1381,9 @@ fn audio_fn<'a>(o: &'a Opt, q: &'a [parts::Cue], shapes: &'a [Shape], w: usize, 
             let cq: Vec<audio::CueAt> = q.iter().map(|c| audio::CueAt { at: fmt.frames(c.t), kind: c.kind as usize, strength: c.strength }).collect();
             // はまる音を図形から作る（GDR-IO-020）: synth の種類（big を書かず land が synth なら big も）の合図ごとに
             let syn_kind = |k: usize| audio::is_synth(&se[k]) || (k == 1 && se[1].is_empty() && audio::is_synth(&se[0]));
+            // big=none は land の音でも鳴らさない（音無し。GDR-IO-021）
+            let cq: Vec<audio::CueAt> = cq.into_iter().filter(|c| !(c.kind == 1 && audio::is_none(&se[1]))).collect();
+            let q: Vec<parts::Cue> = q.iter().filter(|c| !(c.kind as usize == 1 && audio::is_none(&se[1]))).cloned().collect();
             let mut voices: Vec<Option<Vec<f32>>> = vec![None; q.len()];
             if syn_kind(0) || syn_kind(1) {
                 let sc = synth::SynthCfg::from(&o.synth_set)?;
@@ -2432,6 +2485,20 @@ mod tests {
         assert!(args(&format!("{py} --parts-se land=synth --parts-se-synth-key H")).is_err());
         let yc = |x: &str| synth::SynthCfg::from(&args(&format!("{py} --parts-se land=synth {x}")).unwrap().synth_set).unwrap();
         assert_eq!(yc(""), yc("--parts-se-synth-ref-freq 330 --parts-se-synth-size-exp 0.5 --parts-se-synth-low 110 --parts-se-synth-high 660 --parts-se-synth-scale major-penta --parts-se-synth-key C --parts-se-synth-modes 6 --parts-se-synth-split 0.25 --parts-se-synth-aspect-max 4 --parts-se-synth-bright 1 --parts-se-synth-sat 1 --parts-se-synth-decay 0.5 --parts-se-synth-decay-size 0.3 --parts-se-synth-pan 0.7"));
+        // まとめて書く語と音無し（GDR-IO-021）: 束のオプションはまとめた synth でも通る
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-se synth --parts-se-fanfare-key G --parts-se-drumroll-len 2 --parts-se-whoosh-pan 0.5 --parts-se-synth-high 500").is_ok());
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-se synth,reveal=none --parts-se-fanfare-key G").unwrap_err().contains("reveal か finale"));
+        // 箱の音（GDR-IO-021）: --parts-se-whoosh-* は box の synth が要る
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-se reveal=synth --parts-se-whoosh-len 0.3").unwrap_err().contains("box"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-se box=synth --parts-se-whoosh-pan 0.6").is_ok());
+        // ドラムロール（GDR-IO-021）: --parts-se-drumroll-* は charge の synth が要る
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-se reveal=synth --parts-se-drumroll-len 2").unwrap_err().contains("charge"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-se charge=synth --parts-se-drumroll-len 2 --parts-se-drumroll-pitch 220").is_ok());
+        // 答えのジャジャーン（GDR-IO-021）: --parts-se-fanfare-* は reveal か finale の synth が要る・既定の値を書いても同じ
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-se land=synth --parts-se-fanfare-len 2").unwrap_err().contains("reveal か finale"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-se reveal=synth --parts-se-fanfare-octave 0.5").is_err());
+        let fc = |x: &str| synth::FanfareCfg::from(&args(&format!("a b.svg -n 2000 --parts p.mp4 --parts-se finale=synth {x}")).unwrap().fanfare_set).unwrap();
+        assert_eq!(fc(""), fc("--parts-se-fanfare-key C --parts-se-fanfare-octave 0 --parts-se-fanfare-len 2.6 --parts-se-fanfare-tone 0.55 --parts-se-fanfare-crash 1 --parts-se-fanfare-kick 1 --parts-se-fanfare-blat 1 --parts-se-fanfare-end 1"));
         // 差し込む曲（GDR-IO-017）: --parts が要る・*-* は --parts-music が要る・ループの値はループが要る・抑えの組み合わせ
         let pm = "a b.svg -n 2000 --parts p.mp4";
         assert!(args("a b.svg --parts-music m.wav").unwrap_err().contains("--parts と一緒"));

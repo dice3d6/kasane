@@ -322,6 +322,249 @@ pub fn voice(t: &Tap, c: &SynthCfg, kind: usize, rate: u32, ch: usize) -> Vec<f3
     out
 }
 
+/// 答えのジャジャーンのオプション（GDR-IO-021。`reveal`・`finale` に `synth` を書いたとき）
+pub const FANFARE_PREFIX: &str = "--parts-se-fanfare-";
+pub const FANFARE_SPECS: &[Spec] = &[
+    Spec { name: "key", ty: Ty::Choice(&KEYS, "C"), help: "和音の主音" },
+    Spec { name: "octave", ty: Ty::Num(-2.0, 2.0, 0.0), help: "和音とティンパニをオクターブで移す（整数）" },
+    Spec { name: "len", ty: Ty::Num(0.5, 6.0, 2.6), help: "和音を伸ばす長さ（秒）" },
+    Spec { name: "tone", ty: Ty::Num(0.05, 1.0, 0.55), help: "和音の明るさ（低域通過の係数。1 でいちばん明るい）" },
+    Spec { name: "crash", ty: Ty::Num(0.0, 2.0, 1.0), help: "シンバルの大きさ（入りと締め）" },
+    Spec { name: "kick", ty: Ty::Num(0.0, 2.0, 1.0), help: "キックの大きさ" },
+    Spec { name: "blat", ty: Ty::Num(0.0, 2.0, 1.0), help: "入りの息の音の大きさ" },
+    Spec { name: "end", ty: Ty::Num(0.0, 2.0, 1.0), help: "締め（ティンパニの 3 連打と締めのシンバル）の大きさ（0 で締めなし）" },
+];
+
+/// ジャジャーンの値
+#[derive(Clone, Debug, PartialEq)]
+pub struct FanfareCfg {
+    pub key: i32,
+    pub octave: i32,
+    pub len: f64,
+    pub tone: f64,
+    pub crash: f64,
+    pub kick: f64,
+    pub blat: f64,
+    pub end: f64,
+}
+
+impl FanfareCfg {
+    pub fn from(s: &Set) -> Result<FanfareCfg, String> {
+        let o = s.num("octave");
+        if o.fract() != 0.0 {
+            return Err("--parts-se-fanfare-octave は整数です".into());
+        }
+        Ok(FanfareCfg { key: key(s.str("key")).unwrap_or(0), octave: o as i32, len: s.num("len"), tone: s.num("tone"), crash: s.num("crash"), kick: s.num("kick"), blat: s.num("blat"), end: s.num("end") })
+    }
+
+    /// 和音の主音（5 オクターブ目。C なら C5 523.25 Hz。主音が F# より上なら 1 つ下のオクターブから）
+    pub fn root(&self) -> f64 {
+        let k = if self.key <= 6 { self.key } else { self.key - 12 };
+        523.251 * 2f64.powf(k as f64 / 12.0 + self.octave as f64)
+    }
+}
+
+/// 決まった並びの雑音（-1〜1）
+struct Noise(u64);
+impl Noise {
+    fn next(&mut self) -> f64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((self.0 >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0
+    }
+}
+
+fn hp(x: &[f64], a: f64) -> Vec<f64> {
+    let (mut p, mut q) = (0.0, 0.0);
+    x.iter().map(|&v| { q = a * (q + v - p); p = v; q }).collect()
+}
+
+fn lp(x: &[f64], a: f64) -> Vec<f64> {
+    let mut s = 0.0;
+    x.iter().map(|&v| { s += a * (v - s); s }).collect()
+}
+
+/// 答えのジャジャーン（GDR-IO-021）: 0 秒に金管の和音・シンバル・キック・息の音、和音を伸ばし、ティンパニの 3 連打とシンバルで締める。
+/// いちばん大きい所を 0.9 にそろえる。1 ch で作って左右に同じ音
+pub fn fanfare(c: &FanfareCfg, rate: u32, ch: usize) -> Vec<f32> {
+    let r = rate as f64;
+    let n = |sec: f64| (sec * r).round() as usize;
+    let mut x = vec![0.0f64; n(c.len + 0.6)];
+    let add = |x: &mut Vec<f64>, src: &[f64], at: f64, g: f64| {
+        let k = n(at);
+        for (i, v) in src.iter().enumerate() {
+            if let Some(d) = x.get_mut(k + i) {
+                *d += v * g;
+            }
+        }
+    };
+    let nyq = (r / 2.0).min(20000.0);
+    let brass = |f: f64, dur: f64| -> Vec<f64> {
+        let h = ((nyq / f) as usize).clamp(1, 24);
+        let o: Vec<f64> = (0..n(dur))
+            .map(|i| {
+                let t = i as f64 / r;
+                let env = (t / 0.004).min(1.0) * (1.0 - 0.15 * (t / 2.0).min(1.0)) * ((dur - t) / 0.35).clamp(0.0, 1.0);
+                env * (1..=h).map(|k| (2.0 * PI * f * k as f64 * t).sin() / k as f64).sum::<f64>()
+            })
+            .collect();
+        lp(&o, c.tone)
+    };
+    let f0 = c.root();
+    for (ratio, g) in [(1.0, 0.5), (2f64.powf(4.0 / 12.0), 0.42), (2f64.powf(7.0 / 12.0), 0.42), (2.0, 0.32), (0.5, 0.45), (0.25, 0.4)] {
+        add(&mut x, &brass(f0 * ratio, c.len), 0.0, g);
+    }
+    let mut nz = Noise(11);
+    let crash: Vec<f64> = {
+        let raw: Vec<f64> = (0..n(3.0)).map(|_| nz.next()).collect();
+        hp(&hp(&raw, 0.97), 0.97).iter().enumerate().map(|(i, v)| v * (-1.4 * i as f64 / r).exp()).collect()
+    };
+    let blat: Vec<f64> = lp(&(0..n(0.08)).map(|i| nz.next() * (-40.0 * i as f64 / r).exp()).collect::<Vec<_>>(), 0.3);
+    let mut ph = 0.0;
+    let kick: Vec<f64> = (0..n(0.15))
+        .map(|i| {
+            let t = i as f64 / r;
+            ph += 2.0 * PI * (55.0 + 110.0 * (-60.0 * t).exp()) / r;
+            ph.sin() * (-30.0 * t).exp()
+        })
+        .collect();
+    add(&mut x, &blat, 0.0, 0.5 * c.blat);
+    add(&mut x, &crash, 0.0, 0.55 * c.crash);
+    add(&mut x, &kick, 0.0, c.kick);
+    // 締めのティンパニ（和音の主音の 3 オクターブ下・高さは動かさない）と締めのシンバル。どちらも timp を掛ける（締め全体）
+    let tf = f0 / 8.0;
+    let timp = |amp: f64| -> Vec<f64> { (0..n(0.5)).map(|i| amp * (2.0 * PI * tf * i as f64 / r).sin() * (-6.0 * i as f64 / r).exp()).collect() };
+    for (k, back) in [0.35, 0.25, 0.15].iter().enumerate() {
+        add(&mut x, &timp(if k == 2 { 0.9 } else { 0.5 }), c.len - back, c.end);
+    }
+    add(&mut x, &crash, c.len - 0.15, 0.3 * c.crash * c.end);
+    let pk = x.iter().fold(0.0f64, |m, v| m.max(v.abs())).max(1e-12);
+    x.iter().flat_map(|v| std::iter::repeat_n((v * 0.9 / pk) as f32, ch)).collect()
+}
+
+/// ドラムロールのオプション（GDR-IO-021。`charge` に `synth` を書いたとき）
+pub const DRUMROLL_PREFIX: &str = "--parts-se-drumroll-";
+pub const DRUMROLL_SPECS: &[Spec] = &[
+    Spec { name: "len", ty: Ty::NumOr(0.2, 10.0, "合図 charge から reveal まで"), help: "ロールの長さ（秒）" },
+    Spec { name: "gap-start", ty: Ty::Num(0.01, 0.5, 0.09), help: "始まりの打つ間（秒）" },
+    Spec { name: "gap-end", ty: Ty::Num(0.01, 0.5, 0.028), help: "終わりの打つ間（秒）" },
+    Spec { name: "level-start", ty: Ty::Num(0.0, 1.0, 0.25), help: "始まりの大きさ（終わりで 1）" },
+    Spec { name: "curve", ty: Ty::Num(0.2, 5.0, 1.5), help: "大きさの強め方（指数）" },
+    Spec { name: "pitch", ty: Ty::Num(60.0, 600.0, 190.0), help: "胴の音の高さ（Hz）" },
+    Spec { name: "snap", ty: Ty::Num(0.0, 2.0, 0.7), help: "響き線の音（雑音）の大きさ" },
+    Spec { name: "body", ty: Ty::Num(0.0, 2.0, 0.35), help: "胴の音の大きさ" },
+];
+
+/// ドラムロールの値（len が None なら合図から決める）
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrumrollCfg {
+    pub len: Option<f64>,
+    pub gap_start: f64,
+    pub gap_end: f64,
+    pub level_start: f64,
+    pub curve: f64,
+    pub pitch: f64,
+    pub snap: f64,
+    pub body: f64,
+}
+
+impl DrumrollCfg {
+    pub fn from(s: &Set) -> DrumrollCfg {
+        let l = s.num("len");
+        DrumrollCfg { len: (!l.is_nan()).then_some(l), gap_start: s.num("gap-start"), gap_end: s.num("gap-end"), level_start: s.num("level-start"), curve: s.num("curve"), pitch: s.num("pitch"), snap: s.num("snap"), body: s.num("body") }
+    }
+}
+
+/// ドラムロール（GDR-IO-021）: スネアを、打つ間を詰めながら強めて len 秒。いちばん大きい所を 0.85 にそろえる
+pub fn drumroll(c: &DrumrollCfg, len: f64, rate: u32, ch: usize) -> Vec<f32> {
+    let r = rate as f64;
+    let n = |sec: f64| (sec * r).round() as usize;
+    let mut nz = Noise(7);
+    let raw: Vec<f64> = (0..n(0.2)).map(|_| nz.next()).collect();
+    let snz = hp(&raw, 0.9);
+    let snare: Vec<f64> = (0..n(0.18))
+        .map(|i| {
+            let t = i as f64 / r;
+            c.snap * snz[i] * (-28.0 * t).exp() + c.body * (2.0 * PI * c.pitch * t).sin() * (-45.0 * t).exp()
+        })
+        .collect();
+    let mut x = vec![0.0f64; n(len).max(1)];
+    let mut t = 0.0;
+    while t < len - 0.02 {
+        let u = t / len;
+        let g = c.level_start + (1.0 - c.level_start) * u.powf(c.curve);
+        let k = n(t);
+        for (i, v) in snare.iter().enumerate() {
+            if let Some(d) = x.get_mut(k + i) {
+                *d += v * g;
+            }
+        }
+        t += (c.gap_start - (c.gap_start - c.gap_end) * u).max(0.005);
+    }
+    // 終わりの 5 ミリ秒で絞る（答えに音がないときにぷつりと鳴らない）
+    let m = x.len();
+    let fo = ((0.005 * r) as usize).min(m);
+    for (i, v) in x.iter_mut().enumerate().skip(m - fo) {
+        *v *= (m - 1 - i) as f64 / fo as f64;
+    }
+    let pk = x.iter().fold(0.0f64, |m, v| m.max(v.abs())).max(1e-12);
+    x.iter().flat_map(|v| std::iter::repeat_n((v * 0.85 / pk) as f32, ch)).collect()
+}
+
+/// 箱の音のオプション（GDR-IO-021。`box` に `synth` を書いたとき）
+pub const WHOOSH_PREFIX: &str = "--parts-se-whoosh-";
+pub const WHOOSH_SPECS: &[Spec] = &[
+    Spec { name: "len", ty: Ty::Num(0.1, 3.0, 0.45), help: "長さ（秒）" },
+    Spec { name: "tone-low", ty: Ty::Num(0.001, 1.0, 0.02), help: "始まりと終わりの明るさ（低域通過の係数）" },
+    Spec { name: "tone-high", ty: Ty::Num(0.001, 1.0, 0.27), help: "真ん中の明るさ（低域通過の係数）" },
+    Spec { name: "pan", ty: Ty::Num(0.0, 1.0, 0.0), help: "右から左へ動かす幅（0 で真ん中のまま）" },
+];
+
+/// 箱の音の値
+#[derive(Clone, Debug, PartialEq)]
+pub struct WhooshCfg {
+    pub len: f64,
+    pub tone_low: f64,
+    pub tone_high: f64,
+    pub pan: f64,
+}
+
+impl WhooshCfg {
+    pub fn from(s: &Set) -> WhooshCfg {
+        WhooshCfg { len: s.num("len"), tone_low: s.num("tone-low"), tone_high: s.num("tone-high"), pan: s.num("pan") }
+    }
+}
+
+/// 箱の音（GDR-IO-021）: 雑音の明るさを sin² の形で上げて下げ、音量を sin(π u) で膨らませて消す。pan で右から左へ。
+/// いちばん大きい所を 0.85 にそろえる
+pub fn whoosh(c: &WhooshCfg, rate: u32, ch: usize) -> Vec<f32> {
+    let n = ((c.len * rate as f64).round() as usize).max(2);
+    let mut nz = Noise(5);
+    let mut s = 0.0;
+    let x: Vec<(f64, f64)> = (0..n)
+        .map(|i| {
+            let u = i as f64 / n as f64;
+            let a = c.tone_low + (c.tone_high - c.tone_low) * (PI * u).sin().powi(2);
+            s += a * (nz.next() - s);
+            (s * (PI * u).sin(), u)
+        })
+        .collect();
+    let pk = x.iter().fold(0.0f64, |m, v| m.max(v.0.abs())).max(1e-12);
+    let mut out = Vec::with_capacity(n * ch);
+    for &(v, u) in &x {
+        let v = v * 0.85 / pk;
+        if ch == 1 {
+            out.push(v as f32);
+        } else {
+            // 右から左へ（等しい力。真ん中で左右とも 1/√2）
+            let pos = (0.5 - u) * 2.0 * c.pan;
+            let th = (pos + 1.0) * PI / 4.0;
+            out.push((v * th.cos()) as f32);
+            out.push((v * th.sin()) as f32);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,6 +624,67 @@ mod tests {
         assert!(KEYS.iter().all(|k| key(k).is_some()));
         assert_eq!(lum_sat([255.0, 255.0, 255.0]), (1.0, 0.0));
         assert_eq!(lum_sat([2.0, 0.0, 0.0]).1, 2.0 / 255.0);
+    }
+
+    #[test]
+    fn whooshes() {
+        let d = WhooshCfg::from(&Set::new(WHOOSH_PREFIX, WHOOSH_SPECS));
+        let v = whoosh(&d, 48000, 1);
+        assert_eq!(v.len(), (0.45f64 * 48000.0).round() as usize);
+        assert!((v.iter().fold(0.0f32, |m, x| m.max(x.abs())) - 0.85).abs() < 1e-6);
+        assert_eq!(v, whoosh(&d, 48000, 1));
+        // 真ん中が大きく、端は小さい
+        let e = |a: usize, b: usize| v[a..b].iter().map(|x| (x * x) as f64).sum::<f64>();
+        assert!(e(9000, 12600) > 4.0 * e(0, 1800));
+        // pan: 始めは右、終わりは左
+        let mut p = d.clone();
+        p.pan = 1.0;
+        let s = whoosh(&p, 48000, 2);
+        let side = |k: usize, a: usize, b: usize| s[a * 2..b * 2].iter().skip(k).step_by(2).map(|x| (x * x) as f64).sum::<f64>();
+        assert!(side(1, 2000, 6000) > side(0, 2000, 6000) && side(0, 15600, 19600) > side(1, 15600, 19600));
+    }
+
+    #[test]
+    fn drumrolls() {
+        let d = DrumrollCfg::from(&Set::new(DRUMROLL_PREFIX, DRUMROLL_SPECS));
+        assert_eq!(d.len, None);
+        let v = drumroll(&d, 1.7, 48000, 1);
+        assert_eq!(v.len(), (1.7f64 * 48000.0).round() as usize);
+        assert!((v.iter().fold(0.0f32, |m, x| m.max(x.abs())) - 0.85).abs() < 1e-6);
+        assert_eq!(v, drumroll(&d, 1.7, 48000, 1));
+        // だんだん強く・打つ間が詰まる（後ろの 0.3 秒のほうが大きい）
+        let e = |a: f64, b: f64| v[(a * 48000.0) as usize..(b * 48000.0) as usize].iter().map(|x| (x * x) as f64).sum::<f64>() / ((b - a) * 48000.0);
+        assert!(e(1.3, 1.6) > 3.0 * e(0.0, 0.3));
+        assert_eq!(drumroll(&d, 1.0, 48000, 2).len(), 96000);
+    }
+
+    #[test]
+    fn fanfares() {
+        let d = FanfareCfg::from(&Set::new(FANFARE_PREFIX, FANFARE_SPECS)).unwrap();
+        let v = fanfare(&d, 48000, 1);
+        // 長さ・いちばん大きい所・同じ引数で同じ音
+        assert_eq!(v.len(), (3.2f64 * 48000.0).round() as usize);
+        assert!((v.iter().fold(0.0f32, |m, x| m.max(x.abs())) - 0.9).abs() < 1e-6);
+        assert_eq!(v, fanfare(&d, 48000, 1));
+        assert_eq!(fanfare(&d, 48000, 2).len(), v.len() * 2);
+        // 主音の高さに強さがある（Goertzel。C5 と、それから半音ずれた所を比べる）
+        let pw = |x: &[f32], f: f64| { let w = 2.0 * PI * f / 48000.0; let (mut a, mut b) = (0.0f64, 0.0f64); for (i, &v) in x.iter().enumerate() { a += v as f64 * (w * i as f64).cos(); b += v as f64 * (w * i as f64).sin(); } a * a + b * b };
+        let seg = &v[24000..48000];
+        assert!(pw(seg, 523.25) > 10.0 * pw(seg, 554.37));
+        // 主音を G にすると G に移る
+        let mut g = d.clone();
+        g.key = key("G").unwrap();
+        assert!((g.root() - 392.0).abs() < 0.1);
+        let mut b = d.clone();
+        b.key = key("F#").unwrap();
+        assert!((b.root() - 739.99).abs() < 0.1);
+        let sg = fanfare(&g, 48000, 1);
+        assert!(pw(&sg[24000..48000], 392.0) > 10.0 * pw(&sg[24000..48000], 415.3));
+        // end 0 で締めの所が小さくなる（締めのティンパニとシンバルがない）
+        let mut q = d.clone();
+        q.end = 0.0;
+        let tail = |x: &[f32]| x[(2.5 * 48000.0) as usize..(2.9 * 48000.0) as usize].iter().map(|v| (v * v) as f64).sum::<f64>();
+        assert!(tail(&fanfare(&q, 48000, 1)) < tail(&v));
     }
 
     #[test]

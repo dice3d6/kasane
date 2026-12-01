@@ -57,6 +57,14 @@ pub fn is_synth(list: &[SeFile]) -> bool {
     list.len() == 1 && list[0].path == SYNTH
 }
 
+/// 書くとその種類を鳴らさない語（音無し。GDR-IO-021）
+pub const NONE: &str = "none";
+
+/// その種類が none（音無し）か
+pub fn is_none(list: &[SeFile]) -> bool {
+    list.len() == 1 && list[0].path == NONE
+}
+
 /// 効果音のファイル 1 本（パス・音量の倍率）
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeFile {
@@ -64,15 +72,35 @@ pub struct SeFile {
     pub gain: f64,
 }
 
-/// `--parts-se` の値を読む: 種類ごとのファイルの並び（KINDS の順。書かなかった種類は空）
+/// `--parts-se` の値を読む: 種類ごとのファイルの並び（KINDS の順。書かなかった種類は空）。
+/// `=` のない語 `synth` は land・big・box・charge・reveal の 5 つを synth にする（書いた種類が勝つ。GDR-IO-021）
 pub fn parse_se(v: &str) -> Result<[Vec<SeFile>; 6], String> {
-    let l = parse_files(v, &KINDS, "--parts-se", "種類")?;
+    let mut bundle = 0;
+    let rest: Vec<&str> = v
+        .split(',')
+        .filter(|p| {
+            let b = p.trim() == SYNTH;
+            bundle += b as usize;
+            !b
+        })
+        .collect();
+    if bundle > 1 {
+        return Err("--parts-se に synth が 2 回あります".into());
+    }
+    let mut l = if rest.is_empty() { vec![Vec::new(); KINDS.len()] } else { parse_files(&rest.join(","), &KINDS, "--parts-se", "種類")? };
+    if bundle == 1 {
+        for list in l.iter_mut().take(5) {
+            if list.is_empty() {
+                list.push(SeFile { path: SYNTH.into(), gain: 1.0 });
+            }
+        }
+    }
     // synth の語（GDR-IO-020）: land・big だけ・ほかと並べない
     for (k, list) in l.iter().enumerate() {
+        if list.len() > 1 && list.iter().any(|f| f.path == NONE) {
+            return Err(format!("--parts-se の {} の none は + でほかと並べられません（none という名前のファイルは ./none）", KINDS[k]));
+        }
         if list.iter().any(|f| f.path == SYNTH) {
-            if k > 1 {
-                return Err(format!("--parts-se の synth は land・big にだけ書けます（{} は 1 枚の図形の着地ではありません）", KINDS[k]));
-            }
             if list.len() > 1 {
                 return Err(format!("--parts-se の {} の synth は + でほかと並べられません（synth という名前のファイルは ./synth）", KINDS[k]));
             }
@@ -773,7 +801,19 @@ mod tests {
         assert!(parse_se("land").is_err());
         // synth（GDR-IO-020）: land・big だけ・並べない・./synth はファイル
         assert!(is_synth(&parse_se("land=synth@0.35").unwrap()[0]));
-        assert!(parse_se("box=synth").is_err() && parse_se("land=synth+a.wav").is_err());
+        assert!(parse_se("land=synth+a.wav").is_err());
+        assert!(is_synth(&parse_se("box=synth").unwrap()[2]));
+        // まとめて書く語: 5 つ（finale は含まない）・書いた種類が勝つ（順によらない）・2 回は誤り
+        let b = parse_se("reveal=a.wav,synth").unwrap();
+        assert!((0..4).all(|k| is_synth(&b[k])) && b[4][0].path == "a.wav" && b[5].is_empty());
+        assert!((0..5).all(|k| is_synth(&parse_se("synth").unwrap()[k])));
+        assert!(parse_se("synth,synth").is_err());
+        // 音無し
+        let n = parse_se("synth,box=none").unwrap();
+        assert!(is_none(&n[2]) && is_synth(&n[3]));
+        assert!(parse_se("box=none+a.wav").is_err() && !is_none(&parse_se("box=./none").unwrap()[2]));
+        assert!(is_synth(&parse_se("charge=synth").unwrap()[3]));
+        assert!(is_synth(&parse_se("reveal=synth").unwrap()[4]) && is_synth(&parse_se("finale=synth@0.5").unwrap()[5]));
         assert!(!is_synth(&parse_se("land=./synth").unwrap()[0]));
         assert_eq!(parse_duck("").unwrap(), [1.0, 0.6, 0.6, 0.6, 0.6, 0.6]);
         assert_eq!(parse_duck("0.3").unwrap(), [1.0, 0.3, 0.3, 0.3, 0.3, 0.3]);
