@@ -9,7 +9,7 @@ use crate::opts::{Set, Spec, Ty};
 pub const MUSIC_PREFIX: &str = "--parts-music-";
 pub const MUSIC_SPECS: &[Spec] = &[
     Spec { name: "start", ty: Ty::Num(0.0, 1.0e6, 0.0), help: "曲のどこから使うか（秒）" },
-    Spec { name: "volume", ty: Ty::Num(0.0, 2.0, 1.0), help: "曲の音量の倍率" },
+    Spec { name: "volume", ty: Ty::Num(0.0, 2.0, 0.8), help: "曲の音量の倍率" },
     Spec { name: "fade-in", ty: Ty::NumOr(0.0, 10.0, "start が 0 なら 0、ほかは 0.3"), help: "鳴り始めからのフェードインの長さ（秒。0 でなし）" },
     Spec { name: "fade-out", ty: Ty::Num(0.0, 10.0, 2.0), help: "動画の終わりで 0 になるフェードアウトの長さ（秒。0 でなし）" },
     Spec { name: "fade-curve", ty: Ty::Choice(&["sine", "linear"], "sine"), help: "フェードの曲線" },
@@ -38,7 +38,7 @@ pub const SE_SPECS: &[Spec] = &[
     Spec { name: "land-min", ty: Ty::Num(0.0, 1.0, 0.4), help: "land の強さの下限（少ない着地でも聞こえるように）" },
     Spec { name: "voices", ty: Ty::Num(1.0, 32.0, 8.0), help: "land・big の音が同時に鳴る数の上限（超えたら古いものから止める）" },
     Spec { name: "voice-fade", ty: Ty::Num(0.002, 0.2, 0.01), help: "上限を超えて止めるときに絞る長さ（秒）" },
-    Spec { name: "duck", ty: Ty::Text(""), help: "効果音が鳴っている間の曲の大きさ（0〜1。数 1 つで land 以外の全部、種類=倍率,… で種類ごと。既定 land 1・ほか 0.6。--parts-music と）" },
+    Spec { name: "duck", ty: Ty::Text(""), help: "効果音が鳴っている間の曲の大きさ（0〜1。数 1 つで land 以外の全部、種類=倍率,… で種類ごと。既定 land 1・charge 0.3・reveal 0.2・ほか 0.6。--parts-music と）" },
     Spec { name: "duck-attack", ty: Ty::Num(0.005, 2.0, 0.1), help: "曲を下げ始める、合図より前の長さ（秒。--parts-music と）" },
     Spec { name: "duck-release", ty: Ty::Num(0.005, 5.0, 0.3), help: "鳴り終わりから曲を戻す長さ（秒。--parts-music と）" },
     Spec { name: "pick", ty: Ty::Choice(&["cycle", "random", "shuffle"], "cycle"), help: "1 つの種類に複数のファイルがあるときの選び方" },
@@ -91,7 +91,7 @@ pub fn parse_se(v: &str) -> Result<[Vec<SeFile>; 6], String> {
     if bundle == 1 {
         for list in l.iter_mut().take(5) {
             if list.is_empty() {
-                list.push(SeFile { path: SYNTH.into(), gain: 1.0 });
+                list.push(SeFile { path: SYNTH.into(), gain: f64::NAN });
             }
         }
     }
@@ -106,10 +106,20 @@ pub fn parse_se(v: &str) -> Result<[Vec<SeFile>; 6], String> {
             }
         }
     }
+    // @倍率 を書かなかったときの音量: 作る音は種類ごとの既定（試作で決めた値）、ファイルは 1
+    for (k, list) in l.iter_mut().enumerate() {
+        let synth = is_synth(list);
+        for f in list.iter_mut().filter(|f| f.gain.is_nan()) {
+            f.gain = if synth { SYNTH_GAIN[k] } else { 1.0 };
+        }
+    }
     Ok(std::array::from_fn(|i| l[i].clone()))
 }
 
-/// `名前=ファイル[@倍率]+…,…` を読む（names の順。書かなかった名前は空）
+/// `@倍率` を書かない作る音の音量（種類ごと。land 0.35・big 0.9・box 0.6・ほか 1。スバルの試作で決めた値。GDR-IO-020・021）
+pub const SYNTH_GAIN: [f64; 6] = [0.35, 0.9, 0.6, 1.0, 1.0, 1.0];
+
+/// `名前=ファイル[@倍率]+…,…` を読む（`@倍率` がなければ倍率は NaN。呼ぶ側で既定にする）（names の順。書かなかった名前は空）
 fn parse_files(v: &str, names: &[&str], opt: &str, what: &str) -> Result<Vec<Vec<SeFile>>, String> {
     let mut out: Vec<Vec<SeFile>> = vec![Vec::new(); names.len()];
     for part in v.split(',') {
@@ -124,12 +134,12 @@ fn parse_files(v: &str, names: &[&str], opt: &str, what: &str) -> Result<Vec<Vec
             // 最後の @数 だけを倍率と読む（数でなければ名前の一部）
             let (path, gain) = match item.rsplit_once('@') {
                 Some((a, b)) if b.trim().parse::<f64>().is_ok() => (a.trim(), b.trim().parse::<f64>().unwrap()),
-                _ => (item, 1.0),
+                _ => (item, f64::NAN),
             };
             if path.is_empty() {
                 return Err(format!("{opt} の {k} に空のファイル名があります（+ の前後）: {list}"));
             }
-            if !(0.0..=2.0).contains(&gain) {
+            if !gain.is_nan() && !(0.0..=2.0).contains(&gain) {
                 return Err(format!("{opt} の @倍率 は 0〜2 です: {item}"));
             }
             out[i].push(SeFile { path: path.to_string(), gain });
@@ -140,7 +150,8 @@ fn parse_files(v: &str, names: &[&str], opt: &str, what: &str) -> Result<Vec<Vec
 
 /// `--parts-se-duck` の値を読む: 種類ごとの、鳴っている間の曲の大きさ（既定 land 1・ほか 0.6）
 pub fn parse_duck(v: &str) -> Result<[f64; 6], String> {
-    let mut d = [1.0, 0.6, 0.6, 0.6, 0.6, 0.6];
+    // 既定: land は下げない・charge 0.3・reveal 0.2・ほか 0.6（スバルの試作で決めた値）
+    let mut d = [1.0, 0.6, 0.6, 0.3, 0.2, 0.6];
     let v = v.trim();
     if v.is_empty() {
         return Ok(d);
@@ -364,7 +375,8 @@ pub const PLACES: [&str; 5] = ["open", "charge", "reveal", "finale", "end"];
 
 /// `--parts-jingle` の値を読む: 場所ごとのファイルの並び（PLACES の順）
 pub fn parse_jingle(v: &str) -> Result<[Vec<SeFile>; 5], String> {
-    let l = parse_files(v, &PLACES, "--parts-jingle", "場所")?;
+    let mut l = parse_files(v, &PLACES, "--parts-jingle", "場所")?;
+    l.iter_mut().flatten().filter(|f| f.gain.is_nan()).for_each(|f| f.gain = 1.0);
     Ok(std::array::from_fn(|i| l[i].clone()))
 }
 
@@ -815,9 +827,13 @@ mod tests {
         assert!(is_synth(&parse_se("charge=synth").unwrap()[3]));
         assert!(is_synth(&parse_se("reveal=synth").unwrap()[4]) && is_synth(&parse_se("finale=synth@0.5").unwrap()[5]));
         assert!(!is_synth(&parse_se("land=./synth").unwrap()[0]));
-        assert_eq!(parse_duck("").unwrap(), [1.0, 0.6, 0.6, 0.6, 0.6, 0.6]);
+        assert_eq!(parse_duck("").unwrap(), [1.0, 0.6, 0.6, 0.3, 0.2, 0.6]);
         assert_eq!(parse_duck("0.3").unwrap(), [1.0, 0.3, 0.3, 0.3, 0.3, 0.3]);
-        assert_eq!(parse_duck("charge=0.2,land=0.9").unwrap(), [0.9, 0.6, 0.6, 0.2, 0.6, 0.6]);
+        assert_eq!(parse_duck("charge=0.25,land=0.9").unwrap(), [0.9, 0.6, 0.6, 0.25, 0.2, 0.6]);
+        // 作る音の既定の音量（@ を書かないとき）・@ を書けばそれ
+        let g = parse_se("synth,box=synth@0.2").unwrap();
+        assert_eq!((g[0][0].gain, g[1][0].gain, g[2][0].gain, g[3][0].gain), (0.35, 0.9, 0.2, 1.0));
+        assert_eq!(parse_se("land=a.wav").unwrap()[0][0].gain, 1.0);
         assert!(parse_duck("1.5").is_err() && parse_duck("x=0.1").is_err());
     }
 
