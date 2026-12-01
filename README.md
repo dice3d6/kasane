@@ -373,7 +373,7 @@ kasane in.png out.svg --shape digit --digit-order pi --digit-tilt 30 -a 1 -n 250
 
 - 既定（半透明・45000 枚）では元の絵に近くなりますが、数字が重なって読めません。数字を見せたいときは `-a 1`（不透明）・`-n 1500〜3000`・`--digit-min 5〜7` にします
 - SVG は字形を `<defs>` に 1 回だけ書き、`<use>` で置きます
-- 部品箱の動画（`--parts`）でも数字の形で飛びます。メーター（`--parts-hype`）は割合と数の文字の代わりに、着いた数だけ数字を右から詰めて並べ、あふれたら左から消えます（`--digit-order pi` なら 3.14159…。`--parts-hype-meter-digits off` で今までの文字）
+- 部品箱の動画（`--parts`）でも数字の形で飛びます。メーター（`--parts-hype`）は割合と数の文字の代わりに、着いた数だけ数字を右から詰めて並べ、あふれたら左から消えます（`--digit-order pi` なら 3.14159…。`--parts-hype-meter-digits off` で今までの文字）。ファインマン・ポイント（小数 762〜767 桁の 999999）は赤で、そこだけ 1 桁ずつゆっくり出して 1 秒止めます（`--parts-hype-meter-digits-mark`・`-mark-color`・`-mark-step`・`-mark-hold`・`--parts-hype-meter-digits-catch`）
 - `--layers`・`--morph`・`--effect`・縁の線や格子の作風（`stainedglass`・`pixelart`）とは一緒に使えません
 
 複数の種類を選ぶと、候補は均等に作りますが、採られる割合は絵によります（基準の写真では三角形が 8 割を超えました）。種類をまたいで画質を比べるときは `scripts/quality.sh` の値を使います（kasane が出す「評価の中の値」は、種類の間では比べられません）。

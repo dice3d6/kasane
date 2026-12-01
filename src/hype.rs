@@ -36,6 +36,11 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "meter-color", ty: Ty::Color("ffd84a"), help: "棒の色" },
     Spec { name: "meter-text-color", ty: Ty::Color("ffffff"), help: "文字の色" },
     Spec { name: "meter-digits", ty: Ty::Choice(&["auto", "on", "off"], "auto"), help: "割合と数の文字の代わりに、着いた数字を右から詰めて並べる（あふれたら左から消える。--digit-order pi なら 3.14159…。auto は数字の図形のとき。GDR-FIT-016）" },
+    Spec { name: "meter-digits-mark", ty: Ty::Text("auto"), help: "数字の列で色を変える桁（小数の桁の番号の範囲 762-767 をカンマで並べる。auto は --digit-order pi のときファインマン・ポイント 762-767。off でなし）" },
+    Spec { name: "meter-digits-mark-step", ty: Ty::Num(0.0, 2.0, 0.25), help: "色を変える桁を 1 桁ずつ出す間（秒。数字の流れをそこだけ遅くする。0 で遅くしない）" },
+    Spec { name: "meter-digits-mark-hold", ty: Ty::Num(0.0, 10.0, 1.0), help: "色を変える桁が出そろってから止める長さ（秒）" },
+    Spec { name: "meter-digits-catch", ty: Ty::Num(10.0, 5000.0, 600.0), help: "遅らせた後に着いた数へ追いつく速さ（桁/秒）" },
+    Spec { name: "meter-digits-mark-color", ty: Ty::Color("ff3b30"), help: "色を変える桁の文字の色" },
     Spec { name: "meter-hide", ty: Ty::Choice(&["gap", "reveal", "never"], "reveal"), help: "消える場面（しめの間・答えの始まり・消さない）" },
     Spec { name: "rank", ty: Ty::List(5, "SSR,SR,R,N,N"), help: "大きさごとの札（特大・大・中・小・極小。超極小は極小の札。空はその大きさで出さない）" },
     Spec { name: "rank-time", ty: Ty::Num(0.0, 2.0, 0.4), help: "札が大きく出て縮む長さ（秒）" },
@@ -113,6 +118,13 @@ pub struct Hype {
     pub meter_hide: MeterHide,
     /// メーターに数字を並べる（auto は数字の図形のとき。GDR-FIT-016）
     pub meter_digits: Option<bool>,
+    /// 色を変える桁（小数の桁の番号の範囲。auto は None）と色（GDR-FIT-016）
+    pub meter_mark: Option<Vec<(usize, usize)>>,
+    pub meter_mark_color: [f64; 3],
+    /// 印の桁を出す間・出そろってから止める長さ（秒）・追いつく速さ（桁/秒）
+    pub meter_mark_step: f64,
+    pub meter_mark_hold: f64,
+    pub meter_catch: f64,
     pub rank: [String; 5],
     pub rank_time: f64,
     pub rank_size: f64,
@@ -190,6 +202,11 @@ impl Hype {
                 "off" => Some(false),
                 _ => None,
             },
+            meter_mark: mark_ranges(s.str("meter-digits-mark")).unwrap_or_default(),
+            meter_mark_color: s.color("meter-digits-mark-color"),
+            meter_mark_step: n("meter-digits-mark-step"),
+            meter_mark_hold: n("meter-digits-mark-hold"),
+            meter_catch: n("meter-digits-catch"),
             meter_hide: match s.str("meter-hide") {
                 "gap" => MeterHide::Gap,
                 "never" => MeterHide::Never,
@@ -234,6 +251,26 @@ pub fn defaults() -> Set {
     Set::new(PREFIX, SPECS)
 }
 
+/// `--parts-hype-meter-digits-mark` を読む: auto → None・off → 空・「762-767,1000」→ 範囲（両端を含む。GDR-FIT-016）
+pub fn mark_ranges(v: &str) -> Result<Option<Vec<(usize, usize)>>, String> {
+    match v.trim() {
+        "auto" => Ok(None),
+        "off" | "" => Ok(Some(Vec::new())),
+        v => v
+            .split(',')
+            .map(|w| {
+                let (a, b) = w.split_once('-').unwrap_or((w, w));
+                let (a, b) = (a.trim().parse::<usize>(), b.trim().parse::<usize>());
+                match (a, b) {
+                    (Ok(a), Ok(b)) if a <= b => Ok((a, b)),
+                    _ => Err(format!("--parts-hype-meter-digits-mark は auto・off・小数の桁の番号の範囲（762-767 をカンマで並べる）です: {v}")),
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,5 +295,14 @@ mod tests {
         // 秒はコマに丸める（0 はなし・0 でなければ最低 1 コマ）
         assert_eq!((secs(0.0), secs(0.01), secs(0.1)), (0.0, 1.0 / FPS, 3.0 / FPS));
         assert!(Hype::upto(0, 1) && !Hype::upto(1, 1) && !Hype::upto(0, 0));
+    }
+
+    #[test]
+    fn reads_mark_ranges() {
+        assert_eq!(mark_ranges("auto").unwrap(), None);
+        assert_eq!(mark_ranges("off").unwrap(), Some(vec![]));
+        assert_eq!(mark_ranges("762-767,1000").unwrap(), Some(vec![(762, 767), (1000, 1000)]));
+        assert!(mark_ranges("9-3").is_err());
+        assert!(mark_ranges("x").is_err());
     }
 }

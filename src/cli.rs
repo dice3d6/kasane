@@ -797,6 +797,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             return Err(format!("--digit-order は free・pi・数字の列（0〜9）です: {ord}"));
         }
     }
+    hype::mark_ranges(o.hype_set.str("meter-digits-mark"))?;
     if o.hype_set.str("meter-digits") == "on" && o.kinds.only() != Some(Kind::Digit) {
         return Err("--parts-hype-meter-digits on は --shape digit と一緒に使います".into());
     }

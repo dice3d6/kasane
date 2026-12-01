@@ -1185,6 +1185,15 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         }
         None => None,
     };
+    // 数字の列で色を変える桁（GDR-FIT-016）: auto は円周率のときファインマン・ポイント（小数 762〜767 桁の 999999）
+    let mark: Vec<(usize, usize)> = match (hyp, &inp.digit) {
+        (Some(h), Some(dg)) => h.meter_mark.clone().unwrap_or_else(|| if dg.pi { vec![(762, 767)] } else { Vec::new() }),
+        _ => Vec::new(),
+    };
+    let mark_gl = match hyp.filter(|h| h.meter && !mark.is_empty()) {
+        Some(h) => Some(Glyphs::new("0123456789.".chars(), h.meter_font, h.meter_mark_color)?),
+        None => None,
+    };
     let areas: Vec<f64> = inp.shapes.iter().map(|s| area(&polygon(&s.e))).collect();
     let area_all: f64 = areas.iter().sum::<f64>().max(1e-9);
     let mut ranks: Vec<Option<(Overlay, usize)>> = Vec::new();
@@ -1304,6 +1313,16 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         let (ca, sa) = (ang.cos(), ang.sin());
         let o = &geo[i].1;
         Outline { convex: o.convex, cs: o.cs.iter().map(|c| c.iter().map(|q| (px + (q.0 * ca - q.1 * sa) * scale, py + (q.0 * sa + q.1 * ca) * scale)).collect()).collect() }
+    };
+    // 数字の列の出た数（GDR-FIT-016）: ふだんは着いた数に合わせ、印の桁だけ 1 桁ずつ遅らせて、出そろったら止め、後で追いつく
+    let mut shown = 0usize;
+    let (mut budget, mut hold_until) = (0.0f64, f64::NEG_INFINITY);
+    // 印の範囲を列の添字（円周率は「3」が 0・小数の k 桁目が k。ほかは k 桁目が k − 1）の [始め, 終わり) にする
+    let mark_idx: Vec<(usize, usize)> = {
+        let pi = inp.digit.as_ref().is_some_and(|d| d.pi);
+        let mut v: Vec<(usize, usize)> = mark.iter().map(|&(a, b)| if pi { (a, b + 1) } else { (a.saturating_sub(1), b) }).collect();
+        v.sort();
+        v
     };
     for f in 0..total {
         // 逆向きの型は、今の型の時刻を後ろから辿る（終わりは止める。GDR-ANIM-014）
@@ -1553,17 +1572,42 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                 rect(&mut buf, dim, bx_0, by_1 - h.meter_bar, bx_0 + (bx_1 - bx_0) * frac.min(1.0), by_1, h.meter_color, ma);
                 if let (Some(gl), Some(dg)) = (&glyphs, inp.digit.as_ref().filter(|_| h.meter_digits != Some(false))) {
                     // 数字を並べる（GDR-FIT-016）: 着いた数字を右から詰め、あふれたら左から消す（折り返さない）
+                    let tgt = landed.len();
+                    let slow = hyp.map_or(0.0, |h| h.meter_mark_step);
+                    if tgt < shown {
+                        shown = tgt;
+                    } else if tr >= hold_until {
+                        let zone = mark_idx.iter().find(|&&(_, e)| e > shown).copied().filter(|_| slow > 0.0);
+                        match zone {
+                            Some((a, e)) if shown >= a => {
+                                budget += 1.0 / FPS;
+                                while budget >= slow && shown < tgt.min(e) {
+                                    shown += 1;
+                                    budget -= slow;
+                                }
+                                if shown == e {
+                                    hold_until = tr + h.meter_mark_hold;
+                                    budget = 0.0;
+                                }
+                            }
+                            z => {
+                                let cap = z.map_or(usize::MAX, |(a, _)| a);
+                                shown = tgt.min(cap).min(shown + (h.meter_catch / FPS).ceil() as usize);
+                            }
+                        }
+                    }
                     let mut s = String::new();
                     if dg.seq.is_empty() {
                         let mut by_t = landed.clone();
                         by_t.sort_by(|&a, &b| (p.launch[a] + p.dur[a]).total_cmp(&(p.launch[b] + p.dur[b])).then(a.cmp(&b)));
+                        by_t.truncate(shown);
                         for i in by_t {
                             if let Geom::Digit { d, .. } = inp.shapes[i].e {
                                 s.push((b'0' + d) as char);
                             }
                         }
                     } else {
-                        for k in 0..landed.len() {
+                        for k in 0..shown {
                             s.push((b'0' + dg.seq[k % dg.seq.len()]) as char);
                             if k == 0 && dg.pi {
                                 s.push('.');
@@ -1576,7 +1620,19 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                         cut += 1;
                     }
                     let ty = (by_1 - h.meter_bar - 2.0 - gl.h as f64).max(my0);
-                    gl.draw(&mut buf, dim, &s[cut..], bx_1 - gl.width(&s[cut..]), ty, ma);
+                    // 1 文字ずつ: 列の中の位置から小数の桁の番号（円周率は「3.」の後が 1 桁目、ほかは頭が 1 桁目）を出し、印の桁は色を変える
+                    let mut x = bx_1 - gl.width(&s[cut..]);
+                    for (j, c) in s.char_indices().skip_while(|&(j, _)| j < cut) {
+                        let place = if dg.pi { j.checked_sub(1) } else { Some(j + 1) };
+                        let red = c != '.' && place.is_some_and(|k| mark.iter().any(|&(a, b)| (a..=b).contains(&k)));
+                        let g = match (&mark_gl, red) {
+                            (Some(m), true) => m,
+                            _ => gl,
+                        };
+                        let one = c.to_string();
+                        g.draw(&mut buf, dim, &one, x, ty, ma);
+                        x += gl.width(&one);
+                    }
                 } else if let Some(gl) = &glyphs {
                     let pct = (frac * 100.0).floor().min(100.0) as usize;
                     let ty = (by_1 - h.meter_bar - 2.0 - gl.h as f64).max(my0);
