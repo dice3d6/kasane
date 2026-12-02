@@ -2203,7 +2203,7 @@ fn video_poster(path: &str, start: f64) -> Result<bmp::Image, String> {
     let mut r = platform::VideoReader::open(path, start, g.rw, g.rh)?;
     let mut b = vec![0u8; g.rw * g.rh * 3];
     r.next(&mut b)?.ok_or_else(|| format!("{path}: {start} 秒のコマがありません"))?;
-    let px = g.fit(&b).chunks_exact(3).map(|c| [c[0] as f64, c[1] as f64, c[2] as f64]).collect();
+    let px = g.fit(&b).as_chunks::<3>().0.iter().map(|c| c.map(|v| v as f64)).collect();
     Ok(bmp::Image { w, h, px, opaque: None })
 }
 
