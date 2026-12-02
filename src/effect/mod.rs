@@ -4,6 +4,7 @@
 
 mod fall;
 pub mod fire;
+pub mod fire_sound;
 mod light;
 mod sand;
 mod scatter;

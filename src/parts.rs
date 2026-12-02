@@ -767,9 +767,14 @@ impl CueCfg {
 
 /// 合図の表の文字（見出しの行と、1 行に 1 つ）
 pub fn cue_table(q: &[Cue], digits: usize) -> String {
+    cue_text(&q.iter().map(|c| (c.t, c.kind.name(), c.strength)).collect::<Vec<_>>(), digits)
+}
+
+/// 合図の表の書式（時刻・種類・強さ。部品箱と野火の燃える音で共有。GDR-IO-023）
+pub fn cue_text(rows: &[(f64, &str, f64)], digits: usize) -> String {
     let mut out = String::from("時刻（秒）\t種類\t強さ\n");
-    for c in q {
-        out += &format!("{:.d$}\t{}\t{:.d$}\n", c.t, c.kind.name(), c.strength, d = digits);
+    for (t, k, s) in rows {
+        out += &format!("{t:.digits$}\t{k}\t{s:.digits$}\n");
     }
     out
 }

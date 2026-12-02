@@ -64,6 +64,13 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "style", ty: Ty::Choice(&["forest", "paper"], "forest"), help: "燃え方の型（forest は野火。paper は紙が燃える: 書かなかった値の既定を紙の組にする）" },
     Spec { name: "scorch", ty: Ty::Num(0.0, 1.0, 0.4), help: "前線の先の焦げの濃さ" },
     Spec { name: "scorch-color", ty: Ty::Color("462610"), help: "焦げの色" },
+    Spec { name: "sound", ty: Ty::Choice(&["none", "synth"], "none"), help: "燃える音を作るか（synth はパチパチ・ゴー・火が付く音。MP4 に入れる）" },
+    Spec { name: "sound-volume", ty: Ty::Num(0.0, 2.0, 1.0), help: "燃える音の大きさ" },
+    Spec { name: "crackle", ty: Ty::Num(0.0, 3.0, 1.0), help: "パチパチの多さ" },
+    Spec { name: "roar", ty: Ty::Num(0.0, 3.0, 1.0), help: "ゴーの大きさ" },
+    Spec { name: "roar-tone", ty: Ty::Num(40.0, 600.0, 140.0), help: "ゴーの高さ（Hz）" },
+    Spec { name: "ignite-sound", ty: Ty::Num(0.0, 2.0, 1.0), help: "火が付く音の大きさ" },
+    Spec { name: "cues", ty: Ty::Choice(&["off", "on"], "off"), help: "合図の表（{動画の名前}.cues.txt。火・飛び火・いちばん燃えている時刻・段の終わり）を書くか" },
     Spec { name: "char-color", ty: Ty::Color("1a1412"), help: "炭の色" },
     Spec { name: "smoke-color", ty: Ty::Color("4a4542"), help: "煙の色" },
     Spec { name: "ground", ty: Ty::Color("0f0d0c"), help: "wildfire-away の焼け野原の色（透明で書くときは使わない）" },
@@ -89,6 +96,9 @@ pub const PAPER: &[(&str, &str)] = &[
     ("glow", "0.4"),
     ("bloom", "0.15"),
     ("haze", "0.2"),
+    ("crackle", "1.6"),
+    ("roar", "0.5"),
+    ("roar-tone", "260"),
 ];
 
 /// 既定の値の表
@@ -176,6 +186,10 @@ pub struct Params {
     pub ash_color: [f64; 3],
     pub ash_size: f64,
     pub ash_rise: f64,
+    /// 燃える音（GDR-IO-023）
+    pub sound: bool,
+    pub sound_cfg: super::fire_sound::SoundCfg,
+    pub cues: bool,
     /// 段の番号（0 から。段ごとの色を選ぶ）
     pub index: usize,
 }
@@ -285,6 +299,9 @@ impl Params {
             ash_color: s.color("ash-color"),
             ash_size: s.num("ash-size"),
             ash_rise: s.num("ash-rise"),
+            sound: s.str("sound") == "synth",
+            sound_cfg: super::fire_sound::SoundCfg { volume: s.num("sound-volume"), crackle: s.num("crackle"), roar: s.num("roar"), roar_tone: s.num("roar-tone"), ignite: s.num("ignite-sound") },
+            cues: s.str("cues") == "on",
             index: 0,
         }
     }
