@@ -1,6 +1,7 @@
 //! 撃ち込む型（`--parts-ui shot`。GDR-FIT-016 の追記）: 箱も列も使わず、照準が次の部品の場所へ動き、
 //! 合ったところで画面の下から部品を弾のように撃ち込む。はまった所に命中の印（× 形）が一瞬出る。
 //! 始めは 1 発ずつ狙い、だんだん連射になる（間は一定の比で縮む。ストリーム UI と同じ決め方）。
+//! 弾倉を撃ちきるとリロード（止まって RELOAD）。右下に弾倉の残りと残り何発、撃つ瞬間に擬音（PON!）。
 
 use super::*;
 use crate::opts::{Set, Spec, Ty};
@@ -21,6 +22,17 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "hit", ty: Ty::Num(0.0, 2.0, 0.2), help: "命中の印を出す長さ（秒。0 でなし）" },
     Spec { name: "hit-size", ty: Ty::Num(4.0, 100.0, 20.0), help: "命中の印の大きさ（画素）" },
     Spec { name: "hit-color", ty: Ty::Color("ffffff"), help: "命中の印の色" },
+    Spec { name: "mag", ty: Ty::Num(0.0, 100000.0, 150.0), help: "1 つの弾倉の弾の数（撃ちきるとリロード。0 でリロードなし）" },
+    Spec { name: "reload", ty: Ty::Num(0.0, 10.0, 0.8), help: "リロードの長さ（秒。撃つのが止まる。build に含まない）" },
+    Spec { name: "reload-text", ty: Ty::Text("RELOAD"), help: "リロードの間に出す文字（空で出さない）" },
+    Spec { name: "ammo", ty: Ty::Choice(&["on", "off"], "on"), help: "右下の弾数の表示（弾倉の残り / 弾倉の数・残り何発）" },
+    Spec { name: "ammo-size", ty: Ty::Num(12.0, 200.0, 54.0), help: "弾倉の残りの数の文字の大きさ（画素。残り何発はこの 0.6 倍）" },
+    Spec { name: "ammo-color", ty: Ty::Color("ffffff"), help: "弾数の文字の色（弾倉が残り 2 割を切ると赤）" },
+    Spec { name: "pon", ty: Ty::Text("PON!"), help: "撃つ瞬間の擬音の文字（空で出さない）" },
+    Spec { name: "pon-size", ty: Ty::Num(12.0, 300.0, 78.0), help: "擬音の文字の大きさ（画素）" },
+    Spec { name: "pon-color", ty: Ty::Color("ffd54a"), help: "擬音の文字の色（黒い縁が付く）" },
+    Spec { name: "pon-time", ty: Ty::Num(0.05, 2.0, 0.32), help: "擬音の文字を出す長さ（秒）" },
+    Spec { name: "pon-gap", ty: Ty::Num(0.0, 5.0, 0.16), help: "擬音の文字を出す最小の間（秒。連射ではこの間ごとに 1 つ）" },
     Spec { name: "hold", ty: Ty::Num(0.0, 10.0, 1.0), help: "最後の 1 発がはまってから写真へ移り始めるまで（秒）" },
     Spec { name: "fade", ty: Ty::Num(0.0, 10.0, 2.4), help: "描いた絵から写真へ移る長さ（秒。0 で移らない）" },
     Spec { name: "end", ty: Ty::Num(0.0, 30.0, 4.0), help: "完成形で止める長さ（秒。完成形の文字があれば読み終えるまで延ばす）" },
@@ -34,6 +46,8 @@ pub fn defaults() -> Set {
 pub struct Plan {
     /// 撃つ時刻
     pub fire: Vec<f64>,
+    /// リロードの区間（始まり・終わり）
+    pub reloads: Vec<(f64, f64)>,
     pub fly: f64,
     /// 最後がはまる・写真へ移り始める・完成形の始まり・動画の長さ
     pub done: f64,
@@ -48,9 +62,17 @@ pub fn plan(n: usize, s: &Set, fin_need: f64) -> Plan {
     let d1 = super::stream::solve_end(n, d0, ramp, build);
     let mut fire = Vec::with_capacity(n);
     let mut t = s.num("lead");
+    let (mag, rl) = (s.num("mag").round() as usize, s.num("reload"));
+    let mut reloads = Vec::new();
     for i in 0..n {
         fire.push(t);
         t += super::stream::interval(i, d0, d1, ramp);
+        // 弾倉を撃ちきったらリロード（最後の 1 発の後はしない）
+        if mag > 0 && (i + 1) % mag == 0 && i + 1 < n && rl > 0.0 {
+            let a = fire[i] + 0.12;
+            reloads.push((a, a + rl));
+            t = t.max(a + rl) + (t - fire[i]).min(0.15);
+        }
     }
     let fly = s.num("fly");
     let last = fire.last().copied().unwrap_or(0.0);
@@ -58,7 +80,7 @@ pub fn plan(n: usize, s: &Set, fin_need: f64) -> Plan {
     let photo0 = done + s.num("hold");
     let fin = photo0 + s.num("fade");
     let len = fin + s.num("end").max(fin_need);
-    Plan { fire, fly, done, photo0, fin, len: (len * FPS).ceil() / FPS }
+    Plan { fire, reloads, fly, done, photo0, fin, len: (len * FPS).ceil() / FPS }
 }
 
 /// 太さ wd の線分（凸の四角形）
@@ -110,6 +132,21 @@ fn hitmarker(buf: &mut [f64], dim: (usize, usize), x: f64, y: f64, sz: f64, col:
             fill(buf, dim, &seg((x + dx + ux * r0, y + dx + uy * r0), (x + dx + ux * r1, y + dx + uy * r1), wd), c, aa, None, 1.0);
         }
     }
+}
+
+/// 黒い縁の付いた 1 行の文字の絵（真ん中に置く）。幅を返す
+fn label(text: &str, size: f64, rgb: [f64; 3], edge: f64) -> Result<(Overlay, usize), String> {
+    let ow = (size * (text.chars().map(|c| if c.is_ascii() { 0.72 } else { 1.05 }).sum::<f64>() + 1.0)).ceil() as usize;
+    let oh = (size * 1.6).ceil() as usize;
+    let (x, y) = (ow as f64 / 2.0, oh as f64 / 2.0 + size * 0.36);
+    let mut it = Vec::new();
+    let k = 12;
+    for q in 0..k {
+        let a = q as f64 / k as f64 * 2.0 * PI;
+        it.push(Item::Text { x: x + edge * a.cos(), y: y + edge * a.sin(), size, weight: 900, rgb: [0, 0, 0], a: 1.0, text: text.to_string() });
+    }
+    it.push(Item::Text { x, y, size, weight: 900, rgb: rgb.map(|v| v.round().clamp(0.0, 255.0) as u8), a: 1.0, text: text.to_string() });
+    Ok((quiz::render(&it, ow, oh)?, ow))
 }
 
 /// 撃ち込む動画のコマを書く。区切りの時刻の表を返す
@@ -198,6 +235,37 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     let mut bytes = vec![0u8; sw * sh * 3];
     let mut buf = vec![0.0; sw * sh * 3];
     let center = (sw as f64 / 2.0, sh as f64 / 2.0);
+    // 弾数・リロード・擬音の文字（同じ文字は 1 度だけ作る）
+    let mag = s.num("mag").round() as usize;
+    let ammo = s.str("ammo") == "on";
+    let (asz, acol) = (s.num("ammo-size"), s.color("ammo-color"));
+    let low = [255.0, 70.0, 60.0];
+    let mut cache: std::collections::HashMap<(String, u64, [u8; 3]), (Overlay, usize)> = std::collections::HashMap::new();
+    // cx が負なら、右の端から -cx の所に文字の右をそろえる
+    let mut text_at = |buf: &mut [f64], t: &str, size: f64, col: [f64; 3], cx: f64, cy: f64, k: f64, a: f64| -> Result<(), String> {
+        let key = (t.to_string(), size.to_bits(), col.map(|v| v.round().clamp(0.0, 255.0) as u8));
+        if !cache.contains_key(&key) {
+            cache.insert(key.clone(), label(t, size, col, (size * 0.07).max(2.0))?);
+        }
+        let (o, ow) = &cache[&key];
+        let cx = if cx < 0.0 { sw as f64 + cx - (*ow as f64 - size) / 2.0 } else { cx };
+        blit_scaled(buf, dim, o, *ow, cx, cy, k, a);
+        Ok(())
+    };
+    let reload_text = s.str("reload-text").to_string();
+    let pon = s.str("pon").to_string();
+    let (psz, pcol, ptime, pgap) = (s.num("pon-size"), s.color("pon-color"), s.num("pon-time"), s.num("pon-gap"));
+    // 擬音を出す発（前に出してから pon-gap 秒あいた発だけ）
+    let mut pons: Vec<usize> = Vec::new();
+    if !pon.is_empty() {
+        let mut last = f64::NEG_INFINITY;
+        for (i, &a) in pl.fire.iter().enumerate() {
+            if a - last >= pgap {
+                pons.push(i);
+                last = a;
+            }
+        }
+    }
     let pos = |i: usize| (dest[i].0, dest[i].1);
     for f in 0..total {
         let t = f as f64 / FPS;
@@ -254,6 +322,46 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
                 fill_shape(&mut buf, dim, &Outline { convex: false, cs: vec![star] }, tracer, a, None, 1.0);
             }
         }
+        // 擬音（撃つ瞬間の光の上。ぽんと膨らんで消える。左右に少しずらす）
+        let p0 = pons.partition_point(|&i| pl.fire[i] + ptime <= t);
+        for &i in &pons[p0..] {
+            let e = t - pl.fire[i];
+            if e < 0.0 {
+                break;
+            }
+            let u = e / ptime;
+            let k = 0.6 + 0.6 * (u / 0.25).min(1.0) - 0.15 * ((u - 0.25).max(0.0) / 0.75);
+            let a = if u < 0.6 { 1.0 } else { 1.0 - (u - 0.6) / 0.4 };
+            let x = sw as f64 / 2.0 + (rnd(i, 51) - 0.5) * sw as f64 * 0.3;
+            let y = sh as f64 - psz * 2.6 - rnd(i, 52) * psz * 0.8 - u * psz * 0.4;
+            text_at(&mut buf, &pon, psz, pcol, x, y, k, a)?;
+        }
+        // リロード（文字が点滅）・右下の弾数
+        let rl = pl.reloads.iter().find(|r| t >= r.0 && t < r.1).copied();
+        if let Some((a, b)) = rl
+            && !reload_text.is_empty()
+        {
+            let blink = if ((t - a) * 6.0).fract() < 0.65 { 1.0 } else { 0.35 };
+            text_at(&mut buf, &reload_text, asz * 1.1, [255.0, 213.0, 74.0], sw as f64 / 2.0, sh as f64 * 0.62, 1.0, blink * (((b - t) / 0.1).min(1.0)))?;
+        }
+        if ammo && n > 0 && t < pl.photo0 {
+            let fired = k;
+            let rem = n - fired;
+            let in_mag = if mag == 0 {
+                rem
+            } else if let Some((a, b)) = rl {
+                // 弾倉が 0 から満ちていく
+                ((mag as f64 * ((t - a) / (b - a)).clamp(0.0, 1.0)).floor() as usize).min(rem)
+            } else {
+                (mag - fired % mag).min(rem)
+            };
+            let full = if mag == 0 { n } else { mag.min(n) };
+            let col = if (in_mag as f64) < full as f64 * 0.2 { low } else { acol };
+            let a = (1.0 - ((t - pl.done) / 0.5).max(0.0)).clamp(0.0, 1.0);
+            let x = -asz * 0.5;
+            text_at(&mut buf, &format!("{in_mag} / {full}"), asz, col, x, sh as f64 - asz * 2.2, 1.0, a)?;
+            text_at(&mut buf, &format!("残り {rem} 発"), asz * 0.6, acol, x, sh as f64 - asz * 1.1, 1.0, a)?;
+        }
         // 照準: 前の場所から次の場所へ（間の aim の割合で着いて、残りは止まって狙う）。撃った直後は跳ね上がる
         let fade_out = if k >= n { (1.0 - (t - pl.fire[n - 1]) / 0.3).clamp(0.0, 1.0) } else { 1.0 };
         if fade_out > 0.0 && n > 0 {
@@ -303,8 +411,19 @@ mod tests {
     #[test]
     fn plan_fires_all_within_build() {
         let s = defaults();
+        let mut it = ["0".to_string()].into_iter();
+        let mut s0 = defaults();
+        assert!(s0.take("--parts-shot-mag", &mut it).unwrap());
+        let p0 = plan(2000, &s0, 0.0);
+        assert!((p0.fire[1999] - (s.num("lead") + s.num("build"))).abs() < 1e-3, "{}", p0.fire[1999]);
+        assert!(p0.reloads.is_empty());
+        // リロードの分だけ延び、リロードの間は撃たない
         let p = plan(2000, &s, 0.0);
-        assert!((p.fire[1999] - (s.num("lead") + s.num("build"))).abs() < 1e-3, "{}", p.fire[1999]);
+        assert_eq!(p.reloads.len(), 13);
+        assert!(p.fire[1999] > p0.fire[1999] + 13.0 * s.num("reload") * 0.9);
+        for &(a, b) in &p.reloads {
+            assert!(!p.fire.iter().any(|&f| f > a && f < b));
+        }
         // だんだん速くなる
         assert!(p.fire[1] - p.fire[0] > p.fire[1999] - p.fire[1998]);
         assert!(p.len > p.fin && p.fin > p.photo0 && p.photo0 > p.done);
