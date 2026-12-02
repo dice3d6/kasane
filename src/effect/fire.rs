@@ -17,6 +17,8 @@ pub const PREFIX: &str = "--effect-fire-";
 pub const SPECS: &[Spec] = &[
     Spec { name: "spread", ty: Ty::NumsOr(3.0, 55.0, "長さから"), help: "段ごとの燃え広がる時間（秒。長いほどゆっくり燃える。--effect-len を付けなければ長さをこれに合わせる）" },
     Spec { name: "hold", ty: Ty::Nums(0.0, 5.0, "1.5"), help: "段ごとの、燃やす絵を見せてから火が付くまでの長さ（秒）" },
+    Spec { name: "overlap", ty: Ty::Nums(0.0, 60.0, "0"), help: "段の境ごとに、次の段の火を早める長さ（秒。0 で前の段が燃え尽きて煙も消え、hold だけ見せてから。前の段が燃えている間に次の段が燃え始め、燃え尽きた所から見える）" },
+    Spec { name: "fadein", ty: Ty::Num(0.0, 5.0, 1.0), help: "重ねた段の炎・煙・火の粉が現れる長さ（秒。0 ですぐ）" },
     Spec { name: "last", ty: Ty::Choice(&["keep", "burn"], "keep"), help: "--effect-under の最後の絵を残すか（keep）燃やすか（burn。描いた絵か焼け野原が現れる）" },
     Spec { name: "fuel", ty: Ty::Num(0.0, 0.9, 0.6), help: "燃えやすさのむら（0 で丸く広がる）" },
     Spec { name: "patch", ty: Ty::Num(20.0, 400.0, 160.0), help: "むらの大きさ（長い辺 1280 の画面の画素。大きいと太い舌・大きな島）" },
@@ -65,6 +67,9 @@ pub struct Params {
     /// 段ごとの見せる長さ・燃え広がる時間（GDR-ANIM-032。足りない段は最後の値）
     pub holds: Vec<f64>,
     pub spreads: Vec<f64>,
+    /// 段の境ごとに次の段の火を早める長さ（秒。足りない境は最後の値）と、重ねた段の炎・煙・火の粉が現れる長さ（秒）
+    pub overlaps: Vec<f64>,
+    pub fadein: f64,
     /// 最後の絵も燃やすか
     pub burn_last: bool,
     pub fuel: f64,
@@ -98,6 +103,8 @@ impl Params {
             hold: holds[0],
             holds,
             spreads,
+            overlaps: s.nums("overlap"),
+            fadein: s.num("fadein"),
             burn_last: s.str("last") == "burn",
             fuel: s.num("fuel"),
             patch: s.num("patch"),
@@ -142,9 +149,12 @@ impl Params {
         let e = self.end();
         let holds: Vec<f64> = (0..n).map(|k| at(&self.holds, k)).collect();
         let hsum: f64 = holds.iter().sum();
+        // 段の境 k（段 k と k + 1 の間）で次の火を早める長さ（GDR-ANIM-032 の追記）
+        let ovs: Vec<f64> = (0..n.saturating_sub(1)).map(|k| at(&self.overlaps, k)).collect();
+        let osum: f64 = ovs.iter().sum();
         let (spreads, len) = if self.spreads.is_empty() {
             let l = given.unwrap_or(15.0 * n as f64);
-            let s = (l - hsum - n as f64 * e) / n as f64;
+            let s = (l - hsum - n as f64 * e + osum) / n as f64;
             if s < SPREAD_MIN {
                 let need = hsum + n as f64 * (e + SPREAD_MIN);
                 return Err(format!(
@@ -155,7 +165,7 @@ impl Params {
             (vec![s; n], l)
         } else {
             let sp: Vec<f64> = (0..n).map(|k| at(&self.spreads, k)).collect();
-            let need = ((hsum + sp.iter().sum::<f64>() + n as f64 * e) * 30.0).ceil() / 30.0;
+            let need = ((hsum + sp.iter().sum::<f64>() + n as f64 * e - osum) * 30.0).ceil() / 30.0;
             match given {
                 None if need > 180.0 => return Err(format!("野火の長さが 180 秒を超えます（見せる {hsum} 秒 + 燃え広がる {} 秒 + 終わり {e} 秒 × {n} 段 = {need:.1} 秒）。--effect-fire-spread を短く", sp.iter().sum::<f64>())),
                 None => (sp, need.max(10.0)),
@@ -166,9 +176,17 @@ impl Params {
             }
         };
         let mut cum = 0.0;
-        let mut out = Vec::with_capacity(n);
+        let mut out: Vec<(f64, f64)> = Vec::with_capacity(n);
         for k in 0..n {
-            let start = cum + holds[k];
+            let start = cum + holds[k] - if k > 0 { ovs[k - 1] } else { 0.0 };
+            if k > 0 && start < out[k - 1].0 + 1.0 {
+                return Err(format!(
+                    "--effect-fire-overlap が長すぎます（段 {} の火 {start:.1} 秒が、段 {k} の火 {:.1} 秒から 1 秒も後にならない）。段の境 {k} の値を {:.1} 秒以下に",
+                    k + 1,
+                    out[k - 1].0,
+                    ovs[k - 1] - (out[k - 1].0 + 1.0 - start)
+                ));
+            }
             out.push((start, spreads[k]));
             cum = start + spreads[k] + e;
         }
@@ -408,6 +426,8 @@ pub struct Wildfire<'a> {
     sparks: Vec<Site>,
     /// 余白をこの色で埋める（透明で書くとき）
     margin: Option<[f64; 3]>,
+    /// 前の段に重ねたとき、炎・煙・火の粉が火の時刻からこの長さ（秒）で現れる
+    fade_in: Option<f64>,
 }
 
 impl<'a> Wildfire<'a> {
@@ -460,7 +480,7 @@ impl<'a> Wildfire<'a> {
         for v in [&mut puffs, &mut sparks] {
             v.sort_by(|a, b| a.t.total_cmp(&b.t));
         }
-        Wildfire { front, photo, under, scr, p: p.clone(), flame, core, deep, wd: (th.cos(), -th.sin()), u, seed, puffs, sparks, margin: None }
+        Wildfire { front, photo, under, scr, p: p.clone(), flame, core, deep, wd: (th.cos(), -th.sin()), u, seed, puffs, sparks, margin: None, fade_in: None }
     }
 
     /// 余白を色 c で埋める（透明で書くとき。GDR-ANIM-024）
@@ -469,8 +489,16 @@ impl<'a> Wildfire<'a> {
         self
     }
 
-    /// 画素 i（絵の座標 x, y）の時刻 t の色
-    fn at(&self, i: usize, x: usize, y: usize, t: f64) -> [f64; 3] {
+    /// 炎・煙・火の粉の濃さの倍率（前の段に重ねたとき、火から fade_in 秒で 0 → 1）
+    fn presence(&self, t: f64) -> f64 {
+        match self.fade_in {
+            Some(d) if d > 0.0 => smooth((t - self.p.hold) / d),
+            _ => 1.0,
+        }
+    }
+
+    /// 画素 i（絵の座標 x, y）の時刻 t の色。under は下に現れるもの（photo と同じ大きさ）
+    fn at(&self, under: &[f64], i: usize, x: usize, y: usize, t: f64) -> [f64; 3] {
         let p = &self.p;
         let a = t - self.front.tc[i];
         let o = i * 3;
@@ -484,7 +512,7 @@ impl<'a> Wildfire<'a> {
             }
             return photo;
         }
-        let under = [self.under[o], self.under[o + 1], self.under[o + 2]];
+        let under = [under[o], under[o + 1], under[o + 2]];
         if a < p.burn {
             // 燃える: 芯 → 炎 → 終わりの色。ちらつく
             // 揺らめき: 上へ流れる 2 段のノイズ（0〜1）。熱い所は芯の色へ、冷めた所は終わりの色へ
@@ -524,13 +552,14 @@ impl<'a> Wildfire<'a> {
         mix(ch, under, k)
     }
 
-    /// 時刻 t の絵（炎の舌まで。煙・火の粉は除く）
-    fn picture(&self, t: f64) -> Vec<f64> {
+    /// 時刻 t の絵（炎の舌まで。煙・火の粉は除く）。under を渡すと、持っている下の絵の代わりにそれが現れる（次の段を重ねたとき）
+    fn picture(&self, t: f64, under: Option<&[f64]>) -> Vec<f64> {
         let (w, h) = (self.front.w, self.front.h);
+        let under = under.unwrap_or(&self.under);
         let mut out = Vec::with_capacity(w * h * 3);
         for y in 0..h {
             for x in 0..w {
-                out.extend(self.at(y * w + x, x, y, t));
+                out.extend(self.at(under, y * w + x, x, y, t));
             }
         }
         if self.p.flame > 0.0 {
@@ -544,6 +573,10 @@ impl<'a> Wildfire<'a> {
     /// 半透明で重ねる（下のものについて 1 次。透明で書いても合う）
     fn tongues(&self, pic: &mut [f64], t: f64) {
         let (w, h, u, p) = (self.front.w as i64, self.front.h as i64, self.u, &self.p);
+        let m = self.presence(t);
+        if m <= 0.0 {
+            return;
+        }
         let lean = 0.6 * self.wd.0;
         let hmax = p.flame * FLAME_H * u * 1.35;
         let shift = (lean * h as f64).round() as i64;
@@ -582,7 +615,7 @@ impl<'a> Wildfire<'a> {
                     continue;
                 }
                 let k = d / hl;
-                let al = (1.0 - k).powf(0.6) * (1.0 - 0.5 * d / hmax) * heat.min(1.0) * 0.95;
+                let al = (1.0 - k).powf(0.6) * (1.0 - 0.5 * d / hmax) * heat.min(1.0) * 0.95 * m;
                 let c = if k < 0.2 { mix(self.core, self.flame, k / 0.2) } else { mix(self.flame, self.deep, (k - 0.2) / 0.8) };
                 let o = i * 3;
                 for q in 0..3 {
@@ -593,12 +626,12 @@ impl<'a> Wildfire<'a> {
     }
 }
 
-impl Fx for Wildfire<'_> {
-    fn draw(&self, buf: &mut [u8], t: f64) {
-        let pic = self.picture(t);
-        match self.margin {
-            None => buf.copy_from_slice(&self.scr.render(&pic)),
-            Some(m) => super::render_margin(&self.scr, &pic, m, buf),
+impl Wildfire<'_> {
+    /// 煙・火の粉を buf（画面）に重ねる
+    fn draw_fx(&self, buf: &mut [u8], t: f64) {
+        let m = self.presence(t);
+        if m <= 0.0 {
+            return;
         }
         let (fw, fh) = (self.scr.fw, self.scr.fh);
         let (ox, oy) = (self.scr.ox as f64, self.scr.oy as f64);
@@ -613,7 +646,7 @@ impl Fx for Wildfire<'_> {
             let x = s.x + (self.wd.0 * 45.0 * e + 14.0 * (2.0 * e + 7.0 * s.r).sin()) * u;
             let y = s.y - (55.0 + 25.0 * s.r) * e * u + self.wd.1 * 20.0 * e * u;
             let r = (12.0 + 34.0 * k) * (0.7 + 0.6 * s.r) * u;
-            let al = 0.22 * smooth(e / 0.4) * (1.0 - k).powf(1.3);
+            let al = 0.22 * smooth(e / 0.4) * (1.0 - k).powf(1.3) * m;
             draw::disc(buf, fw, fh, ox + x, oy + y, r, 1.0, p.smoke_color, al, false);
         }
         // 火の粉（加算）: 上がって揺れながら冷める
@@ -630,12 +663,23 @@ impl Fx for Wildfire<'_> {
             let x = s.x + (self.wd.0 * 50.0 * e + 16.0 * (ph + 3.0 * e).sin()) * u;
             let y = s.y - (80.0 + 120.0 * s.r) * e * u * (1.0 - 0.3 * k) + self.wd.1 * 30.0 * e * u;
             let col = if k < 0.4 { mix(self.core, self.flame, k / 0.4) } else { mix(self.flame, self.deep, (k - 0.4) / 0.6) };
-            let al = (1.0 - k).powf(0.7) * (0.75 + 0.25 * (17.0 * e + 30.0 * s.r).sin());
+            let al = (1.0 - k).powf(0.7) * (0.75 + 0.25 * (17.0 * e + 30.0 * s.r).sin()) * m;
             let sz = (if k < 0.5 { 1.6 } else { 1.1 }) * u.max(0.5);
             draw::rect(buf, fw, fh, (ox + x, oy + y, sz, sz, 45.0 * (ph / PI), al), col);
             // 光る点に見えるよう同じ色を少し足す
             draw::disc(buf, fw, fh, ox + x, oy + y, 2.2 * sz, 1.0, col, 0.25 * al, true);
         }
+    }
+}
+
+impl Fx for Wildfire<'_> {
+    fn draw(&self, buf: &mut [u8], t: f64) {
+        let pic = self.picture(t, None);
+        match self.margin {
+            None => buf.copy_from_slice(&self.scr.render(&pic)),
+            Some(m) => super::render_margin(&self.scr, &pic, m, buf),
+        }
+        self.draw_fx(buf, t);
     }
     fn note(&self) -> String {
         format!(
@@ -648,17 +692,45 @@ impl Fx for Wildfire<'_> {
     }
 }
 
-/// 段ごとに燃え継ぐ（GDR-ANIM-032）: 段 k を、その段の終わり（燃え尽きて煙も消える）まで描き、次の段へ
+/// 段ごとに燃え継ぐ（GDR-ANIM-032）: 段 k を、その段の終わり（燃え尽きて煙も消える）まで描き、次の段へ。
+/// 次の段の火が前の段の終わりより早いとき（`--effect-fire-overlap`）は、前の段の下に現れるものを、次の段のその時刻の絵にする
+/// （前の段が燃え尽きた所から、燃え始めた次の段が見える）。重ねた段の炎・煙・火の粉は fadein 秒で現れる
 pub struct Stages<'a> {
-    pub stages: Vec<Wildfire<'a>>,
+    stages: Vec<Wildfire<'a>>,
     /// 段ごとの終わりの時刻（秒）
-    pub ends: Vec<f64>,
+    ends: Vec<f64>,
+}
+
+impl<'a> Stages<'a> {
+    pub fn new(mut stages: Vec<Wildfire<'a>>, ends: Vec<f64>, fadein: f64) -> Stages<'a> {
+        for k in 1..stages.len() {
+            if stages[k].p.hold < ends[k - 1] {
+                stages[k].fade_in = Some(fadein);
+            }
+        }
+        Stages { stages, ends }
+    }
+
+    /// 段 k から奥の段を重ねた時刻 t の絵（次の段に火が付いていれば、それを下に現れるものにする）
+    fn picture(&self, k: usize, t: f64) -> Vec<f64> {
+        let next = (k + 1 < self.stages.len() && t >= self.stages[k + 1].p.hold).then(|| self.picture(k + 1, t));
+        self.stages[k].picture(t, next.as_deref())
+    }
 }
 
 impl Fx for Stages<'_> {
     fn draw(&self, buf: &mut [u8], t: f64) {
         let k = self.ends.iter().position(|&e| t < e).unwrap_or(self.stages.len() - 1);
-        self.stages[k].draw(buf, t);
+        let top = &self.stages[k];
+        if k + 1 == self.stages.len() || t < self.stages[k + 1].p.hold {
+            top.draw(buf, t);
+            return;
+        }
+        buf.copy_from_slice(&top.scr.render(&self.picture(k, t)));
+        // 煙・火の粉は奥の段から
+        for s in self.stages[k..].iter().rev().filter(|s| t >= s.p.hold) {
+            s.draw_fx(buf, t);
+        }
     }
     fn note(&self) -> String {
         self.stages.iter().enumerate().map(|(k, s)| format!("段 {}: {}", k + 1, s.note())).collect::<Vec<_>>().join(" ／ ")
@@ -739,7 +811,7 @@ mod tests {
         let layers = [&l0, &l1, &l2];
         let stages = (0..2).map(|k| Wildfire::new(&fr[k], layers[k], layers[k + 1].clone(), scr, &p.stage(plan[k].0, plan[k].1), [255.0, 140.0, 40.0], 90.0, 1.0, k as u64)).collect();
         let ends = plan.iter().map(|&(st, sp)| st + sp + p.end()).collect();
-        let fx = Stages { stages, ends };
+        let fx = Stages::new(stages, ends, 1.0);
         let at = |t: f64| {
             let mut b = vec![0u8; scr.fw * scr.fh * 3];
             fx.draw(&mut b, t);
@@ -748,6 +820,49 @@ mod tests {
         assert!(at(0.0) == scr.render(&l0));
         assert!(at(plan[1].0 - 0.05) == scr.render(&l1));
         assert!(at((n - 1) as f64 / 30.0) == scr.render(&l2));
+        assert!(fx.stages[1].fade_in.is_none());
+    }
+
+    #[test]
+    fn overlap_plan_and_frames() {
+        // 重ね: 次の火を overlap 秒早め、長さもその分短い。早めすぎ（前の火から 1 秒未満）は誤り
+        let p = set(&[("spread", "10"), ("hold", "1"), ("overlap", "8")]);
+        let (plan, len) = p.plan(2, None).unwrap();
+        assert!((plan[1].0 - (1.0 + 10.0 + 4.0 + 1.0 - 8.0)).abs() < 1e-9 && (len - (plan[1].0 + 10.0 + 4.0)).abs() < 1e-9);
+        assert!(set(&[("spread", "10"), ("overlap", "15")]).plan(2, None).is_err());
+        let (pl, l) = set(&[("overlap", "6")]).plan(2, Some(30.0)).unwrap();
+        assert!(l == 30.0 && (pl[0].1 - (30.0 - 3.0 - 8.0 + 6.0) / 2.0).abs() < 1e-9);
+        // 前の段が燃えている間に次の段が燃え始め、前の段の燃え尽きた所には次の段の絵が見える
+        let (w, h) = (40, 30);
+        let l0 = vec![30.0; w * h * 3];
+        let (l1, l2) = (vec![60.0; w * h * 3], vec![200.0; w * h * 3]);
+        let p = set(&[("spread", "4"), ("hold", "1"), ("overlap", "7"), ("smoke", "0"), ("sparks", "0"), ("flame", "0")]);
+        let (plan, len) = p.plan(2, None).unwrap();
+        let o = Opts { len, ..Opts::default() };
+        let (n, total) = o.frames();
+        let scr = Screen::new(w, h, None);
+        let fr: Vec<Front> = plan.iter().enumerate().map(|(k, &(st, sp))| Front::new(w, h, (20.0, 27.0), 90.0, &p.stage(st, sp), k as u64, total)).collect();
+        let layers = [&l0, &l1, &l2];
+        let stages = (0..2).map(|k| Wildfire::new(&fr[k], layers[k], layers[k + 1].clone(), scr, &p.stage(plan[k].0, plan[k].1), [255.0, 140.0, 40.0], 90.0, 1.0, k as u64)).collect();
+        let ends: Vec<f64> = plan.iter().map(|&(st, sp)| st + sp + p.end()).collect();
+        assert!(plan[1].0 < ends[0]);
+        let fx = Stages::new(stages, ends.clone(), 1.0);
+        assert!(fx.stages[1].fade_in == Some(1.0));
+        let t = plan[1].0 + 1.3;
+        assert!(t < ends[0]);
+        let mut b = vec![0u8; scr.fw * scr.fh * 3];
+        fx.draw(&mut b, t);
+        let next = fx.stages[1].picture(t, None);
+        let done = (0..w * h).filter(|&i| t - fr[0].tc[i] > p.burn + p.char_ + p.fade).collect::<Vec<_>>();
+        let unburnt = (0..w * h).filter(|&i| fr[0].tc[i] > t + p.heat).collect::<Vec<_>>();
+        assert!(!done.is_empty() && !unburnt.is_empty());
+        // 段 2 の画素で、まだ写真（60）でないものが前の段の燃え尽きた所に見える
+        assert!(done.iter().all(|&i| (0..3).all(|q| b[i * 3 + q] as f64 == next[i * 3 + q].round())));
+        assert!(done.iter().any(|&i| next[i * 3] != 60.0));
+        assert!(unburnt.iter().all(|&i| b[i * 3] == 30));
+        let mut last = vec![0u8; scr.fw * scr.fh * 3];
+        fx.draw(&mut last, (n - 1) as f64 / 30.0);
+        assert!(last == scr.render(&l2));
     }
 
     #[test]
@@ -836,7 +951,7 @@ mod tests {
             let t0 = f.tc[0] + p.burn + p.char_ + p.fade;
             for t in [t0 + 0.01, t0 + 0.5] {
                 if t < total {
-                    assert_eq!(fx.at(0, 0, 0, t), [10.0; 3]);
+                    assert_eq!(fx.at(&fx.under, 0, 0, 0, t), [10.0; 3]);
                 }
             }
         }

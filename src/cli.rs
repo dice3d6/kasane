@@ -2174,6 +2174,13 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
             if o.effect_under.is_empty() && o.fire_set.is_given("last") {
                 unused.push("--effect-fire-last");
             }
+            if n == 1 && o.fire_set.is_given("overlap") {
+                unused.push("--effect-fire-overlap（段が 1 つ）");
+            }
+            let overlapped = plan.windows(2).any(|q| q[1].0 < q[0].0 + q[0].1 + fp.end());
+            if !overlapped && o.fire_set.is_given("fadein") {
+                unused.push("--effect-fire-fadein（重ねた段がない）");
+            }
             if o.effect_alpha {
                 if o.fire_set.is_given("ground") {
                     unused.push("--effect-fire-ground");
@@ -2197,7 +2204,7 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
             }
             let stages: Vec<effect::Wildfire> = (0..n).map(|k| effect::Wildfire::new(&fronts[k], &layers[k], layers[k + 1].clone(), scr, &fp.stage(plan[k].0, plan[k].1), flame, wind, opts.amount, o.seed + k as u64)).collect();
             let ends: Vec<f64> = plan.iter().map(|&(st, sp)| st + sp + fp.end()).collect();
-            let fx = effect::fire::Stages { stages, ends };
+            let fx = effect::fire::Stages::new(stages, ends, fp.fadein);
             let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
             say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fx.note());
             if n > 1 {
