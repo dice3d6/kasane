@@ -11,7 +11,8 @@ pub const PREFIX: &str = "--parts-stream-";
 pub const SPECS: &[Spec] = &[
     Spec { name: "y", ty: Ty::Num(0.05, 0.95, 0.86), help: "数字の列の高さ（列の真ん中。画面の高さに対する割合）" },
     Spec { name: "size", ty: Ty::Num(16.0, 240.0, 80.0), help: "列の数字の高さ（画素）" },
-    Spec { name: "color", ty: Ty::Color("ffffff"), help: "列の数字の色" },
+    Spec { name: "look", ty: Ty::Choice(&["text", "part"], "text"), help: "数字の列の見た目（text 同じ色のまっすぐな文字・part 部品の色と向きのままの数字の図形。数字でない図形はいつも part）" },
+    Spec { name: "color", ty: Ty::Color("ffffff"), help: "列の数字の色（look text のとき）" },
     Spec { name: "shadow", ty: Ty::Num(0.0, 1.0, 0.6), help: "列の数字の影の濃さ（0 でなし）" },
     Spec { name: "lead", ty: Ty::Num(0.0, 10.0, 1.0), help: "最初の数字が左の端に着くまで（秒）" },
     Spec { name: "start", ty: Ty::Num(0.02, 3.0, 0.5), help: "始めの 1 桁の間（秒）" },
@@ -224,8 +225,10 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
             (ox + cx * sc, oy + cy * sc, unit[i].2, unit[i].1 * sc)
         })
         .collect();
-    // 列の色: 数字は列の色（印は印の色）、ほかの図形は部品の色のまま
-    let tick_col = |i: usize| if dg.is_none() { inp.shapes[i].color } else if marked(i) { col_m } else { col_t };
+    // 列の見た目: 数字の text は列の色（印は印の色）でまっすぐ、part とほかの図形は部品の色と向きのまま（数字の印は印の色）
+    let part = dg.is_none() || s.str("look") == "part";
+    let tick_col = |i: usize| if dg.is_some() && marked(i) { col_m } else if part { inp.shapes[i].color } else { col_t };
+    let tick_ang = |i: usize| if part { unit[i].2 } else { 0.0 };
     let landed = |i: usize| place(i, dest[i].0, dest[i].1, dest[i].2, dest[i].3);
     let al = inp.alpha;
     // 写真（絵の場所の大きさ）
@@ -296,9 +299,9 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
                 }
                 let c = tick_col(i);
                 if shadow > 0.0 {
-                    fill_shape(&mut buf, dim, &place(i, x + half * 0.06, ty + half * 0.06, 0.0, half), [0.0; 3], shadow, None, 1.0);
+                    fill_shape(&mut buf, dim, &place(i, x + half * 0.06, ty + half * 0.06, tick_ang(i), half), [0.0; 3], shadow, None, 1.0);
                 }
-                fill_shape(&mut buf, dim, &place(i, x, ty, 0.0, half), c, 1.0, None, 1.0);
+                fill_shape(&mut buf, dim, &place(i, x, ty, tick_ang(i), half), c, 1.0, None, 1.0);
             }
             if pi && k <= 1 {
                 let x = slot_x(0, pitch, dot) - off + pitch / 2.0 + dot / 2.0 - pitch * 0.06;
@@ -325,7 +328,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
             let c1 = inp.shapes[i].color;
             let col: [f64; 3] = std::array::from_fn(|q| c0[q] + (c1[q] - c0[q]) * e);
             let kk = half * (dk / half).powf(e);
-            fill_shape(&mut buf, dim, &place(i, x, y, da * e, kk), col, 1.0 + (al - 1.0) * e, None, 1.0);
+            fill_shape(&mut buf, dim, &place(i, x, y, tick_ang(i) + (da - tick_ang(i)) * e, kk), col, 1.0 + (al - 1.0) * e, None, 1.0);
         }
         // 完成形の文字（GDR-ANIM-030）
         if let Some(ft) = &inp.finale_text {

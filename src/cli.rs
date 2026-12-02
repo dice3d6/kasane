@@ -827,8 +827,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         return Err("--parts-ui は --parts と一緒に使います".into());
     }
     if o.parts_stream {
-        if o.kinds.only() != Some(Kind::Digit) && ["color", "mark", "mark-color"].iter().any(|k| o.stream_set.is_given(k)) {
-            return Err("--parts-stream-color・-mark・-mark-color は数字の図形（--shape digit）のときだけ使えます（ほかの図形は部品の色のまま流れる）".into());
+        if o.kinds.only() != Some(Kind::Digit) && ["look", "color", "mark", "mark-color"].iter().any(|k| o.stream_set.is_given(k)) {
+            return Err("--parts-stream-look・-color・-mark・-mark-color は数字の図形（--shape digit）のときだけ使えます（ほかの図形は部品の色のまま流れる）".into());
         }
         if o.parts_reverse || o.parts_quiz || o.parts_texts.is_some() || o.hype || o.parts_av.is_some() || o.parts_burst.is_some() || o.title.is_some() {
             return Err("--parts-ui stream は --parts-reverse・--parts-quiz・--parts-texts・--parts-hype・--parts-avalanche・--parts-burst・--title と一緒に使えません（ストリーム UI は箱を使わない）".into());
