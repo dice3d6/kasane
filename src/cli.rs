@@ -919,8 +919,10 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             if name == "wildfire" && o.fire_set.is_given("ground") {
                 return Err("--effect-fire-ground は wildfire-away の焼け野原の色です（wildfire では描いた絵が現れる）".into());
             }
-            if o.fire_set.str("sound") == "synth" && o.effect_alpha {
-                return Err("--effect-fire-sound synth は --effect-alpha と一緒に使えません（透明の .mov には音を入れない）".into());
+            // 差し込む音（GDR-IO-024）: 書き方は描く前に・透明とは使えない
+            effect::fire_sound::parse_se(o.fire_set.str("se"))?;
+            if !o.fire_set.str("se").trim().is_empty() && o.effect_alpha {
+                return Err("--effect-fire-se は --effect-alpha と一緒に使えません（透明の .mov には音を入れない）".into());
             }
             if !o.effect_under.is_empty() && o.effect_alpha {
                 return Err("--effect-under は --effect-alpha と一緒に使えません（透明では下のものを入れない。編集ソフトで下に置く）".into());
@@ -1435,6 +1437,10 @@ struct Common<'a> {
 
 /// 音（曲・効果音）を、描き始める前に確かめる（読めるか・使う所が曲の中か・書き手が音の設定で書けるか。GDR-IO-017・018）
 fn check_audio(o: &Opt) -> Result<(), String> {
+    // 野火に差し込む音（GDR-IO-024）: ファイルがあるか・読めるか
+    for f in effect::fire_sound::parse_se(o.fire_set.str("se"))? {
+        crate::platform::audio_duration(&f.path).map_err(|e| format!("--effect-fire-se: {e}"))?;
+    }
     if o.music.is_none() && o.se.is_none() && o.jingle.is_none() {
         return Ok(());
     }
@@ -2221,10 +2227,11 @@ fn video_layer(o: &Opt, k: usize, path: &str, iw: usize, ih: usize, reveal: f64,
 
 /// 動画の層の音（`--effect-video-audio`。GDR-ANIM-036）: none なら None。数は層の 1 つ・follow は燃え継ぐのに合わせて層から層へ。
 /// 層の時刻の決め方（start・from・end）は絵と同じ。形式と抑えは曲（GDR-IO-017）と同じ固定の値
-/// 燃える音（GDR-IO-023）があれば足してから、リミッターを 1 度だけ掛ける。どちらもなければ None
-fn video_audio<'a>(o: &'a Opt, plan: &[(f64, f64)], paths: &[String], burns: &'a [effect::fire_sound::StageBurn], fire: Option<effect::fire_sound::SoundCfg>) -> Option<movie::AudioFn<'a>> {
+/// 差し込む音（GDR-IO-024）があれば足してから、リミッターを 1 度だけ掛ける。どちらもなければ None
+fn video_audio<'a>(o: &'a Opt, plan: &[(f64, f64)], paths: &[String], burns: &'a [effect::fire_sound::StageBurn], fire: Option<effect::fire_sound::SeCfg>) -> Option<movie::AudioFn<'a>> {
     let mode = o.video_set.str("audio").to_string();
-    if mode == "none" && fire.is_none() {
+    let se = effect::fire_sound::parse_se(o.fire_set.str("se")).unwrap_or_default();
+    if mode == "none" && se.is_empty() {
         return None;
     }
     let (plan, paths) = (plan.to_vec(), paths.to_vec());
@@ -2281,10 +2288,14 @@ fn video_audio<'a>(o: &'a Opt, plan: &[(f64, f64)], paths: &[String], burns: &'a
             }
             fr.iter_mut().for_each(|v| *v *= g as f32);
         }
-        // 燃える音（フェードは自分の音だけ。足してから抑える）
-        if let Some(c) = fire {
-            let (snd, _) = effect::fire_sound::render(burns, &c, o.seed, fmt.rate, total);
-            audio::mix_into(&mut mix, &snd);
+        // 差し込む音（フェードは自分の音だけ。足してから抑える）
+        if let Some(c) = fire.filter(|_| !se.is_empty()) {
+            let mut sounds = Vec::new();
+            for f in &se {
+                let dur = platform::audio_duration(&f.path)?;
+                sounds.push(effect::fire_sound::SeSound { kind: f.kind, gain: f.gain, pcm: platform::audio_read(&f.path, 0.0, dur, fmt.rate, fmt.ch)? });
+            }
+            audio::mix_into(&mut mix, &effect::fire_sound::place(burns, &sounds, &c, fmt.rate, total));
         }
         audio::limit(&mut mix, fmt, audio::Limiter::Lookahead { limit: 0.9, look: 0.005, release: 0.2 });
         Ok((fmt, 192_000, mix))
@@ -2384,8 +2395,13 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
             if o.effect_under.is_empty() && o.fire_set.is_given("last") {
                 unused.push("--effect-fire-last");
             }
-            if !fp.sound && ["sound-volume", "crackle", "roar", "roar-tone", "ignite-sound"].iter().any(|k| o.fire_set.is_given(k)) {
-                unused.push("燃える音の値（--effect-fire-sound synth と一緒に）");
+            let se = effect::fire_sound::parse_se(o.fire_set.str("se"))?;
+            if se.is_empty() && ["se-volume", "se-follow", "se-xfade", "se-fade-in", "se-fade-out"].iter().any(|k| o.fire_set.is_given(k)) {
+                unused.push("差し込む音の値（--effect-fire-se と一緒に）");
+            }
+            // 最後の段の end は動画の終わりなので鳴らない（GDR-IO-024）
+            if se.iter().any(|f| f.kind == "end") && stage_ends.last().is_some_and(|&e| e + 1e-9 >= total) {
+                unused.push("--effect-fire-se の最後の段の end（動画の終わり）");
             }
             if n == 1 && o.fire_set.is_given("overlap") {
                 unused.push("--effect-fire-overlap（段が 1 つ）");
@@ -2458,7 +2474,7 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
                 }
             }
             let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
-            effect::write(&scr.render(&img), &pl, &fx, &opts, o.threads, movie::open_with_audio(mp4, video_audio(o, &plan, &paths, &burns, fp.sound.then_some(fp.sound_cfg)))).map_err(|e| format!("エフェクト: {e}"))?;
+            effect::write(&scr.render(&img), &pl, &fx, &opts, o.threads, movie::open_with_audio(mp4, video_audio(o, &plan, &paths, &burns, Some(fp.se_cfg)))).map_err(|e| format!("エフェクト: {e}"))?;
             say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}・{n} 段）", total, scr.fw, scr.fh);
             return Ok(());
         }
@@ -3229,11 +3245,15 @@ mod tests {
         assert!(args("a.mp4 b.svg --effect e.mp4 --effect-type wildfire --effect-video-audio loud").is_err());
         assert!(args("a.mp4 b.svg --effect e.mp4 --effect-type wildfire --effect-video-audio 2").unwrap_err().contains("層 2"));
         assert!(args("a.mp4 b.svg --effect e.mov --effect-alpha --effect-type wildfire --effect-video-audio 0").unwrap_err().contains("透明"));
-        // 燃える音と合図の表（GDR-IO-023）
-        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-sound synth --effect-fire-crackle 2 --effect-fire-cues on").is_ok());
-        assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type wildfire --effect-fire-sound synth").unwrap_err().contains("透明"));
+        // 差し込む音と合図の表（GDR-IO-023・024）。作った音のオプションは消した
+        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-se burn=f.wav,ignite=m.wav@0.5 --effect-fire-se-follow 0.5 --effect-fire-cues on").is_ok());
+        assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type wildfire --effect-fire-se burn=f.wav").unwrap_err().contains("透明"));
         assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type wildfire --effect-fire-cues on").is_ok());
-        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-sound loud").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-se smoke=f.wav").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type sand --effect-fire-se burn=f.wav").is_err());
+        for gone in ["--effect-fire-sound synth", "--effect-fire-crackle 1", "--effect-fire-roar 1"] {
+            assert!(args(&format!("a b.svg --effect e.mp4 --effect-type wildfire {gone}")).is_err(), "{gone}");
+        }
         // 燃え方の型（GDR-ANIM-035）
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-style paper --effect-fire-burn 0.6").is_ok());
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-style cloth").is_err());

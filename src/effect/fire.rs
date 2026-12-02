@@ -64,12 +64,12 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "style", ty: Ty::Choice(&["forest", "paper"], "forest"), help: "燃え方の型（forest は野火。paper は紙が燃える: 書かなかった値の既定を紙の組にする）" },
     Spec { name: "scorch", ty: Ty::Num(0.0, 1.0, 0.4), help: "前線の先の焦げの濃さ" },
     Spec { name: "scorch-color", ty: Ty::Color("462610"), help: "焦げの色" },
-    Spec { name: "sound", ty: Ty::Choice(&["none", "synth"], "none"), help: "燃える音を作るか（synth はパチパチ・ゴー・火が付く音。MP4 に入れる）" },
-    Spec { name: "sound-volume", ty: Ty::Num(0.0, 2.0, 1.0), help: "燃える音の大きさ" },
-    Spec { name: "crackle", ty: Ty::Num(0.0, 3.0, 1.0), help: "パチパチの多さ" },
-    Spec { name: "roar", ty: Ty::Num(0.0, 3.0, 1.0), help: "ゴーの大きさ" },
-    Spec { name: "roar-tone", ty: Ty::Num(40.0, 600.0, 140.0), help: "ゴーの高さ（Hz）" },
-    Spec { name: "ignite-sound", ty: Ty::Num(0.0, 2.0, 1.0), help: "火が付く音の大きさ" },
+    Spec { name: "se", ty: Ty::Text(""), help: "差し込む音（種類=ファイル[@倍率] をカンマで。種類は ignite（段の火）・spot（飛び火）・peak（いちばん燃えている時）・end（段の終わり）に 1 回、burn は燃えている間に繰り返す。倍率 0〜2。MP4 に入れる）" },
+    Spec { name: "se-volume", ty: Ty::Num(0.0, 2.0, 1.0), help: "差し込んだ音の大きさ" },
+    Spec { name: "se-follow", ty: Ty::Num(0.0, 1.0, 1.0), help: "burn の大きさを燃えている広さに合わせる強さ（0 で一定）" },
+    Spec { name: "se-xfade", ty: Ty::Num(0.0, 5.0, 0.5), help: "burn の繰り返しの継ぎ目の重ね（秒）" },
+    Spec { name: "se-fade-in", ty: Ty::Num(0.0, 5.0, 0.3), help: "burn の頭のフェード（秒）" },
+    Spec { name: "se-fade-out", ty: Ty::Num(0.005, 5.0, 0.3), help: "burn の終わりと、動画の終わりで切れる音のフェード（秒）" },
     Spec { name: "cues", ty: Ty::Choice(&["off", "on"], "off"), help: "合図の表（{動画の名前}.cues.txt。火・飛び火・いちばん燃えている時刻・段の終わり）を書くか" },
     Spec { name: "char-color", ty: Ty::Color("1a1412"), help: "炭の色" },
     Spec { name: "smoke-color", ty: Ty::Color("4a4542"), help: "煙の色" },
@@ -96,9 +96,6 @@ pub const PAPER: &[(&str, &str)] = &[
     ("glow", "0.4"),
     ("bloom", "0.15"),
     ("haze", "0.2"),
-    ("crackle", "1.6"),
-    ("roar", "0.5"),
-    ("roar-tone", "260"),
 ];
 
 /// 既定の値の表
@@ -186,9 +183,8 @@ pub struct Params {
     pub ash_color: [f64; 3],
     pub ash_size: f64,
     pub ash_rise: f64,
-    /// 燃える音（GDR-IO-023）
-    pub sound: bool,
-    pub sound_cfg: super::fire_sound::SoundCfg,
+    /// 差し込む音の値と合図の表（GDR-IO-023・024）
+    pub se_cfg: super::fire_sound::SeCfg,
     pub cues: bool,
     /// 段の番号（0 から。段ごとの色を選ぶ）
     pub index: usize,
@@ -299,8 +295,7 @@ impl Params {
             ash_color: s.color("ash-color"),
             ash_size: s.num("ash-size"),
             ash_rise: s.num("ash-rise"),
-            sound: s.str("sound") == "synth",
-            sound_cfg: super::fire_sound::SoundCfg { volume: s.num("sound-volume"), crackle: s.num("crackle"), roar: s.num("roar"), roar_tone: s.num("roar-tone"), ignite: s.num("ignite-sound") },
+            se_cfg: super::fire_sound::SeCfg { volume: s.num("se-volume"), follow: s.num("se-follow"), xfade: s.num("se-xfade"), fade_in: s.num("se-fade-in"), fade_out: s.num("se-fade-out") },
             cues: s.str("cues") == "on",
             index: 0,
         }

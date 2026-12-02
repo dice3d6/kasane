@@ -1,9 +1,6 @@
-//! 野火の燃える音（GDR-IO-023）: 火が届く時刻の表から燃えている広さ A(t) を求め、パチパチ（数が A に比べる短い弾け）・
-//! ゴー（大きさが √A に比べる低い雑音）・火が付く音（段の火・飛び火で膨らんで消える雑音）を混ぜる。描く前に 1 本のスレッドで作る。
-//! 合図の表（火・飛び火・いちばん燃えている時刻・段の終わり）も作る。
-
-use crate::synth::{whoosh, WhooshCfg};
-use std::f64::consts::{PI, TAU};
+//! 野火の音（GDR-IO-023・024）: 火が届く時刻の表から燃えている広さ A(t) と合図の表（火・飛び火・いちばん燃えている時刻・
+//! 段の終わり）を求め、使う人の音のファイル（`--effect-fire-se`）を差し込む。1 回の音は合図の表の時刻に、`burn` は燃えている間
+//! 繰り返して、大きさを燃えている広さに合わせて鳴らす。描いた後、動画の出口を開くときに 1 本のスレッドで作る。
 
 /// ならしの基準（既定の 1 段の平均の燃えている割合 = 既定の burn ÷ 既定の燃え広がる時間）と上限
 const A0: f64 = 0.45 / 9.5;
@@ -54,113 +51,130 @@ pub fn norm_area(stages: &[StageBurn], t: f64) -> f64 {
     (stages.iter().map(|s| s.area(t)).sum::<f64>() / A0).min(A_MAX)
 }
 
-/// 音の値（表から）
+/// 差し込む音の種類（GDR-IO-024）
+pub const KINDS: [&str; 5] = ["ignite", "spot", "peak", "end", "burn"];
+
+/// 差し込む音（種類・ファイル・倍率）
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeFile {
+    pub kind: &'static str,
+    pub path: String,
+    pub gain: f64,
+}
+
+/// `--effect-fire-se 種類=ファイル[@倍率],…` を読む（`--parts-se` と同じ書き方。倍率 0〜2。`+` は今は誤り）
+pub fn parse_se(v: &str) -> Result<Vec<SeFile>, String> {
+    let mut out: Vec<SeFile> = Vec::new();
+    for item in v.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+        let Some((k, f)) = item.split_once('=') else {
+            return Err(format!("--effect-fire-se は 種類=ファイル[@倍率] をカンマで並べます（種類は {}）: {item}", KINDS.join("・")));
+        };
+        let kind = *KINDS.iter().find(|&&x| x == k.trim()).ok_or_else(|| format!("--effect-fire-se の種類は {} です: {k}", KINDS.join("・")))?;
+        if out.iter().any(|x| x.kind == kind) {
+            return Err(format!("--effect-fire-se の {kind} が 2 回あります"));
+        }
+        if f.contains('+') {
+            return Err(format!("--effect-fire-se は 1 つの種類に 1 つのファイルです（+ で並べられません）: {item}"));
+        }
+        let (path, gain) = match f.rsplit_once('@') {
+            Some((p, g)) => {
+                let g: f64 = g.trim().parse().map_err(|_| format!("--effect-fire-se の倍率が読めません: {item}"))?;
+                if !(0.0..=2.0).contains(&g) {
+                    return Err(format!("--effect-fire-se の倍率は 0〜2 です: {item}"));
+                }
+                (p.trim(), g)
+            }
+            None => (f.trim(), 1.0),
+        };
+        if path.is_empty() {
+            return Err(format!("--effect-fire-se のファイルがありません: {item}"));
+        }
+        out.push(SeFile { kind, path: path.to_string(), gain });
+    }
+    Ok(out)
+}
+
+/// 差し込みの値（表から）
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SoundCfg {
+pub struct SeCfg {
     pub volume: f64,
-    pub crackle: f64,
-    pub roar: f64,
-    pub roar_tone: f64,
-    pub ignite: f64,
+    pub follow: f64,
+    pub xfade: f64,
+    pub fade_in: f64,
+    pub fade_out: f64,
 }
 
-/// 小さな乱数（音のための番号。絵の乱数と別）
-struct Rng(u64);
-impl Rng {
-    fn new(seed: u64) -> Rng {
-        Rng(seed ^ 0x5f1e_50dd_a11c_e0de)
-    }
-    fn next(&mut self) -> f64 {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (self.0 >> 11) as f64 / (1u64 << 53) as f64
-    }
-    fn noise(&mut self) -> f64 {
-        self.next() * 2.0 - 1.0
-    }
+/// 読んだ音（種類・倍率・左右を交互の 2 ch の音の列）
+pub struct SeSound {
+    pub kind: &'static str,
+    pub gain: f64,
+    pub pcm: Vec<f32>,
 }
 
-/// 2 次の帯域通過（RBJ）の係数
-fn bandpass(f: f64, q: f64, rate: f64) -> [f64; 5] {
-    let w = TAU * f / rate;
-    let al = w.sin() / (2.0 * q);
-    let a0 = 1.0 + al;
-    [al / a0, 0.0, -al / a0, -2.0 * w.cos() / a0, (1.0 - al) / a0]
-}
-
-/// 燃える音（左右を交互・total 標本 × 2 ch・rate Hz）。弾けの数も返す
-pub fn render(stages: &[StageBurn], c: &SoundCfg, seed: u64, rate: u32, total: usize) -> (Vec<f32>, usize) {
+/// 差し込んだ音を鳴らす（左右を交互・total 標本 × 2 ch・rate Hz）。1 回の音は合図の表の行の時刻に強さを掛けて、
+/// burn は最初の火から最後の段の終わりまで繰り返し、大きさを (1 − f) + f × min(1, √A') にする
+pub fn place(stages: &[StageBurn], sounds: &[SeSound], c: &SeCfg, rate: u32, total: usize) -> Vec<f32> {
     let r = rate as f64;
-    let mut out = vec![0.0f64; total * 2];
-    let ap: Vec<f64> = (0..total).map(|k| norm_area(stages, k as f64 / r)).collect();
-    let mut rng = Rng::new(seed);
-    // ゴー: 雑音を roar-tone で 1 次の低域通過 2 回、実効値を 1 にならし、√A' とゆらぎを掛ける
-    if c.roar > 0.0 {
-        let a = 1.0 - (-TAU * c.roar_tone / r).exp();
-        for ch in 0..2 {
-            let mut nz = Rng::new(seed.wrapping_add(17 + ch as u64));
-            let (mut p, mut q) = (0.0, 0.0);
-            let mut v: Vec<f64> = (0..total)
-                .map(|_| {
-                    p += a * (nz.noise() - p);
-                    q += a * (p - q);
-                    q
-                })
-                .collect();
-            let rms = (v.iter().map(|x| x * x).sum::<f64>() / v.len().max(1) as f64).sqrt().max(1e-12);
-            let ph = [rng.next() * TAU, rng.next() * TAU, rng.next() * TAU];
-            for (k, x) in v.iter_mut().enumerate() {
-                let t = k as f64 / r;
-                let fl = 1.0 + 0.25 * (0.5 * (TAU * 0.7 * t + ph[0]).sin() + 0.3 * (TAU * 1.9 * t + ph[1]).sin() + 0.2 * (TAU * 2.9 * t + ph[2]).sin());
-                out[k * 2 + ch] += *x / rms * c.roar * 0.15 * ap[k].sqrt() * fl;
+    let mut out = vec![0.0f32; total * 2];
+    let fo = ((c.fade_out * r) as usize).max(1);
+    let rows = cues(stages);
+    for s in sounds.iter().filter(|s| s.kind != "burn") {
+        let n = s.pcm.len() / 2;
+        for &(t, _, strength) in rows.iter().filter(|row| row.1 == s.kind) {
+            let k0 = (t * r).round() as usize;
+            if k0 >= total {
+                continue;
             }
-        }
-    }
-    // パチパチ: 率 crackle × 40 × A' の積分 Λ の上に、指数分布の間隔で弾けを置く
-    let mut pops = 0;
-    if c.crackle > 0.0 {
-        let mut lam = 0.0;
-        let mut next = -(1.0 - rng.next()).ln();
-        for k in 0..total {
-            lam += c.crackle * 40.0 * ap[k] / r;
-            while lam >= next {
-                next += -(1.0 - rng.next()).ln();
-                pops += 1;
-                let len = 0.002 + 0.010 * rng.next();
-                let n = (len * r * 3.0) as usize;
-                let bp = bandpass(1000.0 + 5000.0 * rng.next(), 1.5, r);
-                let amp = 0.25 * (0.3 + 0.7 * rng.next());
-                let th = (rng.next() + 0.5) * PI / 4.0;
-                let (gl, gr) = (th.cos() * 2f64.sqrt(), th.sin() * 2f64.sqrt());
-                let (mut x1, mut x2, mut y1, mut y2) = (0.0, 0.0, 0.0, 0.0);
-                // 帯を通すと山が小さくなるので、通す前の雑音を 4 倍に
-                for i in 0..n.min(total - k) {
-                    let x = 4.0 * rng.noise() * (-(i as f64) / (len * r / 3.0)).exp();
-                    let y = bp[0] * x + bp[1] * x1 + bp[2] * x2 - bp[3] * y1 - bp[4] * y2;
-                    (x2, x1, y2, y1) = (x1, x, y1, y);
-                    out[(k + i) * 2] += y * amp * gl;
-                    out[(k + i) * 2 + 1] += y * amp * gr;
+            let g = s.gain * c.volume * strength;
+            let len = n.min(total - k0);
+            // 動画の終わりで切れるなら、終わりの fade_out で消す
+            let cut = len < n;
+            for i in 0..len {
+                let fade = if cut && len - i <= fo { (len - i - 1) as f64 / fo as f64 } else { 1.0 };
+                for ch in 0..2 {
+                    out[(k0 + i) * 2 + ch] += (s.pcm[i * 2 + ch] as f64 * g * fade) as f32;
                 }
             }
         }
     }
-    // 火が付く音: 段の火（0.8）と飛び火（× 0.4）で、雑音が膨らんで消える（箱の音の作り。雑音の種は固定）
-    if c.ignite > 0.0 {
-        let w = whoosh(&WhooshCfg { len: 0.5, tone_low: 0.02, tone_high: 0.27, pan: 0.0 }, rate, 2);
-        for s in stages {
-            let fires = std::iter::once((s.start, 0.8)).chain(s.spots.iter().map(|&t| (t, 0.32)));
-            for (t, g) in fires {
-                let k0 = (t * r).round().max(0.0) as usize;
-                let g = g * c.ignite * s.presence(t + 0.25);
-                for (i, v) in w.iter().enumerate() {
-                    let o = k0 * 2 + i;
-                    if o < out.len() {
-                        out[o] += *v as f64 * g;
-                    }
+    if let Some(s) = sounds.iter().find(|s| s.kind == "burn")
+        && let (Some(first), Some(last)) = (stages.iter().map(|x| x.start).reduce(f64::min), stages.iter().map(|x| x.end).reduce(f64::max))
+    {
+        let n = s.pcm.len() / 2;
+        let (k0, k1) = (((first * r).round() as usize).min(total), ((last * r).round() as usize).min(total));
+        let play = k1.saturating_sub(k0);
+        let x = if n < play { ((c.xfade * r) as usize).min(n / 2) } else { 0 };
+        let period = n.saturating_sub(x).max(1);
+        let fi = (c.fade_in * r) as usize;
+        for k in 0..play {
+            // 繰り返し: period ごとに、頭の x 標本で前の尻と重ねる（等しい力）
+            let (n_, q) = (k / period, k % period);
+            let (a, b, ga, gb) = if n < play && n_ > 0 && q < x {
+                let u = q as f64 / x as f64;
+                (q, Some(period + q), (std::f64::consts::FRAC_PI_2 * u).sin(), (std::f64::consts::FRAC_PI_2 * (1.0 - u)).sin())
+            } else if k < n || n < play {
+                (q, None, 1.0, 0.0)
+            } else {
+                break;
+            };
+            let t = (k0 + k) as f64 / r;
+            let mut g = s.gain * c.volume * ((1.0 - c.follow) + c.follow * norm_area(stages, t).sqrt().min(1.0));
+            if fi > 0 && k < fi {
+                g *= k as f64 / fi as f64;
+            }
+            if play - k <= fo {
+                g *= (play - k - 1) as f64 / fo as f64;
+            }
+            for ch in 0..2 {
+                let mut v = s.pcm[a * 2 + ch] as f64 * ga;
+                if let Some(b) = b {
+                    v += s.pcm[b * 2 + ch] as f64 * gb;
                 }
+                out[(k0 + k) * 2 + ch] += (v * g) as f32;
             }
         }
     }
-    (out.iter().map(|&v| (v * c.volume) as f32).collect(), pops)
+    out
 }
 
 /// 合図の表の行（時刻・種類・強さ）: 段の火・飛び火・いちばん燃えている時刻・段の終わり。時刻は初めて映るコマの時刻（GDR-ANIM-029）
@@ -209,24 +223,37 @@ mod tests {
     }
 
     #[test]
-    fn sound() {
+    fn parse() {
+        let v = parse_se("burn=fire.wav, ignite=m.wav@0.5").unwrap();
+        assert_eq!(v[1], SeFile { kind: "ignite", path: "m.wav".into(), gain: 0.5 });
+        for bad in ["burn", "smoke=a.wav", "burn=a.wav,burn=b.wav", "burn=a.wav@3", "burn=a.wav+b.wav", "burn=@1"] {
+            assert!(parse_se(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn placing() {
+        // 1 段（火 1 秒・燃え広がる 9.5 秒・終わり 14.5 秒）。ignite は 1 秒から 1 で、spot は 0.4 で鳴る。end は動画の終わりなら鳴らさない
         let st = [stage(4000, 1.0, 9.5)];
-        let c = SoundCfg { volume: 1.0, crackle: 1.0, roar: 1.0, roar_tone: 140.0, ignite: 1.0 };
-        let total = 48000 * 16;
-        let (v, pops) = render(&st, &c, 3, 48000, total);
+        let c = SeCfg { volume: 1.0, follow: 1.0, xfade: 0.1, fade_in: 0.0, fade_out: 0.01 };
+        let r = 1000;
+        let one = |kind| SeSound { kind, gain: 1.0, pcm: vec![0.5; 2 * 100] };
+        let total = 14500;
+        let v = place(&st, &[one("ignite"), one("spot"), one("end")], &c, r, total);
+        assert!(v[..2000].iter().all(|&x| x == 0.0) && v[2000] == 0.5 && v[2 * 1050] == 0.5);
+        let spot = (st[0].spots[0] * 30.0).ceil() / 30.0;
+        assert!((v[(spot * 1000.0).round() as usize * 2] - 0.2).abs() < 1e-6);
         assert_eq!(v.len(), total * 2);
-        // 弾けの数の期待は ∫ 40 A' dt ≒ 40 × 9.5
-        assert!((pops as f64 - 380.0).abs() < 80.0, "{pops}");
-        // 同じ種で同じ音・火の前（0.5 秒）は無音
-        assert_eq!(render(&st, &c, 3, 48000, total).0, v);
-        assert!(v[..48000].iter().all(|&x| x == 0.0));
-        // ゴーだけ・0 で無音
-        let quiet = SoundCfg { crackle: 0.0, ignite: 0.0, roar: 0.0, ..c };
-        assert!(render(&st, &quiet, 3, 48000, total).0.iter().all(|&x| x == 0.0));
-        let roar = SoundCfg { crackle: 0.0, ignite: 0.0, ..c };
-        let rv = render(&st, &roar, 3, 48000, total).0;
-        let rms = |a: usize, b: usize| (rv[a * 96000..b * 96000].iter().map(|&x| (x as f64).powi(2)).sum::<f64>() / ((b - a) * 96000) as f64).sqrt();
-        assert!(rms(4, 6) > 0.08 && rms(4, 6) < 0.25, "{}", rms(4, 6));
+        // burn: 火から鳴り、短い音を繰り返す。速く燃える所（A' ≥ 1）では大きさ 1・follow 0 で一定
+        let b = SeSound { kind: "burn", gain: 1.0, pcm: vec![0.5; 2 * 300] };
+        let w = place(&st, &[b], &c, r, total);
+        assert!(w[..1990].iter().all(|&x| x == 0.0) && w[2 * 6000].abs() > 0.4);
+        // 遅く燃える段（A' < 1）では follow で小さくなる
+        let slow = [stage(4000, 1.0, 40.0)];
+        let tot2 = 46000;
+        let mk = |f| place(&slow, &[SeSound { kind: "burn", gain: 1.0, pcm: vec![0.5; 2 * 300] }], &SeCfg { follow: f, ..c }, r, tot2);
+        let (a1, a0) = (mk(1.0), mk(0.0));
+        assert!(a1[2 * 20000] < a0[2 * 20000] - 0.1, "{} {}", a1[2 * 20000], a0[2 * 20000]);
     }
 
     #[test]
