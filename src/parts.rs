@@ -8,6 +8,8 @@ use crate::movie::{Open, Sink};
 use crate::quiz::{self, Item, Overlay};
 use std::f64::consts::PI;
 
+pub mod stream;
+
 /// 画面（縦長に固定）と 1 秒のコマの数
 pub const W: usize = 720;
 pub const H: usize = 1280;

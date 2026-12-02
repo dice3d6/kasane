@@ -1,0 +1,368 @@
+//! 流れる数字の型（`--parts-stream`。GDR-FIT-016 の追記）: 箱を使わず、数字の列が右から左へ流れ、
+//! 左の端で切れかけた数字がそのまま数字の図形に変わって（向き・大きさ・色）絵の場所へはまる。
+//! 列の n 番目の数字が n 番目の図形（置いた順）。印の桁（既定は円周率のファインマン・ポイント）は赤で、
+//! 印が右の端に見えてから左の端で切れるまで、動画全体をスローにする。
+
+use super::*;
+use crate::opts::{Set, Spec, Ty};
+
+pub const PREFIX: &str = "--parts-stream-";
+pub const SPECS: &[Spec] = &[
+    Spec { name: "y", ty: Ty::Num(0.05, 0.95, 0.86), help: "数字の列の高さ（列の真ん中。画面の高さに対する割合）" },
+    Spec { name: "size", ty: Ty::Num(16.0, 240.0, 80.0), help: "列の数字の高さ（画素）" },
+    Spec { name: "color", ty: Ty::Color("ffffff"), help: "列の数字の色" },
+    Spec { name: "shadow", ty: Ty::Num(0.0, 1.0, 0.6), help: "列の数字の影の濃さ（0 でなし）" },
+    Spec { name: "lead", ty: Ty::Num(0.0, 10.0, 1.0), help: "最初の数字が左の端に着くまで（秒）" },
+    Spec { name: "start", ty: Ty::Num(0.02, 3.0, 0.5), help: "始めの 1 桁の間（秒）" },
+    Spec { name: "ramp", ty: Ty::Num(1.0, 100000.0, 200.0), help: "速くなりきるまでの桁の数（間は始めから一定の比で縮む）" },
+    Spec { name: "build", ty: Ty::Num(2.0, 600.0, 40.0), help: "全部の数字を流しきる長さ（秒。スローで延びる分を除く）" },
+    Spec { name: "fly", ty: Ty::Num(0.1, 5.0, 0.9), help: "数字が左の端から絵の場所へ飛ぶ時間（秒）" },
+    Spec { name: "arc", ty: Ty::Num(0.0, 1.0, 0.2), help: "飛ぶ道の膨らみ（画面の高さに対する割合）" },
+    Spec { name: "mark", ty: Ty::Text("auto"), help: "赤にしてスローにする桁（auto は円周率のときファインマン・ポイント 762-767・off・小数の桁の番号の範囲 762-767 をカンマで並べる）" },
+    Spec { name: "mark-color", ty: Ty::Color("ff3b30"), help: "印の桁の色" },
+    Spec { name: "mark-step", ty: Ty::Num(0.02, 5.0, 0.3), help: "印が見えている間の 1 桁の間（秒。動画全体がこの速さになる）" },
+    Spec { name: "mark-ease", ty: Ty::Num(0.0, 200.0, 12.0), help: "スローへ入る・抜ける桁の数（なめらかに移る）" },
+    Spec { name: "hold", ty: Ty::Num(0.0, 10.0, 1.0), help: "最後の数字がはまってから写真へ移り始めるまで（秒）" },
+    Spec { name: "fade", ty: Ty::Num(0.0, 10.0, 2.4), help: "描いた絵から写真へ移る長さ（秒。0 で移らない）" },
+    Spec { name: "end", ty: Ty::Num(0.0, 30.0, 4.0), help: "完成形で止める長さ（秒。完成形の文字があれば読み終えるまで延ばす）" },
+];
+
+pub fn defaults() -> Set {
+    Set::new(PREFIX, SPECS)
+}
+
+/// 時刻の計画: 数字ごとの飛び立ち（進みの時刻）と、進みの時刻 ↔ 動画の時刻の折れ線
+pub struct Plan {
+    /// 飛び立ち（進みの時刻。0 から）
+    pub launch: Vec<f64>,
+    /// 対応の節（進みの時刻・動画の時刻。昇順）
+    knots: Vec<(f64, f64)>,
+    pub fly: f64,
+    /// 進みの時刻: 最後がはまる・写真へ移り始める・完成形の始まり
+    pub done: f64,
+    pub photo0: f64,
+    pub fin: f64,
+    /// 動画の長さ（秒）
+    pub len: f64,
+    /// スローの区間（動画の時刻）
+    pub slow: Option<(f64, f64)>,
+}
+
+impl Plan {
+    /// 動画の時刻 → 進みの時刻
+    pub fn to_p(&self, v: f64) -> f64 {
+        let k = &self.knots;
+        let i = k.partition_point(|q| q.1 <= v);
+        if i == 0 {
+            return v - k[0].1 + k[0].0;
+        }
+        if i == k.len() {
+            let l = k[k.len() - 1];
+            return v - l.1 + l.0;
+        }
+        let (a, b) = (k[i - 1], k[i]);
+        a.0 + (v - a.1) / (b.1 - a.1).max(1e-12) * (b.0 - a.0)
+    }
+
+    /// 進みの時刻 → 動画の時刻
+    pub fn to_v(&self, p: f64) -> f64 {
+        let k = &self.knots;
+        let i = k.partition_point(|q| q.0 <= p);
+        if i == 0 {
+            return p - k[0].0 + k[0].1;
+        }
+        if i == k.len() {
+            let l = k[k.len() - 1];
+            return p - l.0 + l.1;
+        }
+        let (a, b) = (k[i - 1], k[i]);
+        a.1 + (p - a.0) / (b.0 - a.0).max(1e-12) * (b.1 - a.1)
+    }
+}
+
+/// 始めの間 d0 から、ramp 桁で d1 まで一定の比で縮み、その後は d1
+fn interval(i: usize, d0: f64, d1: f64, ramp: f64) -> f64 {
+    d0 * (d1 / d0).powf((i as f64 / ramp).min(1.0))
+}
+
+/// 間の合計が build になる、速くなりきった間（二分で探す）
+fn solve_end(n: usize, d0: f64, ramp: f64, build: f64) -> f64 {
+    let sum = |d1: f64| (0..n.saturating_sub(1)).map(|i| interval(i, d0, d1, ramp)).sum::<f64>();
+    let (mut lo, mut hi) = (1e-6, d0);
+    if sum(hi) <= build {
+        return d0;
+    }
+    for _ in 0..100 {
+        let m = (lo * hi).sqrt();
+        if sum(m) > build { hi = m } else { lo = m }
+    }
+    lo
+}
+
+/// 計画を立てる。vis: 列に見える桁の数（印が右の端に見え始める所を決める）
+pub fn plan(n: usize, s: &Set, mark: &[(usize, usize)], vis: usize, fin_need: f64) -> Plan {
+    let (d0, ramp, build) = (s.num("start"), s.num("ramp"), s.num("build"));
+    let d1 = solve_end(n, d0, ramp, build);
+    let lead = s.num("lead");
+    let mut launch = Vec::with_capacity(n);
+    let mut p = lead;
+    for i in 0..n {
+        launch.push(p);
+        p += interval(i, d0, d1, ramp);
+    }
+    // スロー: 印の始めが右の端に見えてから、印の終わりが左の端で飛び立つまで。前後 mark-ease 桁でなめらかに
+    let step = s.num("mark-step");
+    let ease_n = s.num("mark-ease");
+    let win = mark.first().map(|&(a, e)| (a.saturating_sub(vis) as f64, e as f64));
+    let wgt = |i: usize| -> f64 {
+        let Some((a, e)) = win else { return 0.0 };
+        let x = i as f64;
+        let k = if x < a { 1.0 - (a - x) / ease_n.max(1e-9) } else if x > e { 1.0 - (x - e) / ease_n.max(1e-9) } else { 1.0 };
+        let k = k.clamp(0.0, 1.0);
+        k * k * (3.0 - 2.0 * k)
+    };
+    let mut knots = vec![(0.0, 0.0), (lead, lead)];
+    let mut v = lead;
+    let mut slow: Option<(f64, f64)> = None;
+    for i in 0..n.saturating_sub(1) {
+        let dp = launch[i + 1] - launch[i];
+        let w = wgt(i);
+        let dv = if w > 0.0 && step > dp { dp.powf(1.0 - w) * step.powf(w) } else { dp };
+        if w >= 1.0 {
+            slow = Some(slow.map_or((v, v + dv), |s| (s.0, v + dv)));
+        }
+        v += dv;
+        knots.push((launch[i + 1], v));
+    }
+    let fly = s.num("fly");
+    let last = launch.last().copied().unwrap_or(lead);
+    let done = last + fly;
+    let photo0 = done + s.num("hold");
+    let fin = photo0 + s.num("fade");
+    let tail = s.num("end").max(fin_need);
+    let len = (v + (fin + tail - last)).max(0.0);
+    Plan { launch, knots, fly, done, photo0, fin, len: (len * FPS).ceil() / FPS, slow }
+}
+
+/// 列の数字の、左の端からの距離（真ん中。円周率は 3 の後に小数点の分を空ける）
+fn slot_x(i: usize, pitch: f64, dot: f64) -> f64 {
+    i as f64 * pitch + if i >= 1 { dot } else { 0.0 }
+}
+
+/// 流れる数字の動画のコマを書く。区切りの時刻の表を返す
+pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Out, Vec<Scene>), String> {
+    let dg = inp.digit.as_ref().ok_or("--parts-stream は数字の図形（--shape digit）と一緒に使います")?;
+    let n = inp.shapes.len();
+    let (sw, sh) = if inp.landscape { (H, W) } else { (W, H) };
+    let dim = (sw, sh);
+    let (w, h) = (inp.w as f64, inp.h as f64);
+    // 絵の場所: 画面に収まる大きさで真ん中（箱の場所を取らない）
+    let sc = (sw as f64 / w).min(sh as f64 / h);
+    let (pwi, phi) = ((w * sc).round() as usize, (h * sc).round() as usize);
+    let (pw, ph) = (pwi as f64, phi as f64);
+    let (ox, oy) = (((sw - pwi) / 2) as f64, ((sh - phi) / 2) as f64);
+    let clip = (ox, oy, ox + pw, oy + ph);
+    // 列: 数字の高さの半分・1 桁の幅（字の箱の幅の最大）・小数点の幅
+    let half = s.num("size") / 2.0;
+    let hwm = dg.glyphs.g.iter().map(|g| g.hw).fold(0.0, f64::max);
+    let pitch = (2.0 * hwm * half * 1.12).ceil();
+    let dot = if dg.pi { pitch * 0.5 } else { 0.0 };
+    let ty = sh as f64 * s.num("y");
+    let vis = (sw as f64 / pitch).ceil() as usize + 1;
+    let digit_of = |i: usize| -> u8 {
+        match &inp.shapes[i].e {
+            Geom::Digit { d, .. } => *d,
+            _ => 0,
+        }
+    };
+    // 印の桁（列の添字）
+    let mark = match crate::hype::mark_ranges(s.str("mark"))? {
+        Some(v) => mark_index(&v, dg.pi),
+        None if dg.pi => mark_index(&[(762, 767)], true),
+        None => Vec::new(),
+    };
+    let marked = |i: usize| mark.iter().any(|&(a, e)| (a..e).contains(&i));
+    let fin_need = inp.finale_text.as_ref().map_or(0.0, |f| f.need());
+    let pl = plan(n, s, &mark, vis, fin_need);
+    let total = (pl.len * FPS).round() as usize;
+    let (col_t, col_m, shadow) = (s.color("color"), s.color("mark-color"), s.num("shadow"));
+    let arc = s.num("arc") * sh as f64;
+    // 字を画面に置く（字の真ん中・向き・高さの半分）
+    let place = |d: u8, x: f64, y: f64, a: f64, k: f64| -> Outline {
+        let (si, co) = a.sin_cos();
+        Outline { convex: false, cs: dg.glyphs.g[d as usize].contours.iter().map(|c| c.iter().map(|q| (x + k * (q.0 * co - q.1 * si), y + k * (q.0 * si + q.1 * co))).collect()).collect() }
+    };
+    // 図形の行き先（画面の座標）・向き（-π〜π）・高さの半分
+    let dest: Vec<(f64, f64, f64, f64)> = inp
+        .shapes
+        .iter()
+        .map(|sh_| match &sh_.e {
+            Geom::Digit { e, .. } => (ox + e.x * sc, oy + e.y * sc, e.a.sin().atan2(e.a.cos()), e.ry * sc),
+            g => {
+                let (x, y) = g.center();
+                (ox + x * sc, oy + y * sc, 0.0, 1.0)
+            }
+        })
+        .collect();
+    let landed = |i: usize| place(digit_of(i), dest[i].0, dest[i].1, dest[i].2, dest[i].3);
+    let al = inp.alpha;
+    // 写真（絵の場所の大きさ）
+    let photo: Vec<f64> = crate::movie::resample(inp.photo, inp.w, inp.h, pwi, phi);
+    // 完成形の文字（GDR-ANIM-030）
+    let mut ftext: Vec<(Overlay, f64, f64, f64, &crate::finale::Row)> = Vec::new();
+    if let Some(ft) = &inp.finale_text {
+        let (fs, lay) = (ft.sizes(sw, sh), ft.layout(sw, sh));
+        for (i, r) in ft.rows.iter().enumerate() {
+            let (f, (y, hh)) = (fs[i], lay[i]);
+            let oh = hh.ceil() as usize;
+            let (x, by) = (sw as f64 / 2.0, hh / 2.0 + f * 0.35);
+            let it = [
+                Item::Text { x: x + f * 0.04, y: by + f * 0.04, size: f, weight: r.weight, rgb: [0, 0, 0], a: r.shadow, text: r.text.clone() },
+                Item::Text { x, y: by, size: f, weight: r.weight, rgb: r.color.map(|v| v as u8), a: 1.0, text: r.text.clone() },
+            ];
+            ftext.push((quiz::render(&it, sw, oh)?, y, hh, pl.fin + ft.start(i), r));
+        }
+    }
+    // 着いた図形を重ねておく絵（置いた順の頭から。全部の飛ぶ時間が同じなので、着く順 = 置いた順）
+    let mut canvas = vec![0.0; sw * sh * 3];
+    for q in canvas.chunks_exact_mut(3) {
+        q.copy_from_slice(&PAGE);
+    }
+    rect(&mut canvas, dim, clip.0, clip.1, clip.2, clip.3, inp.base, 1.0);
+    let mut painted = 0usize;
+    let mut mov = open(sw, sh, total).map_err(|e| format!("流れる数字: {e}"))?;
+    let mut bytes = vec![0u8; sw * sh * 3];
+    let mut buf = vec![0.0; sw * sh * 3];
+    let (lead, d0) = (s.num("lead"), s.num("start"));
+    for f in 0..total {
+        let p = pl.to_p(f as f64 / FPS);
+        while painted < n && pl.launch[painted] + pl.fly <= p {
+            fill_shape(&mut canvas, dim, &landed(painted), inp.shapes[painted].color, al, Some(clip), 0.0);
+            painted += 1;
+        }
+        buf.copy_from_slice(&canvas);
+        // 写真へ移る（描いた絵の上に写真を混ぜる）
+        let su = if s.num("fade") > 0.0 { ((p - pl.photo0) / s.num("fade")).clamp(0.0, 1.0) } else { 0.0 };
+        if su > 0.0 {
+            let e = ease(su);
+            for y in 0..phi {
+                for x in 0..pwi {
+                    let o = ((oy as usize + y) * sw + ox as usize + x) * 3;
+                    for c in 0..3 {
+                        buf[o + c] = buf[o + c] * (1.0 - e) + photo[(y * pwi + x) * 3 + c] * e;
+                    }
+                }
+            }
+        }
+        // 列の流れ: 左の端から測った、列の頭の位置（飛び立つ所 = 左の端 x = 0 に数字の真ん中が来る）
+        let k = pl.launch.partition_point(|&l| l <= p);
+        let off = if k == 0 {
+            slot_x(0, pitch, dot) - (lead.max(1e-9) - p) / d0 * pitch
+        } else if k < n {
+            let (a, b) = (pl.launch[k - 1], pl.launch[k]);
+            let (xa, xb) = (slot_x(k - 1, pitch, dot), slot_x(k, pitch, dot));
+            xa + (xb - xa) * ((p - a) / (b - a).max(1e-12))
+        } else {
+            f64::INFINITY
+        };
+        // 列（まだ飛び立っていない数字）: 影・字。円周率の小数点は 3 と 1 の間
+        if off.is_finite() {
+            for i in k..n {
+                let x = slot_x(i, pitch, dot) - off;
+                if x > sw as f64 + pitch {
+                    break;
+                }
+                let c = if marked(i) { col_m } else { col_t };
+                if shadow > 0.0 {
+                    fill_shape(&mut buf, dim, &place(digit_of(i), x + half * 0.06, ty + half * 0.06, 0.0, half), [0.0; 3], shadow, None, 1.0);
+                }
+                fill_shape(&mut buf, dim, &place(digit_of(i), x, ty, 0.0, half), c, 1.0, None, 1.0);
+            }
+            if dg.pi && k <= 1 {
+                let x = slot_x(0, pitch, dot) - off + pitch / 2.0 + dot / 2.0 - pitch * 0.06;
+                let r = half * 0.17;
+                let yb = ty + half * 0.98 - r;
+                let sq = |dx: f64| [(x - r + dx, yb - r + dx), (x + r + dx, yb - r + dx), (x + r + dx, yb + r + dx), (x - r + dx, yb + r + dx)];
+                if shadow > 0.0 {
+                    fill(&mut buf, dim, &sq(half * 0.06), [0.0; 3], shadow, None, 1.0);
+                }
+                fill(&mut buf, dim, &sq(0.0), col_t, 1.0, None, 1.0);
+            }
+        }
+        // 飛んでいる数字: 左の端（列の上の真ん中）から、膨らんだ道で絵の場所へ。向き・大きさ・色・濃さが図形に移る
+        let j0 = pl.launch.partition_point(|&l| l + pl.fly <= p).max(painted);
+        for i in j0..k {
+            let u = ((p - pl.launch[i]) / pl.fly).clamp(0.0, 1.0);
+            let e = ease(u);
+            let (dx, dy, da, dk) = dest[i];
+            let (sx, sy) = (0.0, ty);
+            let (cx, cy) = (dx * 0.35 + 40.0 * rnd(i, 41), sy.min(dy) - arc * (0.6 + 0.8 * rnd(i, 42)));
+            let x = (1.0 - e).powi(2) * sx + 2.0 * (1.0 - e) * e * cx + e * e * dx;
+            let y = (1.0 - e).powi(2) * sy + 2.0 * (1.0 - e) * e * cy + e * e * dy;
+            let c0 = if marked(i) { col_m } else { col_t };
+            let c1 = inp.shapes[i].color;
+            let col: [f64; 3] = std::array::from_fn(|q| c0[q] + (c1[q] - c0[q]) * e);
+            let kk = half * (dk / half).powf(e);
+            fill_shape(&mut buf, dim, &place(digit_of(i), x, y, da * e, kk), col, 1.0 + (al - 1.0) * e, None, 1.0);
+        }
+        // 完成形の文字（GDR-ANIM-030）
+        if let Some(ft) = &inp.finale_text {
+            for (o, y, hh, t0, r) in &ftext {
+                let e = p - t0;
+                if e < 0.0 {
+                    continue;
+                }
+                let a = if ft.fade > 0.0 { (e / ft.fade).min(1.0) } else { 1.0 };
+                if r.band > 0.0 {
+                    rect(&mut buf, dim, 0.0, *y, sw as f64, y + hh, r.band_color, r.band * a);
+                }
+                let kk = 1.0 + r.pulse * (PI * ft.pulse_speed * e).sin().powi(2);
+                blit_scaled(&mut buf, dim, o, sw, sw as f64 / 2.0, y + hh / 2.0, kk, a);
+            }
+        }
+        for (o, v) in bytes.iter_mut().zip(&buf) {
+            *o = v.round().clamp(0.0, 255.0) as u8;
+        }
+        mov.push(&bytes).map_err(|e| format!("流れる数字: {e}"))?;
+    }
+    let out = mov.finish().map_err(|e| format!("流れる数字: {e}"))?;
+    let r = |x: f64| (x * 10.0).round() / 10.0;
+    let mut table = vec![Scene { name: format!("数字が流れてはまる（{n} 個）: 最初が飛び立つ〜最後がはまる"), start: r(pl.to_v(lead)), end: r(pl.to_v(pl.done)) }];
+    if let Some((a, b)) = pl.slow {
+        table.push(Scene { name: "印の桁のスロー".into(), start: r(a), end: r(b) });
+    }
+    if s.num("fade") > 0.0 {
+        table.push(Scene { name: "写真へ移る".into(), start: r(pl.to_v(pl.photo0)), end: r(pl.to_v(pl.fin)) });
+    }
+    table.push(Scene { name: "完成形".into(), start: r(pl.to_v(pl.fin)), end: r(total as f64 / FPS) });
+    Ok((out, table))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_builds_and_slows() {
+        let mut s = defaults();
+        let n = 2000;
+        let p0 = plan(n, &s, &[], 20, 0.0);
+        // 流しきる長さ = lead + build
+        assert!((p0.launch[n - 1] - (s.num("lead") + s.num("build"))).abs() < 1e-3, "{}", p0.launch[n - 1]);
+        assert!(p0.slow.is_none());
+        // 印があると延び、対応は行き来で戻る
+        let p1 = plan(n, &s, &[(762, 768)], 20, 0.0);
+        let (a, b) = p1.slow.unwrap();
+        assert!(b - a > 5.0 && p1.len > p0.len + 5.0, "{a} {b} {} {}", p1.len, p0.len);
+        for &v in &[0.0, 3.0, a + 0.5, b - 0.1, p1.len - 1.0] {
+            assert!((p1.to_v(p1.to_p(v)) - v).abs() < 1e-6);
+        }
+        // 印の間は 1 桁が mark-step 秒
+        let dv = p1.to_v(p1.launch[765]) - p1.to_v(p1.launch[764]);
+        assert!((dv - s.num("mark-step")).abs() < 1e-6, "{dv}");
+        let mut it = ["0.5".to_string()].into_iter();
+        assert!(s.take("--parts-stream-mark-step", &mut it).unwrap());
+        let p2 = plan(n, &s, &[(762, 768)], 20, 0.0);
+        assert!(p2.len > p1.len);
+    }
+}
