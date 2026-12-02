@@ -13,6 +13,7 @@ mod ffi;
 mod finale;
 mod fit;
 mod geom;
+mod bits;
 mod dgrid;
 mod glyph;
 mod grain;

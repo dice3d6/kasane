@@ -525,6 +525,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             }
             "--movie" => o.movie = Some(it.next().ok_or("--movie に値がありません")?),
             "--video" => o.video_out = Some(it.next().ok_or("--video に値がありません")?),
+            "--digit-read" => return Err("--digit-read はそれだけで使います（kasane --digit-read 絵.svg）".into()),
             "--quiz" => o.quiz = Some(it.next().ok_or("--quiz に値がありません")?),
             "--parts" => o.parts = Some(it.next().ok_or("--parts に値がありません")?),
             "--parts-reverse" => o.parts_reverse = true,
@@ -852,9 +853,34 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         if o.style.is_some_and(|st| st.stroke.is_some() || st.grid.is_some()) {
             return Err("数字の図形（--shape digit）は縁の線・格子の作風（stainedglass・pixelart）と一緒に使えません".into());
         }
-        let ord = o.digit_set.str("order");
+        let ord = o.digit_set.str("order").to_string();
+        let ord = ord.as_str();
         if !(ord == "free" || ord == "pi" || !ord.is_empty() && ord.bytes().all(|b| b.is_ascii_digit())) {
             return Err(format!("--digit-order は free・pi・数字の列（0〜9）です: {ord}"));
+        }
+        // 埋める文（GDR-IO-025）: 0 と 1 だけ・並びの縛りとは一緒に使わない
+        let ds = &o.digit_set;
+        let (msg, mf) = (ds.is_given("message"), ds.is_given("message-file"));
+        if msg && mf {
+            return Err("--digit-message と --digit-message-file は一緒に使えません".into());
+        }
+        if msg && ds.str("message").is_empty() || mf && ds.str("message-file").is_empty() {
+            return Err("埋める文が空です".into());
+        }
+        if msg || mf {
+            if ord != "free" {
+                return Err("--digit-message・--digit-message-file と --digit-order は一緒に使えません".into());
+            }
+            if ds.is_given("set") && glyph::parse_set(ds.str("set"))? != vec![0, 1] {
+                return Err("埋める文は 0 と 1 だけで置きます（--digit-set は 01）".into());
+            }
+            o.digit_set.preset("set", "01")?;
+            if o.video_out.is_some() && o.digit_set.num("grid") == 0.0 {
+                return Err("--video で文を埋めるのは数字の格子（--digit-grid）のときだけです".into());
+            }
+        }
+        if o.digit_set.is_given("message-offset") && !(mf && o.video_out.is_some()) {
+            return Err("--digit-message-offset は --digit-message-file と --video と一緒に使います".into());
         }
         let set = glyph::parse_set(o.digit_set.str("set"))?;
         if ord != "free" {
@@ -1361,7 +1387,25 @@ pub fn run_args(args: impl Iterator<Item = String>) -> (i32, String) {
 
 /// CLI の入口（src/main.rs から呼ぶ）
 pub fn cli_main() {
-    let (code, msg) = run_args(std::env::args().skip(1));
+    // 読み戻し（GDR-IO-025）: 文を標準出力に出す。入力・出力・ほかのオプションとは一緒に使わない
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    if a.len() == 2 && a[0] == "--digit-read" {
+        let r = std::fs::read_to_string(&a[1]).map_err(|e| format!("{}: {e}", a[1])).and_then(|s| crate::bits::read_back(&s));
+        match r {
+            Ok((text, note)) => {
+                if let Some(n) = note {
+                    eprintln!("{n}");
+                }
+                println!("{text}");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    let (code, msg) = run_args(a.into_iter());
     if !msg.is_empty() {
         eprintln!("{msg}");
     }
@@ -1827,7 +1871,23 @@ fn run(o: &Opt) -> Result<(), String> {
         } else {
             (o.shapes * lv.num / lv.den).max(1)
         };
-        Some(std::sync::Arc::new(glyph::Digits::new(g, ds.str("order"), n)?.with_set(set)?))
+        // 埋める文（GDR-IO-025）: 並びを文のビットにする（時刻付きの歌詞は 1 枚の絵ならすべての行をつなぐ。動画はコマごとに替える）
+        let text = message(o)?.map(|m| match m {
+            Msg::Text(t) => t,
+            Msg::Timed(l) => l.all(),
+        });
+        let order = match &text {
+            Some(t) => crate::bits::bits(t).iter().map(|b| char::from(b'0' + b)).collect(),
+            None => ds.str("order").to_string(),
+        };
+        let mut dg = glyph::Digits::new(g, &order, n)?.with_set(set)?;
+        if let Some(t) = &text {
+            dg.msg_bytes = t.len();
+            if dg.seq.len() > n {
+                say!("埋める文が入りきりません（{} バイト中 {} バイト。区切りを含めて {} 個のビットに {} 個の図形）", t.len(), (n / 8).min(t.len()), dg.seq.len(), n);
+            }
+        }
+        Some(std::sync::Arc::new(dg))
     } else {
         None
     };
@@ -2116,6 +2176,36 @@ fn write_file(name: &str, s: &str) -> Result<(), String> {
 }
 
 /// 層を 1 つ描く
+/// 埋める文（GDR-IO-025）
+enum Msg {
+    Text(String),
+    Timed(crate::bits::Lyrics),
+}
+
+/// `--digit-message`・`--digit-message-file` を読む（時刻の印があれば時刻付きの歌詞）
+fn message(o: &Opt) -> Result<Option<Msg>, String> {
+    let ds = &o.digit_set;
+    if ds.is_given("message") {
+        return Ok(Some(Msg::Text(crate::bits::clean(ds.str("message"))?)));
+    }
+    if !ds.is_given("message-file") {
+        return Ok(None);
+    }
+    let t = crate::bits::read_file(ds.str("message-file"))?;
+    Ok(Some(match crate::bits::Lyrics::parse(&t) {
+        Some(l) => {
+            if l.skipped > 0 {
+                say!("歌詞の時刻の印のない行 {} 行は読みません", l.skipped);
+            }
+            if l.all().is_empty() {
+                return Err("歌詞に文のある行がありません".into());
+            }
+            Msg::Timed(l)
+        }
+        None => Msg::Text(t),
+    }))
+}
+
 /// 数字の格子の割り付け（GDR-FIT-018）。いちばん細かい格子の字が --digit-min より小さければ誤り（足りる -s を書く）
 fn grid_layout(cm: &Common, dg: &glyph::Digits, w: usize, h: usize, cols: usize) -> Result<dgrid::Layout, String> {
     let ds = &cm.o.digit_set;
@@ -3062,6 +3152,12 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
                 if ds.num("grid") > 0.0 {
                     write!(m, " digit-grid={} digit-grid-gap={} digit-grid-pick={} digit-grid-norm={}", ds.num("grid"), ds.num("grid-gap"), ds.str("grid-pick"), ds.str("grid-norm")).unwrap();
                 }
+                // 埋めた文は書かない（絵の字だけに文がある。GDR-IO-025）
+                if let Some(dg) = &cm.digit
+                    && dg.msg_bytes > 0
+                {
+                    write!(m, " digit-message={}bytes", dg.msg_bytes).unwrap();
+                }
             }
             if let Some(st) = o.style {
                 write!(m, " style={}", st.name).unwrap();
@@ -3240,6 +3336,18 @@ mod tests {
         err("a.mp4 b.svg --video c.mp4 --style binary --digit-grid-min 200", "--digit-grid-min が");
         err("a.png b.svg --shape digit --digit-set 01 --digit-order 012", "--digit-set にありません");
         err("a.png b.svg --shape digit --digit-set 01 --digit-order pi", "10 字全部");
+        // 埋める文（GDR-IO-025）
+        let o = args("a.png b.svg --shape digit --digit-message abc").unwrap();
+        assert_eq!(o.digit_set.str("set"), "01");
+        assert!(args("a.png b.svg --style binary --digit-message-file l.lrc").is_ok());
+        assert!(args("a.mp4 b.svg --video c.mp4 --style binary --digit-message-file l.lrc --digit-message-offset -0.5").is_ok());
+        err("a.png b.svg --shape digit --digit-message a --digit-message-file l.lrc", "一緒に使えません");
+        err("a.png b.svg --shape digit --digit-message a --digit-order 01", "--digit-order は一緒に");
+        err("a.png b.svg --shape digit --digit-message a --digit-set 012", "--digit-set は 01");
+        err("a.png b.svg --shape digit --digit-message-file l.lrc --digit-message-offset 1", "--digit-message-offset は");
+        err("a.mp4 b.svg --video c.mp4 --shape digit --digit-message a", "数字の格子");
+        err("a.png b.svg --digit-message a", "--shape digit と一緒");
+        err("a.png b.svg --style binary --digit-read x.svg", "それだけで使います");
     }
 
     #[test]
