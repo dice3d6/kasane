@@ -16,6 +16,10 @@ mod sys {
         pub fn kp_video_close(e: *mut c_void, cancel: i32, err: *mut *mut std::ffi::c_char) -> i32;
         pub fn kp_video_error(e: *mut c_void) -> *mut std::ffi::c_char;
         pub fn kp_text_render(spec: *const std::ffi::c_char, w: usize, h: usize, out: *mut u8, err: *mut *mut std::ffi::c_char) -> i32;
+        pub fn kp_vread_info(path: *const std::ffi::c_char, w: *mut usize, h: *mut usize, dur: *mut f64, rot: *mut i32, fps: *mut f64, audio: *mut i32, err: *mut *mut std::ffi::c_char) -> i32;
+        pub fn kp_vread_open(path: *const std::ffi::c_char, start: f64, w: usize, h: usize, err: *mut *mut std::ffi::c_char) -> *mut c_void;
+        pub fn kp_vread_next(r: *mut c_void, out: *mut u8, pts: *mut f64) -> i32;
+        pub fn kp_vread_close(r: *mut c_void);
         pub fn kp_glyph_outline(name: *const std::ffi::c_char, chars: *const std::ffi::c_char, out: *mut *mut std::ffi::c_char, err: *mut *mut std::ffi::c_char) -> i32;
     }
 
@@ -228,3 +232,93 @@ impl Mp4 {
         unreachable!()
     }
 }
+
+/// 動画の形（GDR-IO-022）: 幅・高さ（向きを直す前）・長さ（秒）・向き（度）・コマの速さ・音の道があるか
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VideoInfo {
+    pub w: usize,
+    pub h: usize,
+    pub dur: f64,
+    pub rot: i32,
+    pub fps: f64,
+    pub audio: bool,
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub fn video_info(path: &str) -> Result<VideoInfo, String> {
+    let c = std::ffi::CString::new(path).map_err(|_| format!("{path}: ファイルの名前に NUL があります"))?;
+    let mut v = VideoInfo { w: 0, h: 0, dur: 0.0, rot: 0, fps: 0.0, audio: false };
+    let mut a = 0i32;
+    let mut err = std::ptr::null_mut();
+    // SAFETY: 書き先はどれも有効。err は malloc の文字列か NULL
+    let ok = unsafe { sys::kp_vread_info(c.as_ptr(), &mut v.w, &mut v.h, &mut v.dur, &mut v.rot, &mut v.fps, &mut a, &mut err) };
+    if ok == 0 {
+        return Err(unsafe { sys::take(err) }.unwrap_or_else(|| format!("{path}: 動画として読めません")));
+    }
+    v.audio = a != 0;
+    Ok(v)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub fn video_info(path: &str) -> Result<VideoInfo, String> {
+    Err(format!("{path}: この OS では動画を読めません"))
+}
+
+/// 動画のコマを前から順に読む口（GDR-IO-022）。w×h（向きを直す前の向き）の RGB
+pub struct VideoReader {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    r: *mut std::ffi::c_void,
+    pub w: usize,
+    pub h: usize,
+}
+
+// SAFETY: 読み手は 1 本のスレッドからだけ使う（持ち主が動くだけ。同時には呼ばない）
+unsafe impl Send for VideoReader {}
+
+impl VideoReader {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub fn open(path: &str, start: f64, w: usize, h: usize) -> Result<VideoReader, String> {
+        let c = std::ffi::CString::new(path).map_err(|_| format!("{path}: ファイルの名前に NUL があります"))?;
+        let mut err = std::ptr::null_mut();
+        // SAFETY: c は NUL 終わり。戻りは読み手か NULL
+        let r = unsafe { sys::kp_vread_open(c.as_ptr(), start, w, h, &mut err) };
+        if r.is_null() {
+            return Err(unsafe { sys::take(err) }.unwrap_or_else(|| format!("{path}: 動画を読めません")));
+        }
+        Ok(VideoReader { r, w, h })
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    pub fn open(path: &str, _start: f64, _w: usize, _h: usize) -> Result<VideoReader, String> {
+        Err(format!("{path}: この OS では動画を読めません"))
+    }
+
+    /// 次のコマを buf（w×h×3）に書き、時刻（秒）を返す。終わりは None
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub fn next(&mut self, buf: &mut [u8]) -> Result<Option<f64>, String> {
+        assert_eq!(buf.len(), self.w * self.h * 3);
+        let mut pts = 0.0;
+        // SAFETY: buf は w*h*3 バイト書ける
+        match unsafe { sys::kp_vread_next(self.r, buf.as_mut_ptr(), &mut pts) } {
+            1 => Ok(Some(pts)),
+            0 => Ok(None),
+            _ => Err("動画のコマを読めません".into()),
+        }
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    pub fn next(&mut self, _buf: &mut [u8]) -> Result<Option<f64>, String> {
+        Ok(None)
+    }
+}
+
+impl Drop for VideoReader {
+    fn drop(&mut self) {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        // SAFETY: r は open が返した読み手で、ここで 1 度だけ閉じる
+        unsafe {
+            sys::kp_vread_close(self.r)
+        };
+    }
+}
+

@@ -1,7 +1,7 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
 
 use crate::effect::Fx as _;
-use crate::{anim, audio, bmp, camera, effect, finale, fit, glyph, hype, layers, mask, morph, movie, opts, palette, parts, prep, quiz, synth};
+use crate::{anim, audio, bmp, camera, effect, finale, fit, glyph, hype, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, synth};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -204,6 +204,8 @@ struct Opt {
     effect_slide: Option<(f64, f64)>,
     /// 野火の値（`--effect-fire-*`。GDR-ANIM-031）
     fire_set: opts::Set,
+    /// 動画の層の値（--effect-video-*。GDR-ANIM-036）
+    video_set: opts::Set,
     /// 数字の図形の値（`--digit-*`。GDR-FIT-016）
     digit_set: opts::Set,
     /// 野火で下に現れる絵（何回でも。書いた順に燃え継ぐ。GDR-ANIM-031 の追記・GDR-ANIM-032）
@@ -423,6 +425,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         effect_alpha: false,
         effect_slide: None,
         fire_set: effect::fire::defaults(),
+        video_set: effect::video::defaults(),
         digit_set: glyph::defaults(),
         effect_under: Vec::new(),
         effect_count: None,
@@ -657,6 +660,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             s if o.se_set.take(s, &mut it)? => {}
             s if o.jingle_set.take(s, &mut it)? => {}
             s if o.fire_set.take(s, &mut it)? => {}
+            s if o.video_set.take(s, &mut it)? => {}
             s if o.digit_set.take(s, &mut it)? => {}
             s if o.stream_set.take(s, &mut it)? => {}
             s if o.shot_set.take(s, &mut it)? => {}
@@ -1198,6 +1202,31 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     }
     o.output = pos.pop().unwrap();
     o.input = pos.pop().unwrap();
+    // 動画の層（GDR-ANIM-036）: 入力の動画は野火だけ・--effect-video-* は動画の層が要る
+    let wild = o.effect.is_some() && o.effect_type.as_deref().is_some_and(|t| t.starts_with("wildfire"));
+    if effect::video::is_video(&o.input) && !wild {
+        return Err(format!("動画の入力は野火のエフェクトだけで使えます（--effect 出力.mp4 --effect-type wildfire・wildfire-away）: {}", o.input));
+    }
+    let videos = effect::video::is_video(&o.input) as usize + o.effect_under.iter().filter(|u| effect::video::is_video(u)).count();
+    if let Some(k) = o.video_set.given()
+        && videos == 0
+    {
+        return Err(format!("{k} は動画の層（動画の入力か --effect-under の動画）と一緒に使います"));
+    }
+    {
+        let a = o.video_set.str("audio");
+        if !(a == "none" || a == "follow" || a.parse::<usize>().is_ok_and(|k| k <= 8)) {
+            return Err(format!("--effect-video-audio は none・follow・層の番号 0〜8 です: {a}"));
+        }
+        if a != "none" && o.effect_alpha {
+            return Err("--effect-video-audio は --effect-alpha と一緒に使えません（透明の .mov には音を入れない）".into());
+        }
+        if let Ok(k) = a.parse::<usize>()
+            && k > o.effect_under.len()
+        {
+            return Err(format!("--effect-video-audio の層 {k} がありません（層 0 が入力・層 1〜{} が --effect-under）", o.effect_under.len()));
+        }
+    }
     Ok(o)
 }
 
@@ -1225,12 +1254,13 @@ fn usage() -> String {
     let fi = opts::Set::new(finale::PREFIX, finale::SPECS).usage();
     let ji = opts::Set::new(audio::JINGLE_PREFIX, audio::JINGLE_SPECS).usage();
     let fire = effect::fire::defaults().usage();
+    let video = effect::video::defaults().usage();
     let digit = glyph::defaults().usage();
     let stream = parts::stream::defaults().usage();
     let shot = parts::shot::defaults().usage();
     format!(
         "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}\n部品箱の動画の合図の表（{{名前}}.cues.txt。時刻・種類 land big box charge reveal finale・強さ。GDR-ANIM-029）:\n      --parts-cues ファイル  書き先（既定は動画の名前.cues.txt）\n      --no-parts-cues  書かない\n{cu}\n部品箱の動画の効果音（合図の表の行の時刻に鳴らす。GDR-IO-018）:\n      --parts-se 種類=ファイル[@倍率]+ファイル…,…  種類は land big box charge reveal finale。+ で並べると選び方で替わる。big を書かなければ land の音。
-                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画の完成形（写真）に重ねる文字（何段でも。段は順に出る。段ごとの値はカンマで。GDR-ANIM-030）:\n      --parts-finale-text 文字  1 段（何回でも書ける。| でも段を分ける）\n      --parts-finale-cta  既定の文言 2 段（「詳細は説明欄に ↓」・「チャンネル登録・高評価もよろしくね」）\n{fi}部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}\n野火（--effect-type wildfire・wildfire-away と一緒に。秒の値で長さが足りなければ誤り。GDR-ANIM-031）:\n{fire}\n数字の図形（--shape digit と一緒に。GDR-FIT-016）:\n{digit}\n部品箱の動画の部品の出し方（--parts と一緒に）:\n      --parts-ui box|stream|shot  box は箱 UI（既定。箱から部品を運ぶ）・stream はストリーム UI（箱を使わず、右から流れる列の部品が左の端から絵へはまる。数字の図形なら数字の列が数字の図形に変わる）・shot は撃ち込む UI（照準が次の場所へ動き、画面の下から部品を弾のように撃ち込む。命中の印が出る。だんだん連射に）\nストリーム UI の値（--parts-ui stream と一緒に）:\n{stream}\n撃ち込む UI の値（--parts-ui shot と一緒に）:\n{shot}",
+                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画の完成形（写真）に重ねる文字（何段でも。段は順に出る。段ごとの値はカンマで。GDR-ANIM-030）:\n      --parts-finale-text 文字  1 段（何回でも書ける。| でも段を分ける）\n      --parts-finale-cta  既定の文言 2 段（「詳細は説明欄に ↓」・「チャンネル登録・高評価もよろしくね」）\n{fi}部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}\n野火（--effect-type wildfire・wildfire-away と一緒に。秒の値で長さが足りなければ誤り。GDR-ANIM-031）:\n{fire}\n野火の動画の層（入力・--effect-under に動画 .mp4・.mov・.m4v を書いたとき。層 0 が入力・層 k が k 番目の --effect-under。層ごとの値はカンマで。GDR-ANIM-036）:\n{video}\n数字の図形（--shape digit と一緒に。GDR-FIT-016）:\n{digit}\n部品箱の動画の部品の出し方（--parts と一緒に）:\n      --parts-ui box|stream|shot  box は箱 UI（既定。箱から部品を運ぶ）・stream はストリーム UI（箱を使わず、右から流れる列の部品が左の端から絵へはまる。数字の図形なら数字の列が数字の図形に変わる）・shot は撃ち込む UI（照準が次の場所へ動き、画面の下から部品を弾のように撃ち込む。命中の印が出る。だんだん連射に）\nストリーム UI の値（--parts-ui stream と一緒に）:\n{stream}\n撃ち込む UI の値（--parts-ui shot と一緒に）:\n{shot}",
         hype::defaults().usage()
     )
 }
@@ -1623,7 +1653,8 @@ fn audio_fn<'a>(o: &'a Opt, q: &'a [parts::Cue], shapes: &'a [Shape], w: usize, 
 
 fn run(o: &Opt) -> Result<(), String> {
     check_audio(o)?;
-    let mut src = bmp::load(&o.input)?;
+    // 動画の入力は、--effect-video-start の最初の値の秒のコマで描く（GDR-ANIM-036）
+    let mut src = if effect::video::is_video(&o.input) { video_poster(&o.input, o.video_set.nums("start")[0])? } else { bmp::load(&o.input)? };
     if src.opaque.is_some() {
         if o.morph.is_some() {
             say!("入力に透明な所がありますが、--morph では透明を見ずに描きます");
@@ -1640,6 +1671,32 @@ fn run(o: &Opt) -> Result<(), String> {
     for u in &o.effect_under {
         if !std::path::Path::new(u).is_file() {
             return Err(format!("--effect-under の絵がありません: {u}"));
+        }
+    }
+    // 動画の層: 読めるか・start が長さより前か（描く前に確かめる。GDR-ANIM-036）
+    let starts = o.video_set.nums("start");
+    let mut has_audio = Vec::new();
+    for (k, path) in std::iter::once(&o.input).chain(&o.effect_under).enumerate() {
+        if !effect::video::is_video(path) {
+            has_audio.push(false);
+            continue;
+        }
+        let info = platform::video_info(path)?;
+        let st = starts[k.min(starts.len() - 1)];
+        if st + 1.0 / 30.0 > info.dur {
+            return Err(format!("--effect-video-start の層 {k} の {st} 秒が、動画の長さ {:.2} 秒より前ではありません: {path}", info.dur));
+        }
+        has_audio.push(info.audio);
+    }
+    match o.video_set.str("audio") {
+        "none" => {}
+        "follow" if !has_audio.contains(&true) => return Err("--effect-video-audio follow: 音のある動画の層がありません".into()),
+        "follow" => {}
+        a => {
+            let k: usize = a.parse().unwrap_or(0);
+            if !has_audio.get(k).copied().unwrap_or(false) {
+                return Err(format!("--effect-video-audio {k}: 層 {k} は音のある動画ではありません"));
+            }
         }
     }
     for &(x, y) in &o.effect_ats {
@@ -2138,6 +2195,27 @@ fn cover(src: &bmp::Image, w: usize, h: usize) -> Vec<f64> {
     if (cw, ch) == (w, h) { px } else { movie::resample(&px, cw, ch, w, h) }
 }
 
+/// 動画の start 秒のコマを、向きを直した元の大きさの絵にする（動画の入力で描く絵。GDR-ANIM-036）
+fn video_poster(path: &str, start: f64) -> Result<bmp::Image, String> {
+    let info = platform::video_info(path)?;
+    let (w, h) = if info.rot % 180 == 90 { (info.h, info.w) } else { (info.w, info.h) };
+    let g = effect::video::Geom::new(&info, w, h);
+    let mut r = platform::VideoReader::open(path, start, g.rw, g.rh)?;
+    let mut b = vec![0u8; g.rw * g.rh * 3];
+    r.next(&mut b)?.ok_or_else(|| format!("{path}: {start} 秒のコマがありません"))?;
+    let px = g.fit(&b).chunks_exact(3).map(|c| [c[0] as f64, c[1] as f64, c[2] as f64]).collect();
+    Ok(bmp::Image { w, h, px, opaque: None })
+}
+
+/// 層 k の動画の層（読める動画なら Video・そうでなければ空の Image）。reveal は層が見え始める時刻（GDR-ANIM-036）
+fn video_layer(o: &Opt, k: usize, path: &str, iw: usize, ih: usize, reveal: f64, need: (f64, f64)) -> Result<effect::video::Layer, String> {
+    if !effect::video::is_video(path) {
+        return Ok(effect::video::Layer::Still);
+    }
+    let info = platform::video_info(path)?;
+    Ok(effect::video::Feed::video(path, &info, iw, ih, effect::video::Timing::of(&o.video_set, k, reveal), need))
+}
+
 /// 野火の段の数（GDR-ANIM-032）: 下の絵の枚数（最後も燃やすなら + 1）。下の絵がなければ 1
 fn fire_stages(o: &Opt, fp: &effect::FireParams) -> usize {
     if o.effect_under.is_empty() { 1 } else { o.effect_under.len() + fp.burn_last as usize }
@@ -2226,7 +2304,10 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
                 }
                 let p0 = fp.stage(plan[0].0, plan[0].1);
                 let mk = |c: f64| effect::Wildfire::new(&fronts[0], &img, vec![c; iw * ih * 3], scr, &p0, flame(0), wind, opts.amount, o.seed).with_margin([c; 3]);
-                let (fb, fwh) = (mk(0.0), mk(255.0));
+                // 入力が動画なら、黒と白の 2 本で動画の層を共有する（GDR-ANIM-036）
+                let feed = effect::video::Feed::new(vec![video_layer(o, 0, &o.input, iw, ih, 0.0, (0.0, f64::INFINITY))?]);
+                let end0 = vec![plan[0].0 + plan[0].1 + fp.end()];
+                let (fb, fwh) = (effect::fire::Stages::new(vec![mk(0.0)], end0.clone(), fp.fadein).with_feed(&feed), effect::fire::Stages::new(vec![mk(255.0)], end0, fp.fadein).with_feed(&feed));
                 let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
                 say!("エフェクト {name}（{}）: {}・透明では wildfire と wildfire-away は同じ{extra}", inf.ja, fb.note());
                 effect::write_matte(&pl, &fb, &fwh, &opts, o.threads, movie::open_alpha(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
@@ -2236,7 +2317,9 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
             // 層: 入力の写真 → 下に現れる絵（書いた順）→（下の絵がないか、最後も燃やすとき）描いた絵か焼け野原
             let mut layers = vec![img.clone()];
             for u in &o.effect_under {
-                layers.push(cover(&bmp::load(u)?, iw, ih));
+                // 動画は start 秒のコマを代わりの絵に（動画のコマは Feed から。GDR-ANIM-036）
+                let im = if effect::video::is_video(u) { video_poster(u, 0.0)? } else { bmp::load(u)? };
+                layers.push(cover(&im, iw, ih));
             }
             if o.effect_under.is_empty() || fp.burn_last {
                 layers.push(if name == "wildfire" { drawn_hi(placed, t, avg, iw, ih, ks) } else { (0..iw * ih * 3).map(|i| fp.ground[i % 3]).collect() });
@@ -2252,7 +2335,24 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
                 })
                 .collect();
             let ends: Vec<f64> = plan.iter().map(|&(st, sp)| st + sp + fp.end()).collect();
-            let fx = effect::fire::Stages::new(stages, ends, fp.fadein);
+            // 動画の層（GDR-ANIM-036）: 層 k は段 k − 1 の火から（層 0 は頭から）、段 k の終わりまで（最後の層は終わりまで）読む
+            let paths: Vec<&String> = std::iter::once(&o.input).chain(&o.effect_under).collect();
+            let mut feed_layers = Vec::new();
+            for k in 0..layers.len() {
+                let from = if k == 0 { 0.0 } else { plan[k - 1].0 };
+                let until = if k < n { ends[k] } else { f64::INFINITY };
+                feed_layers.push(match paths.get(k) {
+                    Some(path) if effect::video::is_video(path) => video_layer(o, k, path, iw, ih, from, (from, until))?,
+                    _ => effect::video::Layer::Still,
+                });
+            }
+            let feed = effect::video::Feed::new(feed_layers);
+            let fx = effect::fire::Stages::new(stages, ends, fp.fadein).with_feed(&feed);
+            for (k, path) in paths.iter().enumerate().filter(|(_, p)| effect::video::is_video(p)) {
+                let i = platform::video_info(path)?;
+                let tm = effect::video::Timing::of(&o.video_set, k, if k == 0 { 0.0 } else { plan[k - 1].0 });
+                say!("  層 {k}: 動画 {}×{}・{:.1} 秒・向き {} 度・{:.1} 秒から・{:.1} 秒に流し始め・{}", i.w, i.h, i.dur, i.rot, tm.start, tm.begin, if tm.looped { "繰り返す" } else { "最後で止める" });
+            }
             let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
             say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fx.note());
             if n > 1 {
@@ -3023,6 +3123,15 @@ mod tests {
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-palette red").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-deep-color autox").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-gust 2").is_err());
+        // 動画の層（GDR-ANIM-036）: 入力の動画は野火だけ・--effect-video-* は動画の層が要る・音の値・透明と音
+        assert!(args("a.mp4 b.svg --effect e.mp4 --effect-type wildfire").is_ok());
+        assert!(args("a.MOV b.svg --effect e.mp4 --effect-type sand").unwrap_err().contains("野火"));
+        assert!(args("a.mp4 b.svg").unwrap_err().contains("野火"));
+        assert!(args("a.png b.svg --effect e.mp4 --effect-type wildfire --effect-video-start 3").unwrap_err().contains("動画の層"));
+        assert!(args("a.png b.svg --effect e.mp4 --effect-type wildfire --effect-under u.mp4 --effect-video-start 3,0 --effect-video-from start").is_ok());
+        assert!(args("a.mp4 b.svg --effect e.mp4 --effect-type wildfire --effect-video-audio loud").is_err());
+        assert!(args("a.mp4 b.svg --effect e.mp4 --effect-type wildfire --effect-video-audio 2").unwrap_err().contains("層 2"));
+        assert!(args("a.mp4 b.svg --effect e.mov --effect-alpha --effect-type wildfire --effect-video-audio 0").unwrap_err().contains("透明"));
         // 燃え方の型（GDR-ANIM-035）
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-style paper --effect-fire-burn 0.6").is_ok());
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-style cloth").is_err());

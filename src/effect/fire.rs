@@ -3,6 +3,7 @@
 //! 画素ごとに火が届く時刻を 1 度だけ決める（速さの場の最短の時間）ので、どのコマも時刻 t の式で単独に描ける。
 //! 値は表から読む `--effect-fire-*`（部品クイズの `--parts-hype-*` と同じ形。GDR-ANIM-028）。
 
+use super::video::Feed;
 use super::{draw, rnd, Fx};
 use crate::movie::Screen;
 use crate::opts::{Set, Spec, Ty};
@@ -727,7 +728,8 @@ impl<'a> Wildfire<'a> {
     }
 
     /// 画素 i（絵の座標 x, y）の炎の 3 色（芯・炎・終わり）: 段の組 → rainbow → cool → tint（GDR-ANIM-033）
-    fn pal_at(&self, i: usize, x: f64, y: f64, t: f64) -> [[f64; 3]; 3] {
+    /// tu は tint が読む下の層の絵（GDR-ANIM-036。重ねる前の層のその時刻のコマ）
+    fn pal_at(&self, tu: &[f64], i: usize, x: f64, y: f64, t: f64) -> [[f64; 3]; 3] {
         let pl = &self.pal;
         if !self.varied {
             return [pl.core, pl.flame, pl.deep];
@@ -747,7 +749,7 @@ impl<'a> Wildfire<'a> {
         }
         if p.tint > 0.0 {
             let o = i * 3;
-            let u = [self.under[o], self.under[o + 1], self.under[o + 2]];
+            let u = [tu[o], tu[o + 1], tu[o + 2]];
             let l = u.iter().cloned().fold(0.0, f64::max);
             if l >= 1.0 {
                 let amt = p.tint * (l / 128.0).min(1.0);
@@ -770,11 +772,18 @@ impl<'a> Wildfire<'a> {
     }
 
     /// 画素 i（絵の座標 x, y）の時刻 t の色。under は下に現れるもの（photo と同じ大きさ）
+    #[cfg(test)]
     fn at(&self, under: &[f64], i: usize, x: usize, y: usize, t: f64) -> [f64; 3] {
+        self.at_with(self.photo, under, &self.under, i, x, y, t)
+    }
+
+    /// photo は燃やす側の絵・under は現れるもの・tu は tint が読む絵（動画の層ではその時刻のコマ。GDR-ANIM-036）
+    #[allow(clippy::too_many_arguments)]
+    fn at_with(&self, photo: &[f64], under: &[f64], tu: &[f64], i: usize, x: usize, y: usize, t: f64) -> [f64; 3] {
         let p = &self.p;
         let a = t - self.front.tc[i];
         let o = i * 3;
-        let photo = [self.photo[o], self.photo[o + 1], self.photo[o + 2]];
+        let photo = [photo[o], photo[o + 1], photo[o + 2]];
         if a <= 0.0 {
             // 焦げ: 火が付いてから heat 秒かけて前線の先へ広がる
             let hw = p.heat.min(t - p.hold);
@@ -794,7 +803,7 @@ impl<'a> Wildfire<'a> {
             let n = 0.6 * value_noise(xs, ys + 90.0 * rs * t * self.u, 26.0 * self.u, self.seed, 651) + 0.4 * value_noise(xs, ys + 160.0 * rs * t * self.u, 9.0 * self.u, self.seed, 652);
             let f = a / p.burn;
             let heat = (1.0 - f).powf(1.5) * (0.2 + 1.3 * n) * self.flicker(xs, ys, t);
-            let [core, flame, deep] = self.pal_at(i, xs, ys, t);
+            let [core, flame, deep] = self.pal_at(tu, i, xs, ys, t);
             let c = if heat > 0.6 { mix(flame, core, ((heat - 0.6) / 0.5).min(1.0)) } else { mix(deep, flame, heat / 0.6) };
             // 燃え始めは、焦げきった色から 0.08 秒で移る
             let dark = 1.0 - 0.3 * (p.scorch / 0.4);
@@ -809,7 +818,7 @@ impl<'a> Wildfire<'a> {
             let r = rnd(self.seed, blk, 641);
             if r < 0.06 {
                 let k = (1.0 - b / p.char_).powf(2.5) * (0.7 + 0.3 * (11.0 * t + 40.0 * r).sin());
-                mix(ch, self.pal_at(i, x as f64, y as f64, t)[1], k * 0.9)
+                mix(ch, self.pal_at(tu, i, x as f64, y as f64, t)[1], k * 0.9)
             } else {
                 ch
             }
@@ -830,8 +839,15 @@ impl<'a> Wildfire<'a> {
 
     /// 時刻 t の絵（炎の舌まで。煙・火の粉は除く）。under を渡すと、持っている下の絵の代わりにそれが現れる（次の段を重ねたとき）
     fn picture(&self, t: f64, under: Option<&[f64]>) -> Vec<f64> {
+        self.picture_with(t, None, under, None)
+    }
+
+    /// photo・tu を渡すと、持っている燃やす側の絵・tint が読む絵の代わりにそれを使う（動画の層。GDR-ANIM-036）
+    fn picture_with(&self, t: f64, photo: Option<&[f64]>, under: Option<&[f64]>, tu: Option<&[f64]>) -> Vec<f64> {
         let (w, h) = (self.front.w, self.front.h);
-        let under = under.unwrap_or(&self.under);
+        let tu = tu.unwrap_or(&self.under);
+        let under = under.unwrap_or(tu);
+        let photo = photo.unwrap_or(self.photo);
         let p = &self.p;
         let mut out = Vec::with_capacity(w * h * 3);
         // ① 熱を集める（升 8 画素の中の最大。GDR-ANIM-034）
@@ -843,7 +859,7 @@ impl<'a> Wildfire<'a> {
         for y in 0..h {
             for x in 0..w {
                 let i = y * w + x;
-                out.extend(self.at(under, i, x, y, t));
+                out.extend(self.at_with(photo, under, tu, i, x, y, t));
                 if around {
                     let a = t - self.front.tc[i];
                     if a > 0.0 && a < p.burn {
@@ -866,7 +882,7 @@ impl<'a> Wildfire<'a> {
                         continue;
                     }
                     let a = t - self.front.tc[i];
-                    let fl = self.pal_at(i, x as f64, y as f64, t)[1];
+                    let fl = self.pal_at(tu, i, x as f64, y as f64, t)[1];
                     let o = i * 3;
                     if p.glow > 0.0 && a < 0.08 {
                         let k = p.glow * 0.6 * hv * if a <= 0.0 { 1.0 } else { 1.0 - a / 0.08 };
@@ -885,7 +901,7 @@ impl<'a> Wildfire<'a> {
         }
         // ④ 炎の舌
         if p.flame > 0.0 {
-            self.tongues(&mut out, t);
+            self.tongues(&mut out, t, tu);
         }
         // ⑤ 陽炎: 下の熱を上で拾い、行ごとに横へずらす
         if let Some(hf) = heat.as_ref().filter(|_| p.haze > 0.0) {
@@ -916,7 +932,7 @@ impl<'a> Wildfire<'a> {
     /// 炎の舌: 燃えている画素から上（風の横の成分で傾ける）へ炎を伸ばす。高さは上へ流れる縦長のノイズで場所ごとにばらつき、
     /// 隙間のある舌になる。傾けた線ごとに下から上へたどり、最後に通った燃えている画素からの距離 d と、その画素の熱で決める。
     /// 半透明で重ねる（下のものについて 1 次。透明で書いても合う）
-    fn tongues(&self, pic: &mut [f64], t: f64) {
+    fn tongues(&self, pic: &mut [f64], t: f64, tu: &[f64]) {
         let (w, h, u, p) = (self.front.w as i64, self.front.h as i64, self.u, &self.p);
         let m = self.presence(t);
         if m <= 0.0 {
@@ -962,7 +978,7 @@ impl<'a> Wildfire<'a> {
                 }
                 let k = d / hl;
                 let al = (1.0 - k).powf(0.6) * (1.0 - 0.5 * d / hmax) * heat.min(1.0) * 0.95 * m * fl.min(1.0);
-                let [core, flame, deep] = self.pal_at(i, xs, ys, t);
+                let [core, flame, deep] = self.pal_at(tu, i, xs, ys, t);
                 let c = if k < 0.2 { mix(core, flame, k / 0.2) } else { mix(flame, deep, (k - 0.2) / 0.8) };
                 let o = i * 3;
                 for q in 0..3 {
@@ -1029,14 +1045,14 @@ impl Heat {
 }
 
 /// 火が付く瞬間の揺れ（GDR-ANIM-034）: 時刻 t に一番近い前の火 ti から 0.5 秒、減衰する揺れで絵をずらす（端は端の画素を延ばす）
-fn shake(pic: &mut Vec<f64>, w: usize, h: usize, amp: f64, fires: &[f64], t: f64) {
+fn shake(pic: &mut [f64], w: usize, h: usize, amp: f64, fires: &[f64], t: f64) {
     let Some(e) = fires.iter().map(|&ti| t - ti).filter(|&e| (0.0..0.5).contains(&e)).reduce(f64::min) else { return };
     let a = amp * (1.0 - e / 0.5).powi(2);
     let (dx, dy) = ((a * (TAU * 18.0 * e).sin()).round() as i64, (0.6 * a * (TAU * 13.0 * e).cos()).round() as i64);
     if dx == 0 && dy == 0 {
         return;
     }
-    let src = pic.clone();
+    let src = pic.to_vec();
     for y in 0..h as i64 {
         let sy = (y - dy).clamp(0, h as i64 - 1) as usize;
         for x in 0..w as i64 {
@@ -1049,7 +1065,7 @@ fn shake(pic: &mut Vec<f64>, w: usize, h: usize, amp: f64, fires: &[f64], t: f64
 
 impl Wildfire<'_> {
     /// 煙・火の粉を buf（画面）に重ねる
-    fn draw_fx(&self, buf: &mut [u8], t: f64) {
+    fn draw_fx(&self, buf: &mut [u8], t: f64, tu: &[f64]) {
         let m = self.presence(t);
         if m <= 0.0 {
             return;
@@ -1070,7 +1086,7 @@ impl Wildfire<'_> {
                 let sc = if main { 1.0 } else { 0.4 };
                 let r = p.ignite_radius * u * (0.25 + 0.75 * k) * p.ignite * sc;
                 let al = (0.7 * p.ignite).min(1.0) * (1.0 - k).powf(1.5) * sc * m;
-                let c = self.pal_at(((y as usize).min(self.front.h - 1)) * self.front.w + (x as usize).min(self.front.w - 1), x, y, ti)[0];
+                let c = self.pal_at(tu, ((y as usize).min(self.front.h - 1)) * self.front.w + (x as usize).min(self.front.w - 1), x, y, ti)[0];
                 draw::disc(buf, fw, fh, ox + x, oy + y, r, 1.0, c, al, false);
             }
         }
@@ -1119,7 +1135,7 @@ impl Wildfire<'_> {
             let gx = if p.gust > 0.0 { 83.0 * (gnow - gbig(s.t)) } else { 0.0 };
             let x = s.x + (self.wd.0 * 50.0 * e + 16.0 * (ph + 3.0 * e).sin() + gx) * u;
             let y = s.y - (80.0 + 120.0 * s.r) * e * u * (1.0 - 0.3 * k) + self.wd.1 * 30.0 * e * u;
-            let [core, flame, deep] = if self.varied { self.pal_at(((s.y as usize).min(self.front.h - 1)) * self.front.w + (s.x as usize).min(self.front.w - 1), s.x, s.y, s.t) } else { [self.pal.core, self.pal.flame, self.pal.deep] };
+            let [core, flame, deep] = if self.varied { self.pal_at(tu, ((s.y as usize).min(self.front.h - 1)) * self.front.w + (s.x as usize).min(self.front.w - 1), s.x, s.y, s.t) } else { [self.pal.core, self.pal.flame, self.pal.deep] };
             let col = if k < 0.4 { mix(core, flame, k / 0.4) } else { mix(flame, deep, (k - 0.4) / 0.6) };
             let al = (1.0 - k).powf(0.7) * (0.75 + 0.25 * (17.0 * e + 30.0 * s.r).sin()) * m;
             let sz = (if k < 0.5 { 1.6 } else { 1.1 }) * u.max(0.5);
@@ -1140,7 +1156,7 @@ impl Fx for Wildfire<'_> {
             None => buf.copy_from_slice(&self.scr.render(&pic)),
             Some(m) => super::render_margin(&self.scr, &pic, m, buf),
         }
-        self.draw_fx(buf, t);
+        self.draw_fx(buf, t, &self.under);
     }
     fn note(&self) -> String {
         format!(
@@ -1167,6 +1183,8 @@ pub struct Stages<'a> {
     stages: Vec<Wildfire<'a>>,
     /// 段ごとの終わりの時刻（秒）
     ends: Vec<f64>,
+    /// 動画の層（層 k は段 k の燃やす側・層 k + 1 はその下。GDR-ANIM-036）
+    feed: Option<&'a Feed>,
 }
 
 impl<'a> Stages<'a> {
@@ -1176,13 +1194,25 @@ impl<'a> Stages<'a> {
                 stages[k].fade_in = Some(fadein);
             }
         }
-        Stages { stages, ends }
+        Stages { stages, ends, feed: None }
+    }
+
+    /// 動画の層を使う（動画の層はコマごとの絵になる。GDR-ANIM-036）
+    pub fn with_feed(mut self, feed: &'a Feed) -> Self {
+        self.feed = Some(feed);
+        self
+    }
+
+    /// 層 k の時刻 t のコマ（動画の層のとき）
+    fn layer(&self, k: usize, t: f64) -> Option<Vec<f64>> {
+        self.feed.and_then(|f| f.video_at(k, t))
     }
 
     /// 段 k から奥の段を重ねた時刻 t の絵（次の段に火が付いていれば、それを下に現れるものにする）
     fn picture(&self, k: usize, t: f64) -> Vec<f64> {
         let next = (k + 1 < self.stages.len() && t >= self.stages[k + 1].p.hold).then(|| self.picture(k + 1, t));
-        self.stages[k].picture(t, next.as_deref())
+        let (photo, tu) = (self.layer(k, t), self.layer(k + 1, t));
+        self.stages[k].picture_with(t, photo.as_deref(), next.as_deref(), tu.as_deref())
     }
 }
 
@@ -1190,7 +1220,8 @@ impl Fx for Stages<'_> {
     fn draw(&self, buf: &mut [u8], t: f64) {
         let k = self.ends.iter().position(|&e| t < e).unwrap_or(self.stages.len() - 1);
         let top = &self.stages[k];
-        if (k + 1 == self.stages.len() || t < self.stages[k + 1].p.hold) && top.p.ignite_shake <= 0.0 {
+        let video = self.feed.is_some_and(|f| f.has_video());
+        if !video && (k + 1 == self.stages.len() || t < self.stages[k + 1].p.hold) && top.p.ignite_shake <= 0.0 {
             top.draw(buf, t);
             return;
         }
@@ -1199,10 +1230,20 @@ impl Fx for Stages<'_> {
             let fires: Vec<f64> = self.stages.iter().map(|s| s.p.hold).collect();
             shake(&mut pic, top.front.w, top.front.h, top.p.ignite_shake * top.u, &fires, t);
         }
-        buf.copy_from_slice(&top.scr.render(&pic));
+        match top.margin {
+            None => buf.copy_from_slice(&top.scr.render(&pic)),
+            Some(m) => super::render_margin(&top.scr, &pic, m, buf),
+        }
         // 煙・火の粉は奥の段から
-        for s in self.stages[k..].iter().rev().filter(|s| t >= s.p.hold) {
-            s.draw_fx(buf, t);
+        for (j, s) in self.stages.iter().enumerate().skip(k).rev().filter(|(_, s)| t >= s.p.hold) {
+            let tu = self.layer(j + 1, t);
+            s.draw_fx(buf, t, tu.as_deref().unwrap_or(&s.under));
+        }
+    }
+    fn prepare(&self, ts: &[f64]) -> std::io::Result<()> {
+        match self.feed {
+            Some(f) => f.prepare(ts).map_err(std::io::Error::other),
+            None => Ok(()),
         }
     }
     fn note(&self) -> String {

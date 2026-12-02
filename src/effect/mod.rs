@@ -9,6 +9,7 @@ mod sand;
 mod scatter;
 mod sweep;
 mod sway;
+pub mod video;
 mod warp;
 
 use crate::fit::Shape;
@@ -580,6 +581,10 @@ pub fn photo_palette(px: &[f64], opaque: Option<&[bool]>, fill: &[[f64; 3]]) -> 
 /// 1 つのエフェクト（時刻 t のコマを、背景の写しの上に描く）
 pub trait Fx: Sync {
     fn draw(&self, buf: &mut [u8], t: f64);
+    /// 組の時刻 ts のコマを描く前に、1 本のスレッドで呼ぶ（動画の層を前もって読む。GDR-ANIM-036）。既定は何もしない
+    fn prepare(&self, _ts: &[f64]) -> std::io::Result<()> {
+        Ok(())
+    }
     /// 知らせに出す 1 行（数など）
     fn note(&self) -> String;
 }
@@ -680,10 +685,18 @@ pub fn write<S: Sink>(base: &[u8], pl: &Place, fx: &dyn Fx, o: &Opts, threads: u
     let mut f = 0;
     while f < n {
         let ids: Vec<usize> = (f..(f + chunk).min(n)).collect();
-        let imgs: Vec<Vec<u8>> = std::thread::scope(|sc| {
+        let ts = |a: usize| (a..(a + chunk).min(n)).map(|k| k as f64 / FPS).collect::<Vec<_>>();
+        if f == 0 {
+            fx.prepare(&ts(0))?;
+        }
+        // 描く間に次の組を前もって読む（動画の層。GDR-ANIM-036）
+        let (imgs, ready): (Vec<Vec<u8>>, std::io::Result<()>) = std::thread::scope(|sc| {
             let hs: Vec<_> = ids.iter().map(|&k| sc.spawn(move || frame(base, fx, k))).collect();
-            hs.into_iter().map(|h| h.join().unwrap()).collect()
+            let next = f + ids.len();
+            let pre = sc.spawn(move || if next < n { fx.prepare(&ts(next)) } else { Ok(()) });
+            (hs.into_iter().map(|h| h.join().unwrap()).collect(), pre.join().unwrap())
         });
+        ready?;
         for im in &imgs {
             mov.push(im)?;
         }
@@ -766,10 +779,21 @@ pub fn write_matte<S: Sink>(pl: &Place, fx_black: &dyn Fx, fx_white: &dyn Fx, o:
     let mut f = 0;
     while f < n {
         let ids: Vec<usize> = (f..(f + chunk).min(n)).collect();
-        let imgs: Vec<Vec<u8>> = std::thread::scope(|sc| {
+        let ts = |a: usize| (a..(a + chunk).min(n)).map(|k| k as f64 / FPS).collect::<Vec<_>>();
+        let prep = |a: usize| -> std::io::Result<()> {
+            fx_black.prepare(&ts(a))?;
+            fx_white.prepare(&ts(a))
+        };
+        if f == 0 {
+            prep(0)?;
+        }
+        let (imgs, ready): (Vec<Vec<u8>>, std::io::Result<()>) = std::thread::scope(|sc| {
             let hs: Vec<_> = ids.iter().map(|&k| sc.spawn(move || matte(&frame(&vec![0u8; len], fx_black, k), &frame(&vec![0u8; len], fx_white, k)))).collect();
-            hs.into_iter().map(|h| h.join().unwrap()).collect()
+            let next = f + ids.len();
+            let pre = sc.spawn(move || if next < n { prep(next) } else { Ok(()) });
+            (hs.into_iter().map(|h| h.join().unwrap()).collect(), pre.join().unwrap())
         });
+        ready?;
         for im in &imgs {
             mov.push(im)?;
         }
