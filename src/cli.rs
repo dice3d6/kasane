@@ -3013,10 +3013,11 @@ fn svg(cm: &Common, work: &Work, layers: &[(&Layer, &Drawn)]) -> String {
         write!(defs, r#"<clipPath id="alpha"><path d="{}"/></clipPath>"#, mask::runs_path(op, work.w, work.h)).unwrap();
         body = format!(r#"<g clip-path="url(#alpha)">{body}</g>"#);
     }
-    // 数字の字形（GDR-FIT-016）: 使った字だけ <defs> に 1 回書く
+    // 数字の字形（GDR-FIT-016）: 使った字だけ <defs> に 1 回書く。--no-paper では図形が mask（defs の中）に移っているので、そこも見る
     if let Some(dg) = &cm.digit {
         for d in 0..10 {
-            if body.contains(&format!("\"#kd{d}\"")) {
+            let r = format!("\"#kd{d}\"");
+            if body.contains(&r) || defs.contains(&r) {
                 write!(defs, r#"<path id="kd{d}" d="{}"/>"#, dg.glyphs.path(d)).unwrap();
             }
         }
@@ -3575,6 +3576,30 @@ mod tests {
         // 透明だけの縮め方: 不透明が 1 つもない評価の画素は全部の平均
         let src2 = bmp::Image { w: 2, h: 1, px: vec![[10.0; 3], [30.0; 3]], opaque: Some(vec![false, false]) };
         assert_eq!(shrink(&src2, 1.0).px, vec![20.0; 3]);
+    }
+
+    #[test]
+    fn digit_glyphs_with_no_paper() {
+        // 数字の図形と --no-paper: 図形は mask の中に移るが、字形は <defs> に書く（バグレポート svg_digit_no_paper_missing_glyph_defs）
+        let src = bmp::Image { w: 40, h: 30, px: (0..1200).map(|i| [(i % 40 * 6) as f64, (i / 40 * 8) as f64, 90.0]).collect(), opaque: None };
+        let o = args("in.png out.svg --shape digit --style sketch --no-paper -n 5 --seed 3").unwrap();
+        let work = shrink(&src, 40.0);
+        let mut t = String::new();
+        for d in 0..10 {
+            t += &format!("G {d}\nM 0 0\nL 100 0\nL 100 200\nL 0 200\nZ\n");
+        }
+        let g = crate::glyph::Glyphs::parse(&t, "test", 4).unwrap();
+        let dg = std::sync::Arc::new(crate::glyph::Digits::new(g, "free", 5).unwrap());
+        let cm = Common { o: &o, size: 40.0, batch: 4, searches: 4, digit: Some(dg) };
+        let ly = Layer { name: String::new(), n: 5, region: None, holes: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::parse("digit").unwrap(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
+        let d = draw(&cm, &work, &ly, std::time::Instant::now()).unwrap();
+        let s = svg(&cm, &work, &[(&ly, &d)]);
+        assert!(s.contains(r#"<mask id="paper""#));
+        let used: Vec<usize> = (0..10).filter(|d| s.contains(&format!("\"#kd{d}\""))).collect();
+        assert!(!used.is_empty());
+        for d in used {
+            assert!(s.contains(&format!(r#"<path id="kd{d}""#)), "kd{d}");
+        }
     }
 
     /// 小さな絵を描いて SVG を組む
