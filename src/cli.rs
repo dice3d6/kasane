@@ -3023,6 +3023,11 @@ mod tests {
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-palette red").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-deep-color autox").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-gust 2").is_err());
+        // 燃え方の型（GDR-ANIM-035）
+        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-style paper --effect-fire-burn 0.6").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-style cloth").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-scorch 2").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type sand --effect-fire-style paper").is_err());
         // 下に現れる絵（GDR-ANIM-031 の追記）
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-under u.png").is_ok());
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire-away --effect-under u.png").is_ok());

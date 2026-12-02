@@ -60,9 +60,34 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "ash-color", ty: Ty::Color("8a8580"), help: "灰の色" },
     Spec { name: "ash-size", ty: Ty::Num(1.0, 8.0, 3.0), help: "灰の薄片の大きさ（画素）" },
     Spec { name: "ash-rise", ty: Ty::Num(5.0, 150.0, 40.0), help: "灰の上がる速さ（画素毎秒）" },
+    Spec { name: "style", ty: Ty::Choice(&["forest", "paper"], "forest"), help: "燃え方の型（forest は野火。paper は紙が燃える: 書かなかった値の既定を紙の組にする）" },
+    Spec { name: "scorch", ty: Ty::Num(0.0, 1.0, 0.4), help: "前線の先の焦げの濃さ" },
+    Spec { name: "scorch-color", ty: Ty::Color("462610"), help: "焦げの色" },
     Spec { name: "char-color", ty: Ty::Color("1a1412"), help: "炭の色" },
     Spec { name: "smoke-color", ty: Ty::Color("4a4542"), help: "煙の色" },
     Spec { name: "ground", ty: Ty::Color("0f0d0c"), help: "wildfire-away の焼け野原の色（透明で書くときは使わない）" },
+];
+
+/// 紙が燃える型（`--effect-fire-style paper`）の既定の組（GDR-ANIM-035）: 書かなかった値だけをこの値にする
+pub const PAPER: &[(&str, &str)] = &[
+    ("heat", "1.4"),
+    ("scorch", "0.85"),
+    ("scorch-color", "5a3212"),
+    ("burn", "0.3"),
+    ("char", "0.35"),
+    ("fade", "0.2"),
+    ("char-color", "1e140c"),
+    ("flame", "0.3"),
+    ("smoke", "0.35"),
+    ("sparks", "0.6"),
+    ("ash", "1.6"),
+    ("fuel", "0.35"),
+    ("patch", "90"),
+    ("spots", "0"),
+    ("rough", "0.05"),
+    ("glow", "0.4"),
+    ("bloom", "0.15"),
+    ("haze", "0.2"),
 ];
 
 /// 既定の値の表
@@ -115,6 +140,10 @@ pub struct Params {
     pub char_color: [f64; 3],
     pub smoke_color: [f64; 3],
     pub ground: [f64; 3],
+    /// 焦げの濃さと色・紙の型か（GDR-ANIM-035）
+    pub scorch: f64,
+    pub scorch_color: [f64; 3],
+    pub paper: bool,
     /// 炎の色（段ごと。GDR-ANIM-033）
     pub palettes: Vec<String>,
     pub cores: Vec<Option<[f64; 3]>>,
@@ -188,6 +217,18 @@ impl Default for Params {
 
 impl Params {
     pub fn from(s: &Set) -> Params {
+        // 型: 書かなかった値を型の組にする（ここ 1 か所。表の読み方で読む。GDR-ANIM-035）
+        let paper;
+        let s = if s.str("style") == "paper" {
+            let mut t = s.clone();
+            for &(k, v) in PAPER.iter().filter(|(k, _)| !s.is_given(k)) {
+                t.take(&format!("{PREFIX}{k}"), &mut std::iter::once(v.to_string())).expect("紙の組の値");
+            }
+            paper = t;
+            &paper
+        } else {
+            s
+        };
         let (holds, spreads) = (s.nums("hold"), s.nums("spread"));
         Params {
             spread_set: spreads.first().copied(),
@@ -212,6 +253,9 @@ impl Params {
             char_color: s.color("char-color"),
             smoke_color: s.color("smoke-color"),
             ground: s.color("ground"),
+            scorch: s.num("scorch"),
+            scorch_color: s.color("scorch-color"),
+            paper: s.str("style") == "paper",
             palettes: s.words("palette"),
             cores: s.colors_auto("core-color"),
             deeps: s.colors_auto("deep-color"),
@@ -736,7 +780,8 @@ impl<'a> Wildfire<'a> {
             let hw = p.heat.min(t - p.hold);
             if hw > 0.0 && -a < hw {
                 let s = 1.0 - -a / hw;
-                return mix(photo.map(|c| c * (1.0 - 0.3 * s)), [70.0, 38.0, 16.0], 0.4 * s * s);
+                let r = p.scorch / 0.4;
+                return mix(photo.map(|c| c * (1.0 - 0.3 * r * s)), p.scorch_color, p.scorch * s * s);
             }
             return photo;
         }
@@ -752,7 +797,8 @@ impl<'a> Wildfire<'a> {
             let [core, flame, deep] = self.pal_at(i, xs, ys, t);
             let c = if heat > 0.6 { mix(flame, core, ((heat - 0.6) / 0.5).min(1.0)) } else { mix(deep, flame, heat / 0.6) };
             // 燃え始めは、焦げきった色から 0.08 秒で移る
-            let burnt = mix(photo.map(|v| v * 0.7), [70.0, 38.0, 16.0], 0.4);
+            let dark = 1.0 - 0.3 * (p.scorch / 0.4);
+            let burnt = mix(photo.map(|v| v * dark), p.scorch_color, p.scorch);
             return mix(burnt, c, (a / 0.08).min(1.0));
         }
         // 2〜3 画素の塊（熾火・崩れのまだら）
@@ -1099,7 +1145,12 @@ impl Fx for Wildfire<'_> {
     fn note(&self) -> String {
         format!(
             "{}・炎 {}・飛び火 {}・煙 {}・火の粉 {}・灰 {}",
-            if self.margin.is_some() { "野火で燃える" } else { "野火" },
+            match (self.margin.is_some(), self.p.paper) {
+                (true, true) => "紙が燃える（透明）",
+                (true, false) => "野火で燃える",
+                (false, true) => "紙が燃える",
+                _ => "野火",
+            },
             self.p.palette(),
             self.front.spots,
             self.puffs.len(),
@@ -1373,6 +1424,22 @@ mod tests {
     }
 
     #[test]
+    fn paper_style() {
+        // 紙の型（GDR-ANIM-035）: 書かなかった値は組の値・書いた値が優先（forest の既定と同じ値でも）・E は 4 秒のまま
+        let paper = set(&[("style", "paper")]);
+        let mut all: Vec<(&str, &str)> = PAPER.to_vec();
+        all.push(("style", "paper"));
+        assert_eq!(paper, set(&all));
+        // 組の 18 の値を全部書いた forest と、型のほかは同じ
+        let f = set(PAPER);
+        assert!(!f.paper && paper.paper && Params { paper: true, ..f } == paper);
+        assert_eq!(set(&[("style", "paper"), ("burn", "0.45")]).burn, 0.45);
+        assert!(paper.end() == 4.0 && paper.spots == 0);
+        // 焦げの値でコマが変わる
+        assert_ne!(look_hashes(&[("scorch", "0.9")]), look_hashes(&[]));
+    }
+
+    #[test]
     fn look_unchanged() {
         assert_eq!(look_hashes(&[[("flicker", "0")].as_slice(), &QUIET].concat()), vec![18380196959126940402, 3051585032570186980, 4976567531724974642]);
     }
@@ -1450,7 +1517,7 @@ mod tests {
         let (w, h) = (80, 50);
         let photo: Vec<f64> = (0..w * h * 3).map(|i| (i % 251) as f64).collect();
         let under = vec![10.0; w * h * 3];
-        for (len, p, aspect) in [(10.0, Params::default(), None), (30.0, set(&[("heat", "2"), ("burn", "3"), ("smoke", "3"), ("sparks", "3"), ("flame", "3")]), Some((9, 16)))] {
+        for (len, p, aspect) in [(10.0, Params::default(), None), (10.0, set(&[("style", "paper")]), None), (30.0, set(&[("heat", "2"), ("burn", "3"), ("smoke", "3"), ("sparks", "3"), ("flame", "3")]), Some((9, 16)))] {
             let o = Opts { len, ..Opts::default() };
             let (n, total) = o.frames();
             let scr = Screen::new(w, h, aspect);
