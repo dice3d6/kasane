@@ -597,7 +597,7 @@ pub enum Limiter {
 }
 
 /// 入れ替えの曲線: u（0〜1）での入る側の大きさ。sine は 1/4 周期の sin、linear はまっすぐ
-fn rise(u: f64, sine: bool) -> f64 {
+pub fn rise(u: f64, sine: bool) -> f64 {
     let u = u.clamp(0.0, 1.0);
     if sine { (FRAC_PI_2 * u).sin() } else { u }
 }

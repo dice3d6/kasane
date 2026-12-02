@@ -279,6 +279,20 @@ impl Feed {
     }
 }
 
+/// 音の重さ（`--effect-video-audio follow`。GDR-ANIM-036）: 層 j の書き出しの時刻 t での重さ。
+/// plan は段ごとの (火の時刻・燃え広がる時間)（段 s は層 s が燃えて層 s + 1 が現れる）。
+/// 重さ = c(層 j を出す段の進み。層 0 は 1) × c(1 − 層 j を燃やす段の進み。最後の層は 1)（sine なら入れ替えの 2 乗の和が 1）
+pub fn follow_weight(j: usize, t: f64, plan: &[(f64, f64)], sine: bool) -> f64 {
+    let x = |s: usize| {
+        let (st, sp) = plan[s];
+        ((t - st) / sp.max(1e-6)).clamp(0.0, 1.0)
+    };
+    let c = |u: f64| crate::audio::rise(u, sine);
+    let appear = if j == 0 { 1.0 } else { c(x(j - 1)) };
+    let stay = if j < plan.len() { c(1.0 - x(j)) } else { 1.0 };
+    appear * stay
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -366,6 +380,21 @@ mod tests {
         assert!(r[..30].iter().all(|v| v.is_none()) && r[30..60].iter().all(|v| v.is_some()) && r[60..].iter().all(|v| v.is_none()));
         // reveal: 見え始めの時刻に動画の start のコマ
         assert_eq!(r[30], Some(0));
+    }
+
+    #[test]
+    fn follow() {
+        // 段 0 が 2〜6 秒に燃え広がる 1 段: 層 0 は 1 → 0、層 1 は 0 → 1。sine は入れ替えの和の重さ（2 乗の和）が 1
+        let plan = [(2.0, 4.0)];
+        assert!(follow_weight(0, 1.0, &plan, true) == 1.0 && follow_weight(1, 1.0, &plan, true) == 0.0);
+        assert!(follow_weight(0, 7.0, &plan, true) == 0.0 && follow_weight(1, 7.0, &plan, true) == 1.0);
+        let (a, b) = (follow_weight(0, 4.0, &plan, true), follow_weight(1, 4.0, &plan, true));
+        assert!((a * a + b * b - 1.0).abs() < 1e-9);
+        assert!((follow_weight(1, 4.0, &plan, false) - 0.5).abs() < 1e-9);
+        // 2 段で重ねたとき: 層 1 は現れながら燃える
+        let plan = [(1.0, 4.0), (3.0, 4.0)];
+        let w = follow_weight(1, 4.0, &plan, false);
+        assert!((w - 0.75 * 0.75).abs() < 1e-9);
     }
 
     #[test]

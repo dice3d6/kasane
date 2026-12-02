@@ -2216,6 +2216,72 @@ fn video_layer(o: &Opt, k: usize, path: &str, iw: usize, ih: usize, reveal: f64,
     Ok(effect::video::Feed::video(path, &info, iw, ih, effect::video::Timing::of(&o.video_set, k, reveal), need))
 }
 
+/// 動画の層の音（`--effect-video-audio`。GDR-ANIM-036）: none なら None。数は層の 1 つ・follow は燃え継ぐのに合わせて層から層へ。
+/// 層の時刻の決め方（start・from・end）は絵と同じ。形式と抑えは曲（GDR-IO-017）と同じ固定の値
+fn video_audio<'a>(o: &'a Opt, plan: &[(f64, f64)], paths: &[String]) -> Option<movie::AudioFn<'a>> {
+    let mode = o.video_set.str("audio").to_string();
+    if mode == "none" {
+        return None;
+    }
+    let (plan, paths) = (plan.to_vec(), paths.to_vec());
+    Some(Box::new(move |frames: usize| {
+        let fmt = audio::Fmt { rate: 48000, ch: 2 };
+        let secs = frames as f64 / effect::FPS;
+        let total = fmt.frames(secs);
+        let sine = o.video_set.str("audio-curve") == "sine";
+        let vols = o.video_set.nums("volume");
+        let mut mix = vec![0f32; total * fmt.ch];
+        for (j, path) in paths.iter().enumerate() {
+            let chosen = mode == "follow" || mode.parse::<usize>().ok() == Some(j);
+            if !chosen || !effect::video::is_video(path) {
+                continue;
+            }
+            let info = platform::video_info(path)?;
+            if !info.audio {
+                continue;
+            }
+            let tm = effect::video::Timing::of(&o.video_set, j, if j == 0 { 0.0 } else { plan[j - 1].0 });
+            let m = audio::Music {
+                start: tm.start,
+                volume: vols[j.min(vols.len() - 1)],
+                fade_in: 0.0,
+                fade_out: 0.0,
+                fade_sine: sine,
+                delay: tm.begin,
+                looped: tm.looped,
+                loop_end: None,
+                xfade: o.video_set.num("audio-xfade"),
+                xfade_sine: sine,
+            };
+            let (st, len) = audio::read_range(&m, info.dur, (secs - tm.begin).max(0.0));
+            let src = platform::audio_read(path, st, len, fmt.rate, fmt.ch)?;
+            let (mut tr, _) = audio::music_track(&src, fmt, &m, total);
+            if mode == "follow" {
+                for (k, fr) in tr.chunks_exact_mut(fmt.ch).enumerate() {
+                    let w = effect::video::follow_weight(j, k as f64 / fmt.rate as f64, &plan, sine) as f32;
+                    fr.iter_mut().for_each(|v| *v *= w);
+                }
+            }
+            audio::mix_into(&mut mix, &tr);
+        }
+        // 頭と終わりのフェード（書き出し全体に）
+        let (fi, fo) = (fmt.frames(o.video_set.num("audio-fade-in")), fmt.frames(o.video_set.num("audio-fade-out")));
+        for (k, fr) in mix.chunks_exact_mut(fmt.ch).enumerate() {
+            let mut g = 1.0;
+            if fi > 0 && k < fi {
+                g *= audio::rise(k as f64 / fi as f64, sine);
+            }
+            let rest = total - k;
+            if fo > 0 && rest <= fo {
+                g *= audio::rise((rest - 1) as f64 / fo as f64, sine);
+            }
+            fr.iter_mut().for_each(|v| *v *= g as f32);
+        }
+        audio::limit(&mut mix, fmt, audio::Limiter::Lookahead { limit: 0.9, look: 0.005, release: 0.2 });
+        Ok((fmt, 192_000, mix))
+    }))
+}
+
 /// 野火の段の数（GDR-ANIM-032）: 下の絵の枚数（最後も燃やすなら + 1）。下の絵がなければ 1
 fn fire_stages(o: &Opt, fp: &effect::FireParams) -> usize {
     if o.effect_under.is_empty() { 1 } else { o.effect_under.len() + fp.burn_last as usize }
@@ -2361,7 +2427,8 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
                     say!("  段 {}: 火 {:.1} 秒・({:.0}, {:.0})・燃え広がる {:.1} 秒・終わり {:.1} 秒", k + 1, st, x / iw as f64 * work.ow as f64, y / ih as f64 * work.oh as f64, sp, st + sp + fp.end());
                 }
             }
-            effect::write(&scr.render(&img), &pl, &fx, &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+            let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+            effect::write(&scr.render(&img), &pl, &fx, &opts, o.threads, movie::open_with_audio(mp4, video_audio(o, &plan, &paths))).map_err(|e| format!("エフェクト: {e}"))?;
             say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}・{n} 段）", total, scr.fw, scr.fh);
             return Ok(());
         }
