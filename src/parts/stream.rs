@@ -1,5 +1,6 @@
 //! 流れる数字の型（`--parts-stream`。GDR-FIT-016 の追記）: 箱を使わず、数字の列が右から左へ流れ、
 //! 左の端で切れかけた数字がそのまま数字の図形に変わって（向き・大きさ・色）絵の場所へはまる。
+//! 数字でない図形（楕円・三角形・長方形）では、部品をそのままの色と向きで同じ大きさにそろえて流し、大きさと濃さが移る。
 //! 列の n 番目の数字が n 番目の図形（置いた順）。印の桁（既定は円周率のファインマン・ポイント）は赤で、
 //! 印が右の端に見えてから左の端で切れるまで、動画全体をスローにする。
 
@@ -151,7 +152,9 @@ fn slot_x(i: usize, pitch: f64, dot: f64) -> f64 {
 
 /// 流れる数字の動画のコマを書く。区切りの時刻の表を返す
 pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Out, Vec<Scene>), String> {
-    let dg = inp.digit.as_ref().ok_or("--parts-stream は数字の図形（--shape digit）と一緒に使います")?;
+    // 数字の図形なら字形の列（円周率なら小数点・印の桁も）、ほかの図形なら部品をそのままの色で流す
+    let dg = inp.digit.as_deref();
+    let pi = dg.is_some_and(|d| d.pi);
     let n = inp.shapes.len();
     let (sw, sh) = if inp.landscape { (H, W) } else { (W, H) };
     let dim = (sw, sh);
@@ -164,22 +167,33 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     let clip = (ox, oy, ox + pw, oy + ph);
     // 列: 数字の高さの半分・1 桁の幅（字の箱の幅の最大）・小数点の幅
     let half = s.num("size") / 2.0;
-    let hwm = dg.glyphs.g.iter().map(|g| g.hw).fold(0.0, f64::max);
-    let pitch = (2.0 * hwm * half * 1.12).ceil();
-    let dot = if dg.pi { pitch * 0.5 } else { 0.0 };
+    let pitch = match dg {
+        Some(dg) => (2.0 * dg.glyphs.g.iter().map(|g| g.hw).fold(0.0, f64::max) * half * 1.12).ceil(),
+        None => (2.0 * half * 1.15).ceil(),
+    };
+    let dot = if pi { pitch * 0.5 } else { 0.0 };
     let ty = sh as f64 * s.num("y");
     let vis = (sw as f64 / pitch).ceil() as usize + 1;
-    let digit_of = |i: usize| -> u8 {
-        match &inp.shapes[i].e {
-            Geom::Digit { d, .. } => *d,
-            _ => 0,
-        }
-    };
+    // 図形ごとの形（真ん中が原点・半径か字の高さの半分が 1）と、評価の座標での大きさ・向き
+    let unit: Vec<(Outline, f64, f64)> = inp
+        .shapes
+        .iter()
+        .map(|sh_| match (&sh_.e, dg) {
+            (Geom::Digit { e, d }, Some(dg)) => (Outline { convex: false, cs: dg.glyphs.g[*d as usize].contours.clone() }, e.ry, e.a.sin().atan2(e.a.cos())),
+            (g, _) => {
+                let pts = polygon(g);
+                let k = pts.len() as f64;
+                let c = (pts.iter().map(|q| q.0).sum::<f64>() / k, pts.iter().map(|q| q.1).sum::<f64>() / k);
+                let r = pts.iter().map(|q| (q.0 - c.0).hypot(q.1 - c.1)).fold(0.0, f64::max).max(1e-6);
+                (Outline { convex: true, cs: vec![pts.iter().map(|q| ((q.0 - c.0) / r, (q.1 - c.1) / r)).collect()] }, r, 0.0)
+            }
+        })
+        .collect();
     // 印の桁（列の添字）
     let mark = match crate::hype::mark_ranges(s.str("mark"))? {
-        Some(v) => mark_index(&v, dg.pi),
-        None if dg.pi => mark_index(&[(762, 767)], true),
-        None => Vec::new(),
+        Some(v) if dg.is_some() => mark_index(&v, pi),
+        None if pi => mark_index(&[(762, 767)], true),
+        _ => Vec::new(),
     };
     let marked = |i: usize| mark.iter().any(|&(a, e)| (a..e).contains(&i));
     let fin_need = inp.finale_text.as_ref().map_or(0.0, |f| f.need());
@@ -187,24 +201,32 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     let total = (pl.len * FPS).round() as usize;
     let (col_t, col_m, shadow) = (s.color("color"), s.color("mark-color"), s.num("shadow"));
     let arc = s.num("arc") * sh as f64;
-    // 字を画面に置く（字の真ん中・向き・高さの半分）
-    let place = |d: u8, x: f64, y: f64, a: f64, k: f64| -> Outline {
+    // 図形を画面に置く（真ん中・向き・大きさ）
+    let place = |i: usize, x: f64, y: f64, a: f64, k: f64| -> Outline {
         let (si, co) = a.sin_cos();
-        Outline { convex: false, cs: dg.glyphs.g[d as usize].contours.iter().map(|c| c.iter().map(|q| (x + k * (q.0 * co - q.1 * si), y + k * (q.0 * si + q.1 * co))).collect()).collect() }
+        let o = &unit[i].0;
+        Outline { convex: o.convex, cs: o.cs.iter().map(|c| c.iter().map(|q| (x + k * (q.0 * co - q.1 * si), y + k * (q.0 * si + q.1 * co))).collect()).collect() }
     };
-    // 図形の行き先（画面の座標）・向き（-π〜π）・高さの半分
+    // 図形の行き先（画面の座標）・向き（-π〜π）・大きさ（形の真ん中は、数字なら字の箱の真ん中・ほかは頂点の平均）
     let dest: Vec<(f64, f64, f64, f64)> = inp
         .shapes
         .iter()
-        .map(|sh_| match &sh_.e {
-            Geom::Digit { e, .. } => (ox + e.x * sc, oy + e.y * sc, e.a.sin().atan2(e.a.cos()), e.ry * sc),
-            g => {
-                let (x, y) = g.center();
-                (ox + x * sc, oy + y * sc, 0.0, 1.0)
-            }
+        .enumerate()
+        .map(|(i, sh_)| {
+            let (cx, cy) = match &sh_.e {
+                Geom::Digit { e, .. } => (e.x, e.y),
+                g => {
+                    let pts = polygon(g);
+                    let k = pts.len() as f64;
+                    (pts.iter().map(|q| q.0).sum::<f64>() / k, pts.iter().map(|q| q.1).sum::<f64>() / k)
+                }
+            };
+            (ox + cx * sc, oy + cy * sc, unit[i].2, unit[i].1 * sc)
         })
         .collect();
-    let landed = |i: usize| place(digit_of(i), dest[i].0, dest[i].1, dest[i].2, dest[i].3);
+    // 列の色: 数字は列の色（印は印の色）、ほかの図形は部品の色のまま
+    let tick_col = |i: usize| if dg.is_none() { inp.shapes[i].color } else if marked(i) { col_m } else { col_t };
+    let landed = |i: usize| place(i, dest[i].0, dest[i].1, dest[i].2, dest[i].3);
     let al = inp.alpha;
     // 写真（絵の場所の大きさ）
     let photo: Vec<f64> = crate::movie::resample(inp.photo, inp.w, inp.h, pwi, phi);
@@ -230,7 +252,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     }
     rect(&mut canvas, dim, clip.0, clip.1, clip.2, clip.3, inp.base, 1.0);
     let mut painted = 0usize;
-    let mut mov = open(sw, sh, total).map_err(|e| format!("流れる数字: {e}"))?;
+    let mut mov = open(sw, sh, total).map_err(|e| format!("流れる部品: {e}"))?;
     let mut bytes = vec![0u8; sw * sh * 3];
     let mut buf = vec![0.0; sw * sh * 3];
     let (lead, d0) = (s.num("lead"), s.num("start"));
@@ -272,13 +294,13 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
                 if x > sw as f64 + pitch {
                     break;
                 }
-                let c = if marked(i) { col_m } else { col_t };
+                let c = tick_col(i);
                 if shadow > 0.0 {
-                    fill_shape(&mut buf, dim, &place(digit_of(i), x + half * 0.06, ty + half * 0.06, 0.0, half), [0.0; 3], shadow, None, 1.0);
+                    fill_shape(&mut buf, dim, &place(i, x + half * 0.06, ty + half * 0.06, 0.0, half), [0.0; 3], shadow, None, 1.0);
                 }
-                fill_shape(&mut buf, dim, &place(digit_of(i), x, ty, 0.0, half), c, 1.0, None, 1.0);
+                fill_shape(&mut buf, dim, &place(i, x, ty, 0.0, half), c, 1.0, None, 1.0);
             }
-            if dg.pi && k <= 1 {
+            if pi && k <= 1 {
                 let x = slot_x(0, pitch, dot) - off + pitch / 2.0 + dot / 2.0 - pitch * 0.06;
                 let r = half * 0.17;
                 let yb = ty + half * 0.98 - r;
@@ -299,11 +321,11 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
             let (cx, cy) = (dx * 0.35 + 40.0 * rnd(i, 41), sy.min(dy) - arc * (0.6 + 0.8 * rnd(i, 42)));
             let x = (1.0 - e).powi(2) * sx + 2.0 * (1.0 - e) * e * cx + e * e * dx;
             let y = (1.0 - e).powi(2) * sy + 2.0 * (1.0 - e) * e * cy + e * e * dy;
-            let c0 = if marked(i) { col_m } else { col_t };
+            let c0 = tick_col(i);
             let c1 = inp.shapes[i].color;
             let col: [f64; 3] = std::array::from_fn(|q| c0[q] + (c1[q] - c0[q]) * e);
             let kk = half * (dk / half).powf(e);
-            fill_shape(&mut buf, dim, &place(digit_of(i), x, y, da * e, kk), col, 1.0 + (al - 1.0) * e, None, 1.0);
+            fill_shape(&mut buf, dim, &place(i, x, y, da * e, kk), col, 1.0 + (al - 1.0) * e, None, 1.0);
         }
         // 完成形の文字（GDR-ANIM-030）
         if let Some(ft) = &inp.finale_text {
@@ -323,11 +345,11 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
         for (o, v) in bytes.iter_mut().zip(&buf) {
             *o = v.round().clamp(0.0, 255.0) as u8;
         }
-        mov.push(&bytes).map_err(|e| format!("流れる数字: {e}"))?;
+        mov.push(&bytes).map_err(|e| format!("流れる部品: {e}"))?;
     }
-    let out = mov.finish().map_err(|e| format!("流れる数字: {e}"))?;
+    let out = mov.finish().map_err(|e| format!("流れる部品: {e}"))?;
     let r = |x: f64| (x * 10.0).round() / 10.0;
-    let mut table = vec![Scene { name: format!("数字が流れてはまる（{n} 個）: 最初が飛び立つ〜最後がはまる"), start: r(pl.to_v(lead)), end: r(pl.to_v(pl.done)) }];
+    let mut table = vec![Scene { name: format!("{}が流れてはまる（{n} 個）: 最初が飛び立つ〜最後がはまる", if dg.is_some() { "数字" } else { "部品" }), start: r(pl.to_v(lead)), end: r(pl.to_v(pl.done)) }];
     if let Some((a, b)) = pl.slow {
         table.push(Scene { name: "印の桁のスロー".into(), start: r(a), end: r(b) });
     }
