@@ -31,6 +31,9 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
   -j, --threads N    スレッドの数（既定 CPU の数。結果は変わらず、速さだけが変わる）
       --draft        -q draft の別名（速く粗く試す）
       --movie FILE   制作の過程を MP4 の動画（10 秒ほど）に書く（macOS・iOS だけ。1 枚で描くときだけ）
+      --video FILE   入力の動画（.mp4・.mov・.m4v）の各コマを図形で描いた MP4。図形の粒度が時刻で変わる（粗い → 細かい など。
+                    値は --video-*。使い方の終わり）。--movie は 1 枚の絵の制作の過程、--video は動画そのものを描く。
+                    図形の数の既定は 12000・評価の大きさの既定は 480。SVG は最後のコマの図形
       --quiz FILE    クイズの演出の動画（21 秒ほど。題 → 図形が飛んできて収まる → 白黒から色へ鮮明に → ヒント → 正解は… → 写真へ）
       --aspect 幅:高さ 動画の画面の比（例 9:16・1:1・4:5。余白はぼかした絵で埋める。既定は絵の形）
                     （--parts は 9:16（縦長。既定）か 16:9（横長 1280×720）だけ）
@@ -1237,8 +1240,22 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         if let Some((k, _)) = others.iter().find(|x| x.1) {
             return Err(format!("--video と {k} は一緒に使えません"));
         }
-        let pts = grain::parse_points(o.grain_set.str("grain"))?;
-        drop(pts);
+        grain::parse_points(o.grain_set.str("grain"))?;
+        // 一緒に使える設定は絞る（GDR-ANIM-037。パレット・下ごしらえ・格子・縁の線・並びの縛り・層・範囲などは使えない）
+        let st = o.style;
+        let no = [
+            ("--colors・--palette（パレット）", o.colors.is_some() || o.palette.is_some()),
+            ("下ごしらえ・下地・格子・縁の線のある作風", st.is_some_and(|st| !st.prep.is_empty() || st.base.is_some() || st.grid.is_some() || st.stroke.is_some())),
+            ("--digit-order", o.digit_set.str("order") != "free" && o.kinds.only() == Some(Kind::Digit)),
+            ("--layers", o.layers.is_some()),
+            ("--region・--holes", o.region.is_some() || o.holes.is_some()),
+            ("-e（途中の SVG）", o.every.is_some()),
+            ("--preview", o.preview.is_some()),
+            ("--aspect", o.aspect.is_some()),
+        ];
+        if let Some((k, _)) = no.iter().find(|x| x.1) {
+            return Err(format!("{k} は --video と一緒には使えません（GDR-ANIM-037）"));
+        }
         if !o.set.shapes && o.style.is_none() {
             o.shapes = grain::DEFAULT_SHAPES;
         }
@@ -1291,12 +1308,13 @@ fn usage() -> String {
     let ji = opts::Set::new(audio::JINGLE_PREFIX, audio::JINGLE_SPECS).usage();
     let fire = effect::fire::defaults().usage();
     let video = effect::video::defaults().usage();
+    let grain = grain::defaults().usage();
     let digit = glyph::defaults().usage();
     let stream = parts::stream::defaults().usage();
     let shot = parts::shot::defaults().usage();
     format!(
         "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}\n部品箱の動画の合図の表（{{名前}}.cues.txt。時刻・種類 land big box charge reveal finale・強さ。GDR-ANIM-029）:\n      --parts-cues ファイル  書き先（既定は動画の名前.cues.txt）\n      --no-parts-cues  書かない\n{cu}\n部品箱の動画の効果音（合図の表の行の時刻に鳴らす。GDR-IO-018）:\n      --parts-se 種類=ファイル[@倍率]+ファイル…,…  種類は land big box charge reveal finale。+ で並べると選び方で替わる。big を書かなければ land の音。
-                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画の完成形（写真）に重ねる文字（何段でも。段は順に出る。段ごとの値はカンマで。GDR-ANIM-030）:\n      --parts-finale-text 文字  1 段（何回でも書ける。| でも段を分ける）\n      --parts-finale-cta  既定の文言 2 段（「詳細は説明欄に ↓」・「チャンネル登録・高評価もよろしくね」）\n{fi}部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}\n野火（--effect-type wildfire・wildfire-away と一緒に。秒の値で長さが足りなければ誤り。GDR-ANIM-031）:\n{fire}\n野火の動画の層（入力・--effect-under に動画 .mp4・.mov・.m4v を書いたとき。層 0 が入力・層 k が k 番目の --effect-under。層ごとの値はカンマで。GDR-ANIM-036）:\n{video}\n数字の図形（--shape digit と一緒に。GDR-FIT-016）:\n{digit}\n部品箱の動画の部品の出し方（--parts と一緒に）:\n      --parts-ui box|stream|shot  box は箱 UI（既定。箱から部品を運ぶ）・stream はストリーム UI（箱を使わず、右から流れる列の部品が左の端から絵へはまる。数字の図形なら数字の列が数字の図形に変わる）・shot は撃ち込む UI（照準が次の場所へ動き、画面の下から部品を弾のように撃ち込む。命中の印が出る。だんだん連射に）\nストリーム UI の値（--parts-ui stream と一緒に）:\n{stream}\n撃ち込む UI の値（--parts-ui shot と一緒に）:\n{shot}",
+                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画の完成形（写真）に重ねる文字（何段でも。段は順に出る。段ごとの値はカンマで。GDR-ANIM-030）:\n      --parts-finale-text 文字  1 段（何回でも書ける。| でも段を分ける）\n      --parts-finale-cta  既定の文言 2 段（「詳細は説明欄に ↓」・「チャンネル登録・高評価もよろしくね」）\n{fi}部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}\n野火（--effect-type wildfire・wildfire-away と一緒に。秒の値で長さが足りなければ誤り。GDR-ANIM-031）:\n{fire}\n野火の動画の層（入力・--effect-under に動画 .mp4・.mov・.m4v を書いたとき。層 0 が入力・層 k が k 番目の --effect-under。層ごとの値はカンマで。GDR-ANIM-036）:\n{video}\n動画を図形で描き、図形の粒度を時刻で変える（--video と一緒に。各コマはその時刻の粒度で描き上げた絵。図形はコマをまたいで引き継ぐ。GDR-ANIM-037・GDR-FIT-017）:\n{grain}\n数字の図形（--shape digit と一緒に。GDR-FIT-016）:\n{digit}\n部品箱の動画の部品の出し方（--parts と一緒に）:\n      --parts-ui box|stream|shot  box は箱 UI（既定。箱から部品を運ぶ）・stream はストリーム UI（箱を使わず、右から流れる列の部品が左の端から絵へはまる。数字の図形なら数字の列が数字の図形に変わる）・shot は撃ち込む UI（照準が次の場所へ動き、画面の下から部品を弾のように撃ち込む。命中の印が出る。だんだん連射に）\nストリーム UI の値（--parts-ui stream と一緒に）:\n{stream}\n撃ち込む UI の値（--parts-ui shot と一緒に）:\n{shot}",
         hype::defaults().usage()
     )
 }
@@ -1968,7 +1986,27 @@ fn run_grain(cm: &Common, work: &Work, mp4: &str, n: usize) -> Result<(), String
     );
     let mut src = grain::Frames::open(&o.input, &info, start, w, h)?;
     let (fw, fh) = (ow.div_ceil(8) * 8, oh + oh % 2);
-    let open = movie::open(mp4);
+    // 音: 使う区間の動画の音（--video-audio。形式と抑えは GDR-IO-017 と同じ）
+    let audio_fn: Option<movie::AudioFn> = if gs.str("audio") == "on" && info.audio {
+        let input = o.input.clone();
+        Some(Box::new(move |nf: usize| {
+            let fmt = audio::Fmt { rate: 48000, ch: 2 };
+            let secs = nf as f64 / grain::FPS;
+            let total = fmt.frames(secs);
+            let m = audio::Music { start, volume: gs.num("volume"), fade_in: gs.num("audio-fade-in"), fade_out: gs.num("audio-fade-out"), fade_sine: true, delay: 0.0, looped: false, loop_end: None, xfade: 0.0, xfade_sine: true };
+            let (st, l) = audio::read_range(&m, info.dur, secs);
+            let src = platform::audio_read(&input, st, l, fmt.rate, fmt.ch)?;
+            let (mut mix, _) = audio::music_track(&src, fmt, &m, total);
+            audio::limit(&mut mix, fmt, audio::Limiter::Lookahead { limit: 0.9, look: 0.005, release: 0.2 });
+            Ok((fmt, 192_000, mix))
+        }))
+    } else {
+        if gs.str("audio") == "on" {
+            say!("動画に音がないので、音なしで書きます");
+        }
+        None
+    };
+    let open = movie::open_with_audio(mp4, audio_fn);
     let mut sink = open(fw, fh, frames).map_err(|e| format!("動画: {e}"))?;
     let mut follow = fit::Follow::default();
     let started = std::time::Instant::now();
@@ -3041,6 +3079,32 @@ mod tests {
 
     fn args(s: &str) -> Result<Opt, String> {
         parse_args(s.split_whitespace().map(String::from))
+    }
+
+    /// 動画を図形で描く（GDR-ANIM-037）の引数
+    #[test]
+    fn video_grain_args() {
+        let o = args("a.mp4 b.svg --video c.mp4").unwrap();
+        assert_eq!(o.shapes, grain::DEFAULT_SHAPES);
+        assert_eq!(args("a.mp4 b.svg --video c.mp4 -n 3000").unwrap().shapes, 3000);
+        assert_eq!(args("a.mp4 b.svg --video c.mp4 --style mosaic").unwrap().shapes, 800);
+        assert!(args("a.mp4 b.svg --video c.mp4 --video-grain 0:0.1,50%:1 --video-grain-steps 8 --video-renew 0").is_ok());
+        let err = |s: &str, want: &str| {
+            let e = args(s).unwrap_err();
+            assert!(e.contains(want), "{s}: {e}");
+        };
+        err("a.mp4 b.svg", "--video か野火");
+        err("a.png b.svg --video c.mp4", "入力は動画");
+        err("a.mp4 b.svg --video-renew 0.5 --effect c.mp4 --effect-type wildfire", "--video と一緒に");
+        err("a.mp4 b.svg --video c.mp4 --video-grain 0:2", "0〜1");
+        err("a.mp4 b.svg --video c.mp4 --video-grain 5", "時刻:粒度");
+        err("a.mp4 b.svg --video c.mp4 --colors 4", "--colors");
+        err("a.mp4 b.svg --video c.mp4 --style poster", "--colors");
+        err("a.mp4 b.svg --video c.mp4 --style sketch", "--video と一緒には");
+        err("a.mp4 b.svg --video c.mp4 --movie m.mp4", "--movie");
+        err("a.mp4 b.svg --video c.mp4 --effect-video-start 1", "野火の動画の層");
+        err("a.mp4 b.svg --video c.mp4 --aspect 9:16", "--aspect");
+        err("a.mp4 b.svg --video c.mp4 --shape digit --digit-order pi", "--digit-order");
     }
 
     #[test]

@@ -11,7 +11,7 @@ pub const PREFIX: &str = "--video-";
 
 /// オプションの表（GDR-ANIM-037 の決定の表と同じ）
 pub const SPECS: &[Spec] = &[
-    Spec { name: "grain", ty: Ty::Text("0:0.02,80%:1"), help: "粒度の時刻の曲線（時刻:粒度 をカンマで。時刻は秒か書き出す長さの割合 80%。粒度 0〜1）" },
+    Spec { name: "grain", ty: Ty::Text("0:0.005,80%:1"), help: "粒度の時刻の曲線（時刻:粒度 をカンマで。時刻は秒か書き出す長さの割合 80%。粒度 0〜1）" },
     Spec { name: "grain-curve", ty: Ty::Choice(&["linear", "ease", "log"], "log"), help: "点の間のつなぎ方（linear 粒度をまっすぐ・ease なめらかな S 字・log 図形の数の対数でまっすぐ）" },
     Spec { name: "grain-steps", ty: Ty::Num(0.0, 64.0, 0.0), help: "粒度を何段に区切るか（0 は区切らない）" },
     Spec { name: "start", ty: Ty::Num(0.0, 3600.0, 0.0), help: "動画のどの秒から使うか" },
