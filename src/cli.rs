@@ -1,7 +1,7 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
 
 use crate::effect::Fx as _;
-use crate::{anim, audio, bmp, camera, effect, finale, fit, glyph, hype, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, synth};
+use crate::{anim, audio, bmp, camera, effect, finale, fit, glyph, grain, hype, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, synth};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -121,6 +121,10 @@ struct Opt {
     quality: usize,
     quality_set: Option<&'static str>,
     movie: Option<String>,
+    /// 動画を図形で描き、粒度を時刻で変える動画の出口（GDR-ANIM-037）
+    video_out: Option<String>,
+    /// その値（`--video-*`）
+    grain_set: opts::Set,
     /// 動画の画面の比（GDR-IO-006）
     aspect: Option<(usize, usize)>,
     /// 層のカメラの動画（GDR-IO-007）
@@ -371,6 +375,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         quality: NORMAL,
         quality_set: None,
         movie: None,
+        video_out: None,
+        grain_set: grain::defaults(),
         aspect: None,
         camera: None,
         anim: None,
@@ -499,6 +505,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
                 set_quality(&mut o, &v)?;
             }
             "--movie" => o.movie = Some(it.next().ok_or("--movie に値がありません")?),
+            "--video" => o.video_out = Some(it.next().ok_or("--video に値がありません")?),
             "--quiz" => o.quiz = Some(it.next().ok_or("--quiz に値がありません")?),
             "--parts" => o.parts = Some(it.next().ok_or("--parts に値がありません")?),
             "--parts-reverse" => o.parts_reverse = true,
@@ -661,6 +668,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             s if o.jingle_set.take(s, &mut it)? => {}
             s if o.fire_set.take(s, &mut it)? => {}
             s if o.video_set.take(s, &mut it)? => {}
+            s if o.grain_set.take(s, &mut it)? => {}
             s if o.digit_set.take(s, &mut it)? => {}
             s if o.stream_set.take(s, &mut it)? => {}
             s if o.shot_set.take(s, &mut it)? => {}
@@ -1209,8 +1217,31 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     o.input = pos.pop().unwrap();
     // 動画の層（GDR-ANIM-036）: 入力の動画は野火だけ・--effect-video-* は動画の層が要る
     let wild = o.effect.is_some() && o.effect_type.as_deref().is_some_and(|t| t.starts_with("wildfire"));
-    if effect::video::is_video(&o.input) && !wild {
-        return Err(format!("動画の入力は野火のエフェクトだけで使えます（--effect 出力.mp4 --effect-type wildfire・wildfire-away）: {}", o.input));
+    if effect::video::is_video(&o.input) && !wild && o.video_out.is_none() {
+        return Err(format!("動画の入力は --video か野火のエフェクトで使います（--video 出力.mp4 ／ --effect 出力.mp4 --effect-type wildfire・wildfire-away）: {}", o.input));
+    }
+    // 動画を図形で描く（GDR-ANIM-037）
+    if let Some(k) = o.grain_set.given()
+        && o.video_out.is_none()
+    {
+        return Err(format!("{k} は --video と一緒に使います"));
+    }
+    if o.video_out.is_some() {
+        if !effect::video::is_video(&o.input) {
+            return Err(format!("--video の入力は動画です（.mp4・.mov・.m4v）: {}", o.input));
+        }
+        if let Some(k) = o.video_set.given() {
+            return Err(format!("{k} は野火の動画の層と一緒に使います（--video とは一緒に使えません）"));
+        }
+        let others = [("--movie", o.movie.is_some()), ("--quiz", o.quiz.is_some()), ("--parts", o.parts.is_some()), ("--camera", o.camera.is_some()), ("--anim", o.anim.is_some()), ("--morph", o.morph.is_some()), ("--effect", o.effect.is_some())];
+        if let Some((k, _)) = others.iter().find(|x| x.1) {
+            return Err(format!("--video と {k} は一緒に使えません"));
+        }
+        let pts = grain::parse_points(o.grain_set.str("grain"))?;
+        drop(pts);
+        if !o.set.shapes && o.style.is_none() {
+            o.shapes = grain::DEFAULT_SHAPES;
+        }
     }
     let videos = effect::video::is_video(&o.input) as usize + o.effect_under.iter().filter(|u| effect::video::is_video(u)).count();
     if let Some(k) = o.video_set.given()
@@ -1663,7 +1694,9 @@ fn audio_fn<'a>(o: &'a Opt, q: &'a [parts::Cue], shapes: &'a [Shape], w: usize, 
 fn run(o: &Opt) -> Result<(), String> {
     check_audio(o)?;
     // 動画の入力は、--effect-video-start の最初の値の秒のコマで描く（GDR-ANIM-036）
-    let mut src = if effect::video::is_video(&o.input) { video_poster(&o.input, o.video_set.nums("start")[0])? } else { bmp::load(&o.input)? };
+    // --video は --video-start の秒のコマ（大きさを決める。GDR-ANIM-037）
+    let start0 = if o.video_out.is_some() { o.grain_set.num("start") } else { o.video_set.nums("start")[0] };
+    let mut src = if effect::video::is_video(&o.input) { video_poster(&o.input, start0)? } else { bmp::load(&o.input)? };
     if src.opaque.is_some() {
         if o.morph.is_some() {
             say!("入力に透明な所がありますが、--morph では透明を見ずに描きます");
@@ -1716,7 +1749,8 @@ fn run(o: &Opt) -> Result<(), String> {
     if o.movie.is_some() || o.quiz.is_some() || o.camera.is_some() || o.anim.is_some() || o.morph.is_some() || o.effect.is_some() {
         movie::check_tool()?;
     }
-    let size = o.size.unwrap_or(lv.size.unwrap_or((src.w.max(src.h) as f64).min(800.0)));
+    let long = (src.w.max(src.h) as f64).min(if o.video_out.is_some() { grain::DEFAULT_SIZE } else { 800.0 });
+    let size = o.size.unwrap_or(lv.size.unwrap_or(long));
     let batch = o.batch.unwrap_or(lv.batch);
     let searches = o.searches.unwrap_or(lv.k);
     let mut work = shrink(&src, size);
@@ -1755,6 +1789,9 @@ fn run(o: &Opt) -> Result<(), String> {
     };
     let cm = Common { o, size, batch, searches, digit };
     let scale = |n: usize| (n * lv.num / lv.den).max(1);
+    if let Some(mp4) = &o.video_out {
+        return run_grain(&cm, &work, mp4, scale(o.shapes));
+    }
 
     let ls: Vec<Layer> = match &o.layers {
         None => vec![Layer {
@@ -1881,6 +1918,107 @@ fn run(o: &Opt) -> Result<(), String> {
         write_file(p, &layers::preview(&parts, work.ow, work.oh))?;
         say!("→ {p}（ブラウザで開き、マウスを動かす）");
     }
+    Ok(())
+}
+
+/// 動画を図形で描き、粒度を時刻で変える動画を書く（GDR-ANIM-037・GDR-FIT-017）。SVG は最後のコマの図形
+fn run_grain(cm: &Common, work: &Work, mp4: &str, n: usize) -> Result<(), String> {
+    let o = cm.o;
+    let gs = &o.grain_set;
+    movie::check_tool()?;
+    let info = platform::video_info(&o.input)?;
+    let start = gs.num("start");
+    if start + 1.0 / grain::FPS > info.dur {
+        return Err(format!("--video-start {start} 秒が、動画の長さ {:.2} 秒より前ではありません", info.dur));
+    }
+    let rest = info.dur - start;
+    let mut len = if gs.num("len").is_nan() { rest } else { gs.num("len") };
+    if len > rest + 1e-9 {
+        say!("--video-len {len} 秒は残り {rest:.2} 秒より長いので、終わりまでにします");
+        len = rest;
+    }
+    if len > 600.0 {
+        say!("使う長さを 600 秒までにします");
+        len = 600.0;
+    }
+    let frames = ((len * grain::FPS).round() as usize).max(1);
+    let (w, h) = (work.w, work.h);
+    // 書き出しの大きさ: 元の縦横比で長い辺を --video-size に
+    let ko = gs.num("size") / work.ow.max(work.oh) as f64;
+    let (ow, oh) = (((work.ow as f64 * ko).round() as usize).max(2), ((work.oh as f64 * ko).round() as usize).max(2));
+    let ks = ow as f64 / w as f64;
+    let (cap, circle) = o.style.map(|st| (st.cap.map(|c| c * cm.size).unwrap_or(f64::INFINITY), st.circle)).unwrap_or((f64::INFINITY, false));
+    let min_r = o.min_r.unwrap_or(fit::MIN_R);
+    let min_h = if o.min_r.is_none() { fit::MIN_H } else { 2.0 * min_r };
+    let params = Params { alpha: o.alpha, kinds: o.kinds, min_r, min_h, elong: o.elong, cap, circle, digit_min: (o.digit_set.num("min") * 10.0).ceil() / 10.0, tilt: o.digit_set.num("tilt").to_radians(), ..Params::default() };
+    let mut t = Target { w, h, px: Vec::new(), mask: vec![true; w * h], params, palette: Vec::new(), digit: cm.digit.clone() };
+    let plan = Plan { shapes: n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
+    let kind = match gs.str("grain-curve") {
+        "linear" => grain::Kind::Linear,
+        "ease" => grain::Kind::Ease,
+        _ => grain::Kind::Log,
+    };
+    let curve = grain::Curve::new(&grain::parse_points(gs.str("grain"))?, len, kind, gs.num("grain-steps").round() as usize, n)?;
+    let (renew, band) = (gs.num("renew"), gs.num("renew-band"));
+    say!(
+        "動画 {}×{}・{:.2} 秒（{start} 秒から {len:.2} 秒・{frames} コマ）。評価 {w}×{h}・書き出し {ow}×{oh}・図形 {n}",
+        info.w,
+        info.h,
+        info.dur
+    );
+    let mut src = grain::Frames::open(&o.input, &info, start, w, h)?;
+    let (fw, fh) = (ow.div_ceil(8) * 8, oh + oh % 2);
+    let open = movie::open(mp4);
+    let mut sink = open(fw, fh, frames).map_err(|e| format!("動画: {e}"))?;
+    let mut follow = fit::Follow::default();
+    let started = std::time::Instant::now();
+    let (mut sum, mut avg) = (fit::FollowStats::default(), [0.0; 3]);
+    let mut t_draw = 0.0;
+    for f in 0..frames {
+        let tt = f as f64 / grain::FPS;
+        avg = grain::set_target(&mut t, src.at(start + tt)?);
+        let upto = curve.upto(curve.at(tt));
+        let (_, st) = grain::step(&t, &mut follow, &plan, f, avg, upto, band, renew);
+        let t0 = std::time::Instant::now();
+        let shapes: Vec<Shape> = follow.list.iter().map(|k| k.s).collect();
+        let hi = grain::render(&t, &shapes, avg, ow, oh, ks);
+        let (rgb, _, _) = movie::frame(&hi, ow, oh);
+        movie::Sink::push(&mut sink, &rgb).map_err(|e| format!("動画: {e}"))?;
+        t_draw += t0.elapsed().as_secs_f64();
+        sum.cut += st.cut;
+        sum.dropped += st.dropped;
+        sum.searched += st.searched;
+        sum.placed += st.placed;
+        sum.t_fit += st.t_fit;
+        sum.t_search += st.t_search;
+        if f % 30 == 29 || f + 1 == frames {
+            let el = started.elapsed().as_secs_f64();
+            say!(
+                "コマ {}/{frames}・粒度 {:.3}（{upto} 番まで）・図形 {}・捨てた {}・探した {}・置いた {}（合わせ直し {:.1} 秒・探索 {:.1} 秒・描き直し {:.1} 秒・{el:.0} 秒・残り {:.0} 秒）",
+                f + 1,
+                curve.at(tt),
+                follow.list.len(),
+                st.dropped,
+                st.searched,
+                st.placed,
+                sum.t_fit,
+                sum.t_search,
+                t_draw,
+                el / (f + 1) as f64 * (frames - f - 1) as f64
+            );
+        }
+    }
+    movie::Sink::finish(sink).map_err(|e| format!("動画: {e}"))?;
+    say!("→ {mp4}（{frames} コマ・{:.1} 秒。粒度で捨てた {}・合わせ直しで捨てた {}・探した {}・置いた {}）", started.elapsed().as_secs_f64(), sum.cut, sum.dropped, sum.searched, sum.placed);
+    // SVG: 最後のコマの図形
+    let ly = Layer { name: String::new(), n, region: None, holes: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: o.kinds, colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
+    let mut d = Drawn { name: String::new(), depth: 0.0, avg, clip: String::new(), shapes: String::new(), count: follow.list.len(), by_kind: [0; 3], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: String::new(), canvas: None, placed: Vec::new() };
+    for k in &follow.list {
+        d.shapes.push_str(&shape_svg(&k.s));
+    }
+    let last = Work { px: t.px.clone(), ow: work.ow, oh: work.oh, w, h, k: work.k, opaque: None, orig: None, hi: None };
+    write_file(&o.output, &svg(cm, &last, &[(&ly, &d)]))?;
+    say!("→ {}（最後のコマの図形）", o.output);
     Ok(())
 }
 
