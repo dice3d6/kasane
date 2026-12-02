@@ -1241,11 +1241,12 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             return Err(format!("--video と {k} は一緒に使えません"));
         }
         grain::parse_points(o.grain_set.str("grain"))?;
-        // 一緒に使える設定は絞る（GDR-ANIM-037。パレット・下ごしらえ・格子・縁の線・並びの縛り・層・範囲などは使えない）
+        // 一緒に使える設定は絞る（GDR-ANIM-037・038。絵から選ぶパレット・格子・縁の線・--no-paper・並びの縛り・層・範囲などは使えない）
         let st = o.style;
         let no = [
-            ("--colors・--palette（パレット）", o.colors.is_some() || o.palette.is_some()),
-            ("下ごしらえ・下地・格子・縁の線のある作風", st.is_some_and(|st| !st.prep.is_empty() || st.base.is_some() || st.grid.is_some() || st.stroke.is_some())),
+            ("--colors（絵から選ぶパレット）・パレットを絵から選ぶ作風（--palette で色を決めれば使えます）", o.colors.is_some()),
+            ("格子・縁の線のある作風", st.is_some_and(|st| st.grid.is_some() || st.stroke.is_some())),
+            ("--no-paper（動画は透明を持てない）", o.no_paper),
             ("--digit-order", o.digit_set.str("order") != "free" && o.kinds.only() == Some(Kind::Digit)),
             ("--layers", o.layers.is_some()),
             ("--region・--holes", o.region.is_some() || o.holes.is_some()),
@@ -1254,9 +1255,10 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             ("--aspect", o.aspect.is_some()),
         ];
         if let Some((k, _)) = no.iter().find(|x| x.1) {
-            return Err(format!("{k} は --video と一緒には使えません（GDR-ANIM-037）"));
+            return Err(format!("{k} は --video と一緒には使えません（GDR-ANIM-037・038）"));
         }
-        if !o.set.shapes && o.style.is_none() {
+        // 図形の数: -n も作風の数もなければ動画の既定（作風が数を持たない = 1 枚の絵の既定のまま。GDR-ANIM-038）
+        if !o.set.shapes && o.style.is_none_or(|st| st.n == PLAIN.n) {
             o.shapes = grain::DEFAULT_SHAPES;
         }
     }
@@ -1966,10 +1968,14 @@ fn run_grain(cm: &Common, work: &Work, mp4: &str, n: usize) -> Result<(), String
     let (ow, oh) = (((work.ow as f64 * ko).round() as usize).max(2), ((work.oh as f64 * ko).round() as usize).max(2));
     let ks = ow as f64 / w as f64;
     let (cap, circle) = o.style.map(|st| (st.cap.map(|c| c * cm.size).unwrap_or(f64::INFINITY), st.circle)).unwrap_or((f64::INFINITY, false));
-    let min_r = o.min_r.unwrap_or(fit::MIN_R);
-    let min_h = if o.min_r.is_none() { fit::MIN_H } else { 2.0 * min_r };
+    // 決まったパレット（--palette・作風の色の組）はコマで変わらないので使える。下ごしらえはコマごと・下地は作風の色
+    let pal: Vec<[f64; 3]> = o.palette.clone().unwrap_or_default();
+    let prep_steps = o.style.map_or(&[][..], |st| st.prep);
+    let base = o.style.and_then(|st| st.base).map(|b| b.map(|v| v as f64));
+    let min_r = o.min_r.unwrap_or(if pal.is_empty() { fit::MIN_R } else { PALETTE_MIN_R });
+    let min_h = if o.min_r.is_none() && pal.is_empty() { fit::MIN_H } else { 2.0 * min_r };
     let params = Params { alpha: o.alpha, kinds: o.kinds, min_r, min_h, elong: o.elong, cap, circle, digit_min: (o.digit_set.num("min") * 10.0).ceil() / 10.0, tilt: o.digit_set.num("tilt").to_radians(), ..Params::default() };
-    let mut t = Target { w, h, px: Vec::new(), mask: vec![true; w * h], params, palette: Vec::new(), digit: cm.digit.clone() };
+    let mut t = Target { w, h, px: Vec::new(), mask: vec![true; w * h], params, palette: pal.clone(), digit: cm.digit.clone() };
     let plan = Plan { shapes: n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
     let kind = match gs.str("grain-curve") {
         "linear" => grain::Kind::Linear,
@@ -2011,10 +2017,19 @@ fn run_grain(cm: &Common, work: &Work, mp4: &str, n: usize) -> Result<(), String
     let mut follow = fit::Follow::default();
     let started = std::time::Instant::now();
     let (mut sum, mut avg) = (fit::FollowStats::default(), [0.0; 3]);
+    let (mut avg_prev, hold) = ([0.0; 3], gs.num("ground-hold"));
     let mut t_draw = 0.0;
     for f in 0..frames {
         let tt = f as f64 / grain::FPS;
         avg = grain::set_target(&mut t, src.at(start + tt)?);
+        if !prep_steps.is_empty() {
+            prep::apply(&mut t.px, w, h, prep_steps);
+            avg = grain::mean(&t.px);
+        }
+        // 地の色: 平均 → パレットのいちばん近い色（前のコマの色を保つ）→ 下地（GDR-ANIM-038）
+        let prev = (f > 0).then_some(avg_prev);
+        avg = grain::ground(avg, &pal, base, prev, hold);
+        avg_prev = avg;
         let upto = curve.upto(curve.at(tt));
         let (_, st) = grain::step(&t, &mut follow, &plan, f, avg, upto, band, renew);
         let t0 = std::time::Instant::now();
@@ -3100,7 +3115,18 @@ mod tests {
         err("a.mp4 b.svg --video c.mp4 --video-grain 5", "時刻:粒度");
         err("a.mp4 b.svg --video c.mp4 --colors 4", "--colors");
         err("a.mp4 b.svg --video c.mp4 --style poster", "--colors");
-        err("a.mp4 b.svg --video c.mp4 --style sketch", "--video と一緒には");
+        assert_eq!(args("a.mp4 b.svg --video c.mp4 --style sketch").unwrap().shapes, 3000);
+        assert_eq!(args("a.mp4 b.svg --video c.mp4 --style mono").unwrap().shapes, grain::DEFAULT_SHAPES);
+        assert!(args("a.mp4 b.svg --video c.mp4 --palette ffffff,202020").is_ok());
+        for st in ["woodcut", "icon", "comic", "stainedglass", "pixelart"] {
+            err(&format!("a.mp4 b.svg --video c.mp4 --style {st}"), "--video と一緒には");
+        }
+        assert!(args("a.mp4 b.svg --video c.mp4 --style poster --palette ff0000,ffffff,000000").is_ok());
+        err("a.mp4 b.svg --video c.mp4 --style pixelart --palette ff0000,ffffff", "格子");
+        err("a.mp4 b.svg --video c.mp4 --style sketch --no-paper", "--no-paper");
+        // 図形の数を持たない作風（1 枚の絵の既定のまま）は mono・sepia だけ（増えたら動画の既定が当たるか見直す。GDR-ANIM-038）
+        let plain: Vec<&str> = STYLES.iter().filter(|st| st.n == PLAIN.n).map(|st| st.name).collect();
+        assert_eq!(plain, ["mono", "sepia"]);
         err("a.mp4 b.svg --video c.mp4 --movie m.mp4", "--movie");
         err("a.mp4 b.svg --video c.mp4 --effect-video-start 1", "野火の動画の層");
         err("a.mp4 b.svg --video c.mp4 --aspect 9:16", "--aspect");

@@ -172,6 +172,7 @@ kasane a.jpg out.svg -q low --morph morph.mp4 --to b.jpg
 kasane in.mp4 out.svg --video out.mp4
 kasane in.mp4 out.svg --video out.mp4 --style mosaic -n 12000 --video-grain-steps 8   # 8 段で細かくなるモザイク
 kasane in.mp4 out.svg --video out.mp4 --video-grain 0:1,5:0.05,10:1                  # 細かい → 粗い → 細かい
+kasane in.mp4 out.svg --video out.mp4 --style sketch                                  # 白い紙に線が増えていく
 ```
 
 入力の動画（`.mp4`・`.mov`・`.m4v`）の各コマを、その時刻の粒度で図形で描き上げた MP4 を書きます（GDR-ANIM-037）。`--movie` が 1 枚の絵の制作の過程なのに対し、`--video` は動画そのものを描きます。
@@ -181,7 +182,8 @@ kasane in.mp4 out.svg --video out.mp4 --video-grain 0:1,5:0.05,10:1             
 - **区間と大きさ:** `--video-start 秒`・`--video-len 秒`（既定は終わりまで。600 秒まで）。評価の大きさの既定は長い辺 480（`-s` で変えられる）、書き出す画面の長い辺は `--video-size`（既定 1280。図形から描き直すのでぼけません）。図形の数の既定は 12000（`-n`・作風の数があればそちら）
 - **音:** 使う区間の動画の音を入れます（`--video-audio off` で入れない。`--video-volume`・`--video-audio-fade-in`・`fade-out`）
 - **時間:** 34 秒・720×1280 の動画が、既定で 2 分ほど（10 スレッド）
-- **使える設定:** 図形の種類・`--alpha`・`-n`・`-q`・`-s`・`-k`・`--batch`・`--pow`・`--min-r`・`--elong`・`--seed`、作風は lowpoly・mosaic・abstract・brush・placeholder。パレット・下ごしらえのある作風・`--layers`・`--region`・`--aspect`・ほかの動画の出口とは一緒に使えません。SVG は最後のコマの図形です
+- **使える設定:** 図形の種類・`--alpha`・`-n`・`-q`・`-s`・`-k`・`--batch`・`--pow`・`--seed`・`--palette`（決まった色の組）。作風は lowpoly・mosaic・abstract・brush・placeholder・sketch・pencil・pointillism・watercolor・mono・sepia・blueprint・chalk・popart・colorpencil・neon（下ごしらえはコマごと。GDR-ANIM-038）。poster・woodcut・icon・comic は `--palette` で色を決めれば使えます。`--colors`・pixelart・stainedglass・`--no-paper`・`--layers`・`--region`・`--aspect`・ほかの動画の出口とは一緒に使えません。SVG は最後のコマの図形です
+- **地の色:** パレットがあって下地のない作風（popart・`--palette`）は、地の色をコマの平均にいちばん近いパレットの色にし、前のコマの色を保ちます（`--video-ground-hold`。既定 0.2。0 でコマごと・1 で最初のコマの色のまま）
 
 ## クイズ
 

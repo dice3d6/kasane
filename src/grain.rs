@@ -19,6 +19,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "size", ty: Ty::Num(240.0, 3840.0, 1280.0), help: "書き出す画面の長い辺（図形を描き直すので評価より大きくてもぼけない）" },
     Spec { name: "renew", ty: Ty::Num(0.0, 1.0, 0.5), help: "置いたときの良くなり方の何倍より悪くなったら入れ替えるか（0 は悪くしたときだけ）" },
     Spec { name: "renew-band", ty: Ty::Num(0.0, 1.0, 0.5), help: "入れ替え・探し直しをする、今の粒度の上の帯の幅" },
+    Spec { name: "ground-hold", ty: Ty::Num(0.0, 1.0, 0.2), help: "パレットがあって下地がないとき、前のコマの地の色を保つ度合い（0 はコマごとにいちばん近い色・1 は最初のコマの色のまま。GDR-ANIM-038）" },
     Spec { name: "audio", ty: Ty::Choice(&["on", "off"], "on"), help: "動画の音を入れるか" },
     Spec { name: "volume", ty: Ty::Num(0.0, 2.0, 1.0), help: "音の大きさ" },
     Spec { name: "audio-fade-in", ty: Ty::Num(0.0, 10.0, 0.0), help: "音の頭のフェード（秒）" },
@@ -216,14 +217,34 @@ impl Frames {
 pub fn set_target(t: &mut Target, rgb: &[u8]) -> [f64; 3] {
     t.px.clear();
     t.px.extend(rgb.iter().map(|&v| v as f64));
-    let n = (t.w * t.h) as f64;
+    mean(&t.px)
+}
+
+/// 絵（RGB）の平均の色
+pub fn mean(px: &[f64]) -> [f64; 3] {
+    let n = (px.len() / 3).max(1) as f64;
     let mut avg = [0.0; 3];
-    for c in t.px.as_chunks::<3>().0 {
+    for c in px.as_chunks::<3>().0 {
         for k in 0..3 {
             avg[k] += c[k];
         }
     }
     avg.map(|v| v / n)
+}
+
+/// 地の色（GDR-ANIM-038）: 平均 → パレットがあればいちばん近い色 → 下地があればその色（1 枚の絵と同じ順）。
+/// パレットがあって下地がないときは、前のコマの色 prev を保ち、平均から新しい色までの距離 <（1 − hold）× prev までの距離 のときだけ切り替える
+pub fn ground(mean: [f64; 3], pal: &[[f64; 3]], base: Option<[f64; 3]>, prev: Option<[f64; 3]>, hold: f64) -> [f64; 3] {
+    if let Some(b) = base {
+        return b;
+    }
+    if pal.is_empty() {
+        return mean;
+    }
+    let near = crate::palette::nearest(pal, &mean);
+    let Some(p) = prev else { return near };
+    let d = |c: [f64; 3]| (0..3).map(|k| (c[k] - mean[k]).powi(2)).sum::<f64>().sqrt();
+    if d(near) < (1.0 - hold) * d(p) { near } else { p }
 }
 
 /// 1 コマを描く: 目標の絵・地の色から、粒度 upto で図形を引き継ぐ（GDR-FIT-017）
@@ -251,6 +272,22 @@ mod tests {
 
     fn curve(text: &str, len: f64, kind: Kind, steps: usize) -> Curve {
         Curve::new(&parse_points(text).unwrap(), len, kind, steps, 1000).unwrap()
+    }
+
+    #[test]
+    fn ground_color() {
+        let pal = [[0.0; 3], [255.0; 3]];
+        // 下地が勝つ・パレットがなければ平均
+        assert_eq!(ground([10.0; 3], &pal, Some([250.0; 3]), Some([0.0; 3]), 0.3), [250.0; 3]);
+        assert_eq!(ground([10.0; 3], &[], None, Some([0.0; 3]), 0.3), [10.0; 3]);
+        // 最初のコマはいちばん近い色
+        assert_eq!(ground([140.0; 3], &pal, None, None, 0.3), [255.0; 3]);
+        // 境を少しまたいだだけなら前の色のまま（h 0.3）・はっきり近くなれば切り替える
+        assert_eq!(ground([135.0; 3], &pal, None, Some([0.0; 3]), 0.3), [0.0; 3]);
+        assert_eq!(ground([200.0; 3], &pal, None, Some([0.0; 3]), 0.3), [255.0; 3]);
+        // h 0 はコマごとにいちばん近い色・h 1 は前の色のまま
+        assert_eq!(ground([135.0; 3], &pal, None, Some([0.0; 3]), 0.0), [255.0; 3]);
+        assert_eq!(ground([255.0; 3], &pal, None, Some([0.0; 3]), 1.0), [0.0; 3]);
     }
 
     #[test]
