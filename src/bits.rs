@@ -160,7 +160,7 @@ pub fn read_back(svg: &str) -> Result<(String, Option<String>), String> {
     }
     let mut bytes = Vec::new();
     let mut ended = false;
-    for c in ds.chunks_exact(8) {
+    for c in ds.as_chunks::<8>().0 {
         let b = c.iter().fold(0u8, |a, &x| (a << 1) | x);
         if b == 0 {
             ended = true;

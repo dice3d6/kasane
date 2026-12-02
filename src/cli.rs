@@ -1872,15 +1872,22 @@ fn run(o: &Opt) -> Result<(), String> {
             (o.shapes * lv.num / lv.den).max(1)
         };
         // 埋める文（GDR-IO-025）: 並びを文のビットにする（時刻付きの歌詞は 1 枚の絵ならすべての行をつなぐ。動画はコマごとに替える）
-        let text = message(o)?.map(|m| match m {
-            Msg::Text(t) => t,
-            Msg::Timed(l) => l.all(),
-        });
+        // 動画の時刻付きの歌詞は、並びに入れずにコマごとに引く
+        let (text, lyrics) = match message(o)? {
+            Some(Msg::Text(t)) => (Some(t), None),
+            Some(Msg::Timed(l)) if o.video_out.is_some() => (None, Some(l)),
+            Some(Msg::Timed(l)) => (Some(l.all()), None),
+            None => (None, None),
+        };
         let order = match &text {
             Some(t) => crate::bits::bits(t).iter().map(|b| char::from(b'0' + b)).collect(),
             None => ds.str("order").to_string(),
         };
         let mut dg = glyph::Digits::new(g, &order, n)?.with_set(set)?;
+        if let Some(l) = lyrics {
+            dg.msg_bytes = l.all().len();
+            dg.lyrics = Some(l);
+        }
         if let Some(t) = &text {
             dg.msg_bytes = t.len();
             if dg.seq.len() > n {
@@ -2074,6 +2081,12 @@ fn run_grain(cm: &Common, work: &Work, mp4: &str, n: usize) -> Result<(), String
         "ease" => grain::Kind::Ease,
         _ => grain::Kind::Log,
     };
+    // 数字の格子（GDR-FIT-018）: 曲線の物差しの図形の数は、いちばん細かい格子のマスの数
+    let mut gridv = match &cm.digit {
+        Some(dg) if o.digit_set.num("grid") > 0.0 => Some(GridVideo::new(cm, dg, w, h)?),
+        _ => None,
+    };
+    let n = gridv.as_ref().map_or(n, |g| g.cells);
     let curve = grain::Curve::new(&grain::parse_points(gs.str("grain"))?, len, kind, gs.num("grain-steps").round() as usize, n)?;
     let (renew, band) = (gs.num("renew"), gs.num("renew-band"));
     say!(
@@ -2111,6 +2124,7 @@ fn run_grain(cm: &Common, work: &Work, mp4: &str, n: usize) -> Result<(), String
     let (mut sum, mut avg) = (fit::FollowStats::default(), [0.0; 3]);
     let (mut avg_prev, hold) = ([0.0; 3], gs.num("ground-hold"));
     let mut t_draw = 0.0;
+    let mut last_shapes: Vec<Shape> = Vec::new();
     for f in 0..frames {
         let tt = f as f64 / grain::FPS;
         avg = grain::set_target(&mut t, src.at(start + tt)?);
@@ -2122,6 +2136,22 @@ fn run_grain(cm: &Common, work: &Work, mp4: &str, n: usize) -> Result<(), String
         let prev = (f > 0).then_some(avg_prev);
         avg = grain::ground(avg, &pal, base, prev, hold);
         avg_prev = avg;
+        if let Some(gd) = gridv.as_mut() {
+            // 数字の格子（GDR-FIT-018）: 粒度で列を決め、全部のマスを評価し直す
+            let g = curve.at(tt);
+            let shapes = gd.frame(cm, &t, avg, g, start + tt)?;
+            let t0 = std::time::Instant::now();
+            let hi = grain::render(&t, &shapes, avg, ow, oh, ks);
+            let (rgb, _, _) = movie::frame(&hi, ow, oh);
+            movie::Sink::push(&mut sink, &rgb).map_err(|e| format!("動画: {e}"))?;
+            t_draw += t0.elapsed().as_secs_f64();
+            if f % 30 == 29 || f + 1 == frames {
+                let el = started.elapsed().as_secs_f64();
+                say!("コマ {}/{frames}・粒度 {g:.3}・数字の格子 {} 列 × {} 行・入れ替わった字 {}（描き直し {t_draw:.1} 秒・{el:.0} 秒・残り {:.0} 秒）", f + 1, gd.cols, gd.rows, gd.changed, el / (f + 1) as f64 * (frames - f - 1) as f64);
+            }
+            last_shapes = shapes;
+            continue;
+        }
         let upto = curve.upto(curve.at(tt));
         let (_, st) = grain::step(&t, &mut follow, &plan, f, avg, upto, band, renew);
         let t0 = std::time::Instant::now();
@@ -2154,7 +2184,12 @@ fn run_grain(cm: &Common, work: &Work, mp4: &str, n: usize) -> Result<(), String
         }
     }
     movie::Sink::finish(sink).map_err(|e| format!("動画: {e}"))?;
-    say!("→ {mp4}（{frames} コマ・{:.1} 秒。粒度で捨てた {}・合わせ直しで捨てた {}・探した {}・置いた {}）", started.elapsed().as_secs_f64(), sum.cut, sum.dropped, sum.searched, sum.placed);
+    if gridv.is_some() {
+        say!("→ {mp4}（{frames} コマ・{:.1} 秒）", started.elapsed().as_secs_f64());
+        follow.list = last_shapes.iter().enumerate().map(|(i, s)| fit::Kept { n: i + 1, s: *s, rate: 0.0 }).collect();
+    } else {
+        say!("→ {mp4}（{frames} コマ・{:.1} 秒。粒度で捨てた {}・合わせ直しで捨てた {}・探した {}・置いた {}）", started.elapsed().as_secs_f64(), sum.cut, sum.dropped, sum.searched, sum.placed);
+    }
     // SVG: 最後のコマの図形
     let ly = Layer { name: String::new(), n, region: None, holes: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: o.kinds, colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
     let mut d = Drawn { name: String::new(), depth: 0.0, avg, clip: String::new(), shapes: String::new(), count: follow.list.len(), by_kind: [0; 3], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: String::new(), canvas: None, placed: Vec::new() };
@@ -2175,7 +2210,85 @@ fn write_file(name: &str, s: &str) -> Result<(), String> {
     std::fs::write(name, s).map_err(|e| format!("{name}: {e}"))
 }
 
-/// 層を 1 つ描く
+/// 動画の数字の格子（GDR-FIT-018・GDR-IO-025）: コマごとに粒度で列を決め、字を選び（歌詞の時刻の行・並び・選び方）、前のコマの字を保つ
+struct GridVideo {
+    dg: std::sync::Arc<glyph::Digits>,
+    /// いちばん細かい格子の列とマスの数
+    full: usize,
+    cells: usize,
+    min: usize,
+    order: Vec<u8>,
+    pick: dgrid::Pick,
+    rank: bool,
+    hold: f64,
+    offset: f64,
+    /// 前のコマ（列・字・基準の値）
+    cols: usize,
+    rows: usize,
+    prev: Vec<u8>,
+    base: Vec<f64>,
+    changed: usize,
+}
+
+impl GridVideo {
+    fn new(cm: &Common, dg: &std::sync::Arc<glyph::Digits>, w: usize, h: usize) -> Result<GridVideo, String> {
+        let ds = &cm.o.digit_set;
+        let full = ds.num("grid") as usize;
+        // いちばん細かい格子で字の大きさを確かめる（粗い段は字が大きい）
+        let lay = grid_layout(cm, dg, w, h, full)?;
+        if let Some(l) = &dg.lyrics {
+            let over = l.lines.iter().filter(|x| x.1.as_ref().is_some_and(|s| crate::bits::bits(s).len() > lay.len())).count();
+            if over > 0 {
+                say!("歌詞の {over} 行は、いちばん細かい数字の格子（{} マス）にも入りきりません", lay.len());
+            }
+        }
+        Ok(GridVideo {
+            dg: dg.clone(),
+            full,
+            cells: lay.len(),
+            min: ds.num("grid-min") as usize,
+            order: dgrid::by_ink(&dg.set, |d| dg.glyphs.ink(d as usize)),
+            pick: dgrid::Pick::parse(ds.str("grid-pick"), true),
+            rank: ds.str("grid-norm") == "rank",
+            hold: ds.num("grid-hold"),
+            offset: ds.num("message-offset"),
+            cols: 0,
+            rows: 0,
+            prev: Vec::new(),
+            base: Vec::new(),
+            changed: 0,
+        })
+    }
+
+    /// 粒度 g・入力の動画の時刻 at のコマの字（地の色の上で色を合わせる）
+    fn frame(&mut self, cm: &Common, t: &Target, avg: [f64; 3], g: f64, at: f64) -> Result<Vec<Shape>, String> {
+        let cols = dgrid::grain_cols(self.full, self.min, g);
+        if cols == 0 {
+            self.cols = 0;
+            self.changed = 0;
+            return Ok(Vec::new());
+        }
+        let lay = grid_layout(cm, &self.dg, t.w, t.h, cols)?;
+        let cur: Vec<f64> = (0..t.w * t.h * 3).map(|i| avg[i % 3]).collect();
+        // 歌詞はその時刻の行（文なしは 0 の画面）・並びの縛り・埋めた文
+        let seq: Option<Vec<u8>> = match &self.dg.lyrics {
+            Some(l) => Some(l.at(at + self.offset).map_or(vec![0], crate::bits::bits)),
+            None => (!self.dg.seq.is_empty()).then(|| self.dg.seq.clone()),
+        };
+        let (mut ds, v) = dgrid::choose(t, &cur, &lay, &self.order, seq.as_deref(), self.pick, self.rank, avg);
+        self.changed = if seq.is_none() && cols == self.cols && self.prev.len() == ds.len() {
+            dgrid::hold(&mut ds, &v, &self.prev, &mut self.base, self.order.len(), self.hold)
+        } else {
+            self.base = v;
+            if cols == self.cols && self.prev.len() == ds.len() { ds.iter().zip(&self.prev).filter(|(a, b)| a != b).count() } else { ds.len() }
+        };
+        self.cols = cols;
+        self.rows = lay.rows;
+        self.prev = ds.clone();
+        Ok(dgrid::paint(t, &cur, &lay, &ds, cm.o.threads))
+    }
+}
+
 /// 埋める文（GDR-IO-025）
 enum Msg {
     Text(String),
@@ -2268,6 +2381,7 @@ fn digit_grid_check(o: &Opt) -> Result<(), String> {
     Ok(())
 }
 
+/// 層を 1 つ描く
 fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Result<Drawn, String> {
     let (w, h, k) = (work.w, work.h, work.k);
     let read = |p: &Option<String>| p.as_deref().map(|f| Area::read(f, work.ow, work.oh)).transpose();

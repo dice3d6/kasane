@@ -218,6 +218,8 @@ pub struct Digits {
     pub set: Vec<u8>,
     /// 埋めた文のバイトの数（埋めていなければ 0。並び seq は文のビット。GDR-IO-025）
     pub msg_bytes: usize,
+    /// 時刻付きの歌詞（--video ではコマの時刻の行を埋める。GDR-IO-025）
+    pub lyrics: Option<crate::bits::Lyrics>,
 }
 
 impl Digits {
@@ -229,7 +231,7 @@ impl Digits {
             s if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => s.bytes().map(|b| b - b'0').collect(),
             s => return Err(format!("--digit-order は free・pi・数字の列（0〜9）です: {s}")),
         };
-        Ok(Digits { glyphs, seq, pi: order == "pi", set: (0..10).collect(), msg_bytes: 0 })
+        Ok(Digits { glyphs, seq, pi: order == "pi", set: (0..10).collect(), msg_bytes: 0, lyrics: None })
     }
 
     /// 置いてよい数字を絞る（GDR-FIT-018）。並びの縛りの字はすべてこの中に、円周率は 10 字全部のときだけ
