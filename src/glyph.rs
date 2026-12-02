@@ -14,7 +14,41 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "min", ty: Ty::Num(0.5, 100.0, 4.0), help: "字の高さの半分の下限（評価の画素。0.1 単位に切り上げる）" },
     Spec { name: "curve", ty: Ty::Num(1.0, 32.0, 6.0), help: "字の曲線を折れ線に分ける数（整数に丸める）" },
     Spec { name: "tilt", ty: Ty::Num(0.0, 180.0, 180.0), help: "字を傾けてよい幅（±度。180 で自由・0 でまっすぐ）" },
+    Spec { name: "set", ty: Ty::Text("0123456789"), help: "置いてよい数字（0〜9 を 1 字以上。GDR-FIT-018）" },
+    Spec { name: "grid", ty: Ty::Num(0.0, 512.0, 0.0), help: "数字の格子の列の数（0 = 使わない・2〜512。探さずに 1 マスに 1 字を置く。GDR-FIT-018）" },
+    Spec { name: "grid-gap", ty: Ty::Num(0.0, 2.0, 0.15), help: "数字の格子の字の間（字の箱に対する割合）" },
+    Spec { name: "grid-pick", ty: Ty::Choice(&["auto", "diffuse", "ordered", "ink", "delta"], "auto"), help: "数字の格子の字の選び方（auto 1 枚の絵は diffuse・動画は ordered・diffuse 誤差拡散のディザ・ordered 表のディザ・ink 等分の段・delta 合う字）" },
+    Spec { name: "grid-norm", ty: Ty::Choice(&["rank", "abs"], "rank"), help: "選び方に渡す値（地との差）の揃え方（rank そのコマの順位・abs 差そのまま）" },
+    Spec { name: "grid-min", ty: Ty::Num(1.0, 512.0, 8.0), help: "--video で粗い段の数字の格子の列の下限" },
+    Spec { name: "grid-hold", ty: Ty::Num(0.0, 1.0, 0.1), help: "--video で前のコマの字を保つ度合い（0 = コマごとに選び直す・1 = 最初の字のまま）" },
+    Spec { name: "message", ty: Ty::Text(""), help: "0/1 の並びに埋める文（UTF-8 のビット。GDR-IO-025）" },
+    Spec { name: "message-file", ty: Ty::Text(""), help: "埋める文のファイル（UTF-8。時刻付きの歌詞 LRC なら動画のその時刻の行）" },
+    Spec { name: "message-offset", ty: Ty::Num(-600.0, 600.0, 0.0), help: "時刻付きの文を動画に合わせるずれ（秒。正の値で早く出る）" },
 ];
+
+/// `--digit-order` と `--digit-set` の照らし: 円周率は 10 字全部のときだけ・数字の列の字はすべて使う数字の中
+pub fn check_order(order: &str, set: &[u8]) -> Result<(), String> {
+    if order == "pi" && set.len() < 10 {
+        return Err("--digit-order pi は --digit-set が 10 字全部のときだけ使えます".into());
+    }
+    if order != "pi"
+        && let Some(d) = order.bytes().map(|b| b.wrapping_sub(b'0')).find(|d| !set.contains(d))
+    {
+        return Err(format!("--digit-order の字 {d} が --digit-set にありません"));
+    }
+    Ok(())
+}
+
+/// `--digit-set` を読む: 0〜9 の字を 1 字以上（重なりは 1 つにまとめ、小さい順に）
+pub fn parse_set(s: &str) -> Result<Vec<u8>, String> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("--digit-set は 0〜9 の字を 1 字以上です: {s}"));
+    }
+    let mut v: Vec<u8> = s.bytes().map(|b| b - b'0').collect();
+    v.sort();
+    v.dedup();
+    Ok(v)
+}
 
 pub fn defaults() -> Set {
     Set::new(PREFIX, SPECS)
@@ -180,6 +214,8 @@ pub struct Digits {
     pub seq: Vec<u8>,
     /// 円周率の順か（メーターで 3 の後に小数点を書く）
     pub pi: bool,
+    /// 置いてよい数字（小さい順。既定は 0〜9。GDR-FIT-018）
+    pub set: Vec<u8>,
 }
 
 impl Digits {
@@ -191,7 +227,22 @@ impl Digits {
             s if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => s.bytes().map(|b| b - b'0').collect(),
             s => return Err(format!("--digit-order は free・pi・数字の列（0〜9）です: {s}")),
         };
-        Ok(Digits { glyphs, seq, pi: order == "pi" })
+        Ok(Digits { glyphs, seq, pi: order == "pi", set: (0..10).collect() })
+    }
+
+    /// 置いてよい数字を絞る（GDR-FIT-018）。並びの縛りの字はすべてこの中に、円周率は 10 字全部のときだけ
+    pub fn with_set(mut self, set: Vec<u8>) -> Result<Digits, String> {
+        check_order(if self.pi { "pi" } else { "" }, &set)?;
+        if let Some(d) = self.seq.iter().find(|d| !set.contains(d)) {
+            return Err(format!("--digit-order の字 {d} が --digit-set にありません"));
+        }
+        self.set = set;
+        Ok(self)
+    }
+
+    /// 乱択の数字（置いてよい数字から。10 字全部なら今までと同じ乱数の使い方）
+    pub fn pick(&self, k: usize) -> u8 {
+        self.set[k]
     }
 
     /// 置いた数 placed の次に置く数字（free なら None）
@@ -205,6 +256,22 @@ fn num3(v: f64) -> String {
     let s = format!("{:.3}", v);
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".into() } else { s.into() }
+}
+
+impl Glyphs {
+    /// 字 d の墨の面積（字の高さを 2 にしたとき。非零の巻き数で 1000 本の線を数える）
+    pub fn ink(&self, d: usize) -> f64 {
+        let ed = edges(&self.g[d], 0.0, 0.0, 1.0, 0.0);
+        let (mut xs, mut iv) = (Vec::new(), Vec::new());
+        const N: usize = 1000;
+        let mut a = 0.0;
+        for k in 0..N {
+            iv.clear();
+            spans(&ed, -1.0 + 2.0 * (k as f64 + 0.5) / N as f64, &mut xs, &mut iv);
+            a += iv.iter().map(|v| v.1 - v.0).sum::<f64>() * 2.0 / N as f64;
+        }
+        a
+    }
 }
 
 /// 字 d の辺を、中心 (x, y)・大きさ s（字の高さの半分）・向き a に置いたときの辺の列 [(x0, y0, x1, y1)]

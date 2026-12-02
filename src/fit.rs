@@ -563,7 +563,8 @@ impl Target {
             Kind::Digit => {
                 let s = self.params.digit_min + r.f() * max_r;
                 let a = self.digit_angle(r);
-                let d = fixed.unwrap_or_else(|| r.n(10) as u8);
+                let dg = self.digit.as_ref().expect("数字の字形の表がありません");
+                let d = fixed.unwrap_or_else(|| dg.pick(r.n(dg.set.len() as u64) as usize));
                 self.digit_geom(x, y, s, a, d)
             }
         }
@@ -665,7 +666,10 @@ impl Target {
                             a = a.clamp(-self.params.tilt, self.params.tilt);
                         }
                     }
-                    _ => d = r.n(10) as u8,
+                    _ => {
+                        let dg = self.digit.as_ref().expect("数字の字形の表がありません");
+                        d = dg.pick(r.n(dg.set.len() as u64) as usize);
+                    }
                 }
                 Some(self.digit_geom(x, y, s, a, d))
             }
@@ -852,6 +856,15 @@ impl Target {
                 self.digit_geom(r1(e.x), r1(e.y), r1(e.ry).min(cap), deg.to_radians(), d)
             }
         };
+        let free = self.eval(cur, e);
+        self.eval_with(cur, e, Some(free.color.map(|c| c.round().clamp(0.0, 255.0))))
+    }
+
+    /// 数字の格子の字（GDR-FIT-018）: 中心 (x, y)・大きさ s・まっすぐの字 d の色と Δ（書き出す桁に丸めた色）。
+    /// 形は 0.1 単位にそろえてあること。`digit_geom` の下限・上限は通さない（字がマスからはみ出さない）
+    pub fn digit_fixed(&self, cur: &[f64], x: f64, y: f64, s: f64, d: u8) -> Shape {
+        let dg = self.digit.as_ref().expect("数字の字形の表がありません");
+        let e = Geom::Digit { e: Ellipse { x, y, rx: s * dg.glyphs.g[d as usize].hw, ry: s, a: 0.0 }, d };
         let free = self.eval(cur, e);
         self.eval_with(cur, e, Some(free.color.map(|c| c.round().clamp(0.0, 255.0))))
     }

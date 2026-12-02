@@ -174,6 +174,15 @@ impl Set {
         Ok(true)
     }
 
+    /// 作風の値を入れる（付けていない名前だけ。付けたオプション > 作風 > 表の既定。GDR-FIT-018）
+    pub fn preset(&mut self, name: &str, v: &str) -> Result<(), String> {
+        let i = self.specs.iter().position(|s| s.name == name).unwrap_or_else(|| panic!("表にないオプション: {name}"));
+        if !self.given[i] {
+            self.vals[i] = parse(self.prefix, &self.specs[i], v)?;
+        }
+        Ok(())
+    }
+
     /// どれかを指定したか（指定したオプションの名前）
     pub fn given(&self) -> Option<String> {
         self.given.iter().position(|&g| g).map(|i| format!("{}{}", self.prefix, self.specs[i].name))
