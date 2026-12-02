@@ -1,7 +1,7 @@
 //! 撃ち込む型（`--parts-ui shot`。GDR-FIT-016 の追記）: 箱も列も使わず、照準が次の部品の場所へ動き、
 //! 合ったところで画面の下から部品を弾のように撃ち込む。はまった所に命中の印（× 形）が一瞬出る。
 //! 始めは 1 発ずつ狙い、だんだん連射になる（間は一定の比で縮む。ストリーム UI と同じ決め方）。
-//! 弾倉を撃ちきるとリロード（止まって RELOAD）。右下に弾倉の残りと残り何発、撃つ瞬間に擬音（PON!）。
+//! 弾倉を撃ちきるとリロード（止まって RELOAD）。右下に弾倉の残りと残り何発、撃つ瞬間に擬音（BANG!、ときどき PON!）。
 
 use super::*;
 use crate::opts::{Set, Spec, Ty};
@@ -25,14 +25,17 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "mag", ty: Ty::Num(0.0, 100000.0, 150.0), help: "1 つの弾倉の弾の数（撃ちきるとリロード。0 でリロードなし）" },
     Spec { name: "reload", ty: Ty::Num(0.0, 10.0, 0.8), help: "リロードの長さ（秒。撃つのが止まる。build に含まない）" },
     Spec { name: "reload-text", ty: Ty::Text("RELOAD"), help: "リロードの間に出す文字（空で出さない）" },
+    Spec { name: "reload-color", ty: Ty::Color("ff3b30"), help: "リロードの文字の色" },
     Spec { name: "ammo", ty: Ty::Choice(&["on", "off"], "on"), help: "右下の弾数の表示（弾倉の残り / 弾倉の数・残り何発）" },
     Spec { name: "ammo-size", ty: Ty::Num(12.0, 200.0, 54.0), help: "弾倉の残りの数の文字の大きさ（画素。残り何発はこの 0.6 倍）" },
     Spec { name: "ammo-color", ty: Ty::Color("ffffff"), help: "弾数の文字の色（弾倉が残り 2 割を切ると赤）" },
-    Spec { name: "pon", ty: Ty::Text("PON!"), help: "撃つ瞬間の擬音の文字（空で出さない）" },
-    Spec { name: "pon-size", ty: Ty::Num(12.0, 300.0, 78.0), help: "擬音の文字の大きさ（画素）" },
-    Spec { name: "pon-color", ty: Ty::Color("ffd54a"), help: "擬音の文字の色（黒い縁が付く）" },
-    Spec { name: "pon-time", ty: Ty::Num(0.05, 2.0, 0.32), help: "擬音の文字を出す長さ（秒）" },
-    Spec { name: "pon-gap", ty: Ty::Num(0.0, 5.0, 0.16), help: "擬音の文字を出す最小の間（秒。連射ではこの間ごとに 1 つ）" },
+    Spec { name: "bang", ty: Ty::Text("BANG!"), help: "撃つ瞬間の擬音の文字（空で出さない）" },
+    Spec { name: "bang-rare", ty: Ty::Text("PON!"), help: "ときどき代わりに出す擬音の文字（空で出さない）" },
+    Spec { name: "bang-rare-rate", ty: Ty::Num(0.0, 1.0, 0.08), help: "bang-rare を出す割合（0〜1。どの発かは決まった乱数）" },
+    Spec { name: "bang-size", ty: Ty::Num(12.0, 300.0, 78.0), help: "擬音の文字の大きさ（画素）" },
+    Spec { name: "bang-color", ty: Ty::Color("ffd54a"), help: "擬音の文字の色（黒い縁が付く）" },
+    Spec { name: "bang-time", ty: Ty::Num(0.05, 2.0, 0.32), help: "擬音の文字を出す長さ（秒）" },
+    Spec { name: "bang-gap", ty: Ty::Num(0.0, 5.0, 0.16), help: "擬音の文字を出す最小の間（秒。連射ではこの間ごとに 1 つ）" },
     Spec { name: "hold", ty: Ty::Num(0.0, 10.0, 1.0), help: "最後の 1 発がはまってから写真へ移り始めるまで（秒）" },
     Spec { name: "fade", ty: Ty::Num(0.0, 10.0, 2.4), help: "描いた絵から写真へ移る長さ（秒。0 で移らない）" },
     Spec { name: "end", ty: Ty::Num(0.0, 30.0, 4.0), help: "完成形で止める長さ（秒。完成形の文字があれば読み終えるまで延ばす）" },
@@ -253,14 +256,17 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
         Ok(())
     };
     let reload_text = s.str("reload-text").to_string();
-    let pon = s.str("pon").to_string();
-    let (psz, pcol, ptime, pgap) = (s.num("pon-size"), s.color("pon-color"), s.num("pon-time"), s.num("pon-gap"));
+    let rcol = s.color("reload-color");
+    let (bang, rare, rate) = (s.str("bang").to_string(), s.str("bang-rare").to_string(), s.num("bang-rare-rate"));
+    let (psz, pcol, ptime, pgap) = (s.num("bang-size"), s.color("bang-color"), s.num("bang-time"), s.num("bang-gap"));
+    // 発ごとの擬音（ときどき bang-rare）
+    let word = |i: usize| -> &str { if !rare.is_empty() && rnd(i, 53) < rate { &rare } else { &bang } };
     // 擬音を出す発（前に出してから pon-gap 秒あいた発だけ）
     let mut pons: Vec<usize> = Vec::new();
-    if !pon.is_empty() {
+    if !bang.is_empty() || !rare.is_empty() {
         let mut last = f64::NEG_INFINITY;
         for (i, &a) in pl.fire.iter().enumerate() {
-            if a - last >= pgap {
+            if a - last >= pgap && !word(i).is_empty() {
                 pons.push(i);
                 last = a;
             }
@@ -334,7 +340,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
             let a = if u < 0.6 { 1.0 } else { 1.0 - (u - 0.6) / 0.4 };
             let x = sw as f64 / 2.0 + (rnd(i, 51) - 0.5) * sw as f64 * 0.3;
             let y = sh as f64 - psz * 2.6 - rnd(i, 52) * psz * 0.8 - u * psz * 0.4;
-            text_at(&mut buf, &pon, psz, pcol, x, y, k, a)?;
+            text_at(&mut buf, word(i), psz, pcol, x, y, k, a)?;
         }
         // リロード（文字が点滅）・右下の弾数
         let rl = pl.reloads.iter().find(|r| t >= r.0 && t < r.1).copied();
@@ -342,7 +348,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
             && !reload_text.is_empty()
         {
             let blink = if ((t - a) * 6.0).fract() < 0.65 { 1.0 } else { 0.35 };
-            text_at(&mut buf, &reload_text, asz * 1.1, [255.0, 213.0, 74.0], sw as f64 / 2.0, sh as f64 * 0.62, 1.0, blink * (((b - t) / 0.1).min(1.0)))?;
+            text_at(&mut buf, &reload_text, asz * 1.1, rcol, sw as f64 / 2.0, sh as f64 * 0.62, 1.0, blink * (((b - t) / 0.1).min(1.0)))?;
         }
         if ammo && n > 0 && t < pl.photo0 {
             let fired = k;
