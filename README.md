@@ -40,6 +40,10 @@ kasane in.jpg out.svg --movie out.mp4
 # 動画の各コマを図形で描き、粗い絵からだんだん鮮明にする
 kasane in.mp4 out.svg --video out.mp4
 
+# 0/1 の画面（数字の格子に 0 と 1 を並べる）。文を埋めて読み戻す
+kasane in.jpg out.svg --style binary --digit-message "かさね"
+kasane --digit-read out.svg
+
 # 作風を選ぶ（ポスター風・ローポリ・仮の画像など）
 kasane in.jpg out.svg --style poster
 kasane in.jpg out.svg --colors 5                      # 絵から 5 色を選び、その色だけで描く
@@ -134,6 +138,7 @@ kasane in.jpg out.svg --shape triangle
 | `stainedglass` | ステンドグラス（鮮やかな色ガラスと鉛の枠） | 彩度を強め、三角形・10 色・不透明・800 枚、図形の縁に濃い線（SVG だけ。動画には出ない） | 4 秒 | 30KB |
 | `colorpencil` | 色鉛筆（白い紙に色の線を重ねる） | 白い紙に寄せて元の色を残し、細長い線を薄く重ねる・3500 枚 | 4 秒 | 0.28MB |
 | `pixelart` | ピクセルアート（升目にそろった四角の色・ドット絵） | 長い辺を 64 升に分け、升目にそろえた長方形・16 色・不透明・3000 枚 | 3 秒 | 0.13MB |
+| `binary` | 0/1 の画面（黒地に 0 と 1 が整然と並び、色で絵が浮かぶ） | 数字の格子 96 列・0 と 1（Menlo-Bold）・誤差拡散のディザ・不透明・評価 960 | 0.1 秒 | 0.39MB |
 | `neon` | ネオン（暗い地に光る色の線） | 写真から線を取り出し、暗い地に明るい色の線とにじみ・3000 枚 | 6 秒 | 0.23MB |
 
 - スタイルは既定を決めるだけで、`--shape`・`-n`・`-a`・`--colors`・`--palette`・`-s`・`--batch`・`--pow` を指定するとそれが勝ちます。`-q` の倍率は図形の数にかかります。`--layers` とは一緒に使えません
@@ -182,7 +187,7 @@ kasane in.mp4 out.svg --video out.mp4 --style sketch                            
 - **区間と大きさ:** `--video-start 秒`・`--video-len 秒`（既定は終わりまで。600 秒まで）。評価の大きさの既定は長い辺 480（`-s` で変えられる）、書き出す画面の長い辺は `--video-size`（既定 1280。図形から描き直すのでぼけません）。図形の数の既定は 12000（`-n`・作風の数があればそちら）
 - **音:** 使う区間の動画の音を入れます（`--video-audio off` で入れない。`--video-volume`・`--video-audio-fade-in`・`fade-out`）
 - **時間:** 34 秒・720×1280 の動画が、既定で 2 分ほど（10 スレッド）
-- **使える設定:** 図形の種類・`--alpha`・`-n`・`-q`・`-s`・`-k`・`--batch`・`--pow`・`--seed`・`--palette`（決まった色の組）。作風は lowpoly・mosaic・abstract・brush・placeholder・sketch・pencil・pointillism・watercolor・mono・sepia・blueprint・chalk・popart・colorpencil・neon（下ごしらえはコマごと。GDR-ANIM-038）。poster・woodcut・icon・comic は `--palette` で色を決めれば使えます。`--colors`・pixelart・stainedglass・`--no-paper`・`--layers`・`--region`・`--aspect`・ほかの動画の出口とは一緒に使えません。SVG は最後のコマの図形です
+- **使える設定:** 図形の種類・`--alpha`・`-n`・`-q`・`-s`・`-k`・`--batch`・`--pow`・`--seed`・`--palette`（決まった色の組）。作風は lowpoly・mosaic・abstract・brush・placeholder・sketch・pencil・pointillism・watercolor・mono・sepia・blueprint・chalk・popart・colorpencil・neon（下ごしらえはコマごと。GDR-ANIM-038）と binary（数字の格子。GDR-FIT-018）。poster・woodcut・icon・comic は `--palette` で色を決めれば使えます。`--colors`・pixelart・stainedglass・`--no-paper`・`--layers`・`--region`・`--aspect`・ほかの動画の出口とは一緒に使えません。SVG は最後のコマの図形です
 - **地の色:** パレットがあって下地のない作風（popart・`--palette`）は、地の色をコマの平均にいちばん近いパレットの色にし、前のコマの色を保ちます（`--video-ground-hold`。既定 0.2。0 でコマごと・1 で最初のコマの色のまま）
 
 ## クイズ
@@ -407,6 +412,44 @@ kasane in.png out.svg --shape digit --digit-order pi --digit-tilt 30 -a 1 -n 250
 - 部品箱の動画（`--parts`）でも数字の形で飛びます。メーター（`--parts-hype`）は割合と数の文字の代わりに、着いた数だけ数字を右から詰めて並べ、あふれたら左から消えます（`--digit-order pi` なら 3.14159…。`--parts-hype-meter-digits off` で今までの文字）。ファインマン・ポイント（小数 762〜767 桁の 999999）は赤で、そこだけ動画全体をスローにして 1 桁ずつ出し、1 秒止め、左の端で切れるまでゆっくり流します（`--parts-hype-meter-digits-mark`・`-mark-color`・`-mark-step`・`-mark-hold`・`-mark-scroll`。`--parts-hype-meter-digits-mark-slow meter` なら動画は遅くせずメーターの列だけ遅らせ、後で `--parts-hype-meter-digits-catch` の速さで追いつく）
 - 箱を使わないストリーム UI（`--parts-ui stream`）では、数字の列が右から流れ、左の端で数字の図形に変わってはまります（部品箱の動画の節）
 - `--layers`・`--morph`・`--effect`・縁の線や格子の作風（`stainedglass`・`pixelart`）とは一緒に使えません
+
+#### 数字の格子・0/1 の画面（`--digit-grid`・`--style binary`）
+
+数字を升目に並べ、1 マスに 1 字を置きます（探しません。GDR-FIT-018）。字の色は絵に合わせ、どの字を置くかは選び方で決めます。`--style binary` は 0 と 1 だけの「ビットの画面」の組です（黒地・96 列）。近くで見ると 0 と 1 の並び、離れると絵になります。
+
+```
+kasane in.jpg out.svg --style binary
+kasane in.jpg out.svg --style binary --digit-grid 48 --digit-grid-pick ordered
+kasane in.jpg out.svg --shape digit --digit-grid 64 --digit-order pi -a 1 -s 1200   # 円周率が左上から並ぶ
+```
+
+| オプション | 範囲 | 既定 | 意味 |
+|---|---|---|---|
+| `--digit-set` | 0〜9 の字 | `0123456789` | 置いてよい数字（自由に探すときもこの中から） |
+| `--digit-grid` | 0・2〜512 | 0 | 数字の格子の列の数（0 は使わない） |
+| `--digit-grid-gap` | 0〜2 | 0.15 | 字の間（字の箱に対する割合） |
+| `--digit-grid-pick` | `auto`・`diffuse`・`ordered`・`ink`・`delta` | `auto` | 字の選び方。地との差が大きいマスほど墨の多い字（0 は 1 より墨が多い）。`diffuse` は誤差拡散のディザ（0 と 1 が混ざる）・`ordered` は表のディザ（規則的な模様・動画で入れ替わりにくい）・`ink` は等分の段（字のかたまり）・`delta` はいちばん合う字（色が自由だと墨の多い字に片寄る。`--palette` で色を絞るとき向け）。`auto` は 1 枚の絵で `diffuse`・`--video` で `ordered` |
+| `--digit-grid-norm` | `rank`・`abs` | `rank` | 地との差の揃え方（`rank` はそのコマの順位。0 と 1 の割合が絵の明るさに依らない） |
+| `--digit-grid-min` | 1〜512 | 8 | `--video` で粗い段の列の下限 |
+| `--digit-grid-hold` | 0〜1 | 0.1 | `--video` で前のコマの字を保つ度合い（地との差の変化が小さいマスは字を替えない。1 は最初の字のまま） |
+
+- 字の大きさは列の数と評価の大きさ（`-s`）で決まります。いちばん細かい格子の字が `--digit-min` より小さいと誤りになり、足りる `-s` を出します
+- 並びの縛り（`--digit-order`）・埋める文（下）があれば、マスの順（上の行から、行の中は左から右へ）にその字を置き、色だけを合わせます
+- `-n`・`-k`・`--batch`・`--pow`・`--seed`・`--digit-tilt`・`--movie`・`--parts`・`--quiz`・`-e`・`--region`・`--holes` とは一緒に使えません。`--video` とは使えます（粒度で列を 2 で割っていき、格子が段ごとに 2 倍ずつ細かくなる）
+
+#### 文・歌詞を 0/1 に埋める（`--digit-message`・`--digit-read`）
+
+文を UTF-8 のビット（上の桁から。区切りに 0 のバイト）にして、0 と 1 の並びに埋めます（GDR-IO-025）。絵は色で浮かぶので崩れません。`kasane --digit-read 絵.svg` で読み戻せます。隠す仕組みではなく、誰でも読めます。
+
+```
+kasane in.jpg out.svg --style binary --digit-message "かさねは重ね"
+kasane --digit-read out.svg                    # → かさねは重ね
+kasane mv.mp4 out.svg --video out.mp4 --style binary --digit-message-file lyrics.lrc
+```
+
+- `--digit-message 文` か `--digit-message-file ファイル`（UTF-8）。文がマスに入りきらなければ、頭から入るだけ埋めて知らせます（読み戻しは「途中まで」）
+- ファイルが時刻付きの歌詞（LRC の `[分:秒.xx]行`）なら、`--video` ではコマの時刻の行を埋め、行が替わるとマスの字が一斉に入れ替わります。時刻の印だけの行・最初の行より前は 0 の画面です。`--digit-message-offset 秒` で歌詞と音のずれを直します（正の値で早く出る）。1 枚の絵ではすべての行をつないで埋めます（ほぼ入りきりません）
+- SVG の `<metadata>` には文を書きません（バイトの数だけ）。`--video` の SVG は最後のコマなので、そのコマの文が読めます
 
 複数の種類を選ぶと、候補は均等に作りますが、採られる割合は絵によります（基準の写真では三角形が 8 割を超えました）。種類をまたいで画質を比べるときは `scripts/quality.sh` の値を使います（kasane が出す「評価の中の値」は、種類の間では比べられません）。
 

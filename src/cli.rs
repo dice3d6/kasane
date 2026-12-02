@@ -17,6 +17,7 @@ macro_rules! say {
 }
 
 const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
+      kasane --digit-read 絵.svg  数字の図形の SVG に埋めた文（--digit-message）を読み戻して出す
 
   -q, --quality 段階 精度（draft・low・normal・high・max。既定 normal）。-n と層の n には段階の倍率がかかる
   -n, --shapes N     探索する図形の数の上限（normal での数。既定 45000。重なりで捨てた分だけ、置く数は少し減る。
@@ -93,7 +94,8 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --palette 色   図形の色を指定の色から選ぶ（rrggbb をカンマで並べる。# は付けなくてよい）
       --style 名前   作風（poster・woodcut・lowpoly・mosaic・abstract・icon・brush・placeholder・
                      sketch・pencil・pointillism・watercolor・mono・sepia・blueprint・chalk・popart・comic・
-                     stainedglass・colorpencil・neon・pixelart）。明示したオプションが勝つ
+                     stainedglass・colorpencil・neon・pixelart・binary）。明示したオプションが勝つ
+                     （binary は 0/1 の画面: 数字の格子に 0 と 1 を並べ、色を絵に合わせる。地は黒）
       --region FILE  描く範囲（多角形か白黒の絵。外は描かず、SVG でも切り抜く）
       --holes FILE   穴（多角形か白黒の絵。まわりの色で埋めてから描く。手前の層に隠れる所）
       --fill h|v|s   穴の埋め方（h：左右から混ぜる・既定 ／ v：下から写す ／ s：まわりからなめらかに）
