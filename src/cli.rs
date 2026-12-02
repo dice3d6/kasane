@@ -142,10 +142,13 @@ struct Opt {
     /// --parts-avalanche（Some(true)）・--no-parts-avalanche（Some(false)）の指定
     parts_av: Option<bool>,
     parts_reverse: bool,
-    /// 部品の出し方（--parts-ui box|stream。stream は箱なしで列から流す。GDR-FIT-016 の追記）。None は box
+    /// 部品の出し方（--parts-ui box|stream|shot。stream は箱なしで列から流す・shot は撃ち込む。GDR-FIT-016 の追記）。None は box
     parts_ui: Option<String>,
     parts_stream: bool,
     stream_set: opts::Set,
+    /// 撃ち込む型（--parts-ui shot。GDR-FIT-016 の追記）
+    parts_shot: bool,
+    shot_set: opts::Set,
     /// --parts-burst（Some(true)）・--no-parts-burst（Some(false)）の指定。既定ははじける（GDR-ANIM-022）
     parts_burst: Option<bool>,
     /// クイズの演出（雪崩が既定・全画面の完成形）。--parts-quiz か --parts-texts quiz（GDR-ANIM-016）
@@ -383,6 +386,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         parts_ui: None,
         parts_stream: false,
         stream_set: parts::stream::defaults(),
+        parts_shot: false,
+        shot_set: parts::shot::defaults(),
         parts_quiz: false,
         hype: false,
         hype_set: hype::defaults(),
@@ -496,13 +501,14 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             "--parts-reverse" => o.parts_reverse = true,
             "--parts-ui" => {
                 let v = it.next().ok_or("--parts-ui に値がありません")?;
-                if v != "box" && v != "stream" {
-                    return Err(format!("--parts-ui は box（箱 UI。既定）か stream（ストリーム UI）です: {v}"));
+                if v != "box" && v != "stream" && v != "shot" {
+                    return Err(format!("--parts-ui は box（箱 UI。既定）・stream（ストリーム UI）・shot（撃ち込む UI）です: {v}"));
                 }
                 if o.parts_ui.is_some() {
                     return Err("--parts-ui が 2 回あります".into());
                 }
                 o.parts_stream = v == "stream";
+                o.parts_shot = v == "shot";
                 o.parts_ui = Some(v);
             }
             "--parts-quiz" => o.parts_quiz = true,
@@ -653,6 +659,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             s if o.fire_set.take(s, &mut it)? => {}
             s if o.digit_set.take(s, &mut it)? => {}
             s if o.stream_set.take(s, &mut it)? => {}
+            s if o.shot_set.take(s, &mut it)? => {}
             s if s.starts_with('-') && s.len() > 1 => {
                 let hint = if s.starts_with("--shape") { "（図形の種類は --shape、数は -n / --shapes）" } else { "" };
                 return Err(format!("知らないオプション: {s}{hint}"));
@@ -822,6 +829,19 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         && !o.parts_stream
     {
         return Err(format!("{k} は --parts-ui stream と一緒に使います"));
+    }
+    if let Some(k) = o.shot_set.given()
+        && !o.parts_shot
+    {
+        return Err(format!("{k} は --parts-ui shot と一緒に使います"));
+    }
+    if o.parts_shot {
+        if o.parts_reverse || o.parts_quiz || o.parts_texts.is_some() || o.hype || o.parts_av.is_some() || o.parts_burst.is_some() || o.title.is_some() {
+            return Err("--parts-ui shot は --parts-reverse・--parts-quiz・--parts-texts・--parts-hype・--parts-avalanche・--parts-burst・--title と一緒に使えません（撃ち込む UI は箱を使わない）".into());
+        }
+        if o.se.is_some() || o.jingle.is_some() || o.cues.is_some() || o.cue_set.given().is_some() {
+            return Err("--parts-ui shot は効果音・ジングル・合図の表と一緒に使えません（曲 --parts-music は使えます）".into());
+        }
     }
     if o.parts_ui.is_some() && o.parts.is_none() {
         return Err("--parts-ui は --parts と一緒に使います".into());
@@ -1207,9 +1227,10 @@ fn usage() -> String {
     let fire = effect::fire::defaults().usage();
     let digit = glyph::defaults().usage();
     let stream = parts::stream::defaults().usage();
+    let shot = parts::shot::defaults().usage();
     format!(
         "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}\n部品箱の動画の合図の表（{{名前}}.cues.txt。時刻・種類 land big box charge reveal finale・強さ。GDR-ANIM-029）:\n      --parts-cues ファイル  書き先（既定は動画の名前.cues.txt）\n      --no-parts-cues  書かない\n{cu}\n部品箱の動画の効果音（合図の表の行の時刻に鳴らす。GDR-IO-018）:\n      --parts-se 種類=ファイル[@倍率]+ファイル…,…  種類は land big box charge reveal finale。+ で並べると選び方で替わる。big を書かなければ land の音。
-                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画の完成形（写真）に重ねる文字（何段でも。段は順に出る。段ごとの値はカンマで。GDR-ANIM-030）:\n      --parts-finale-text 文字  1 段（何回でも書ける。| でも段を分ける）\n      --parts-finale-cta  既定の文言 2 段（「詳細は説明欄に ↓」・「チャンネル登録・高評価もよろしくね」）\n{fi}部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}\n野火（--effect-type wildfire・wildfire-away と一緒に。秒の値で長さが足りなければ誤り。GDR-ANIM-031）:\n{fire}\n数字の図形（--shape digit と一緒に。GDR-FIT-016）:\n{digit}\n部品箱の動画の部品の出し方（--parts と一緒に）:\n      --parts-ui box|stream  box は箱 UI（既定。箱から部品を運ぶ）・stream はストリーム UI（箱を使わず、右から流れる列の部品が左の端から絵へはまる。数字の図形なら数字の列が数字の図形に変わる）\nストリーム UI の値（--parts-ui stream と一緒に）:\n{stream}",
+                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画の完成形（写真）に重ねる文字（何段でも。段は順に出る。段ごとの値はカンマで。GDR-ANIM-030）:\n      --parts-finale-text 文字  1 段（何回でも書ける。| でも段を分ける）\n      --parts-finale-cta  既定の文言 2 段（「詳細は説明欄に ↓」・「チャンネル登録・高評価もよろしくね」）\n{fi}部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}\n野火（--effect-type wildfire・wildfire-away と一緒に。秒の値で長さが足りなければ誤り。GDR-ANIM-031）:\n{fire}\n数字の図形（--shape digit と一緒に。GDR-FIT-016）:\n{digit}\n部品箱の動画の部品の出し方（--parts と一緒に）:\n      --parts-ui box|stream|shot  box は箱 UI（既定。箱から部品を運ぶ）・stream はストリーム UI（箱を使わず、右から流れる列の部品が左の端から絵へはまる。数字の図形なら数字の列が数字の図形に変わる）・shot は撃ち込む UI（照準が次の場所へ動き、画面の下から部品を弾のように撃ち込む。命中の印が出る。だんだん連射に）\nストリーム UI の値（--parts-ui stream と一緒に）:\n{stream}\n撃ち込む UI の値（--parts-ui shot と一緒に）:\n{shot}",
         hype::defaults().usage()
     )
 }
@@ -2019,7 +2040,15 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             std::array::from_fn(|i| v[i].clone())
         });
         let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
-        if o.parts_stream {
+        if o.parts_shot {
+            // 撃ち込む UI（箱なし。照準を合わせて部品を撃ち込む。GDR-FIT-016 の追記）
+            let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts: None, pause: 0.0, avalanche: false, landscape: o.aspect == Some((16, 9)), full_finale: false, hi: None, reverse: false, burst: false, hype: None, extra: 0.0, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: None, digit: t.digit.clone() };
+            let scenes = parts::shot::write(&inp, &o.shot_set, movie::open_with_audio(mp4, audio_fn(o, &[], &placed, w, h)))?.1;
+            let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
+            let txt = format!("{}.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4));
+            write_file(&txt, &format!("始まり（秒）\t終わり（秒）\t場面\n{table}"))?;
+            say!("→ {mp4}（部品箱の動画・撃ち込む UI。{:.1} 秒）・{txt}（区切りの時刻）", scenes.last().map_or(0.0, |s| s.end));
+        } else if o.parts_stream {
             // ストリーム UI（箱なし。数字の図形のほか、楕円・三角形・長方形も。GDR-FIT-016 の追記）
             let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts: None, pause: 0.0, avalanche: false, landscape: o.aspect == Some((16, 9)), full_finale: false, hi: None, reverse: false, burst: false, hype: None, extra: 0.0, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: None, digit: t.digit.clone() };
             let scenes = parts::stream::write(&inp, &o.stream_set, movie::open_with_audio(mp4, audio_fn(o, &[], &placed, w, h)))?.1;
@@ -2768,6 +2797,10 @@ mod tests {
         assert!(!args("a b.svg -n 2000 --parts p.mp4 --parts-ui box").unwrap().parts_stream);
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui belt").unwrap_err().contains("box"));
         assert!(args("a b.svg -n 2000 --parts-ui stream").unwrap_err().contains("--parts と一緒"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui shot").unwrap().parts_shot);
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-shot-build 30").unwrap_err().contains("--parts-ui shot"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui shot --parts-hype").unwrap_err().contains("--parts-hype"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui shot --parts-stream-build 30").unwrap_err().contains("--parts-ui stream"));
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-stream-build 30").unwrap_err().contains("--parts-ui stream"));
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui stream --parts-stream-mark off").unwrap_err().contains("数字の図形"));
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui stream --parts-hype").unwrap_err().contains("--parts-hype"));

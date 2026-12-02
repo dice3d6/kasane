@@ -83,12 +83,12 @@ impl Plan {
 }
 
 /// 始めの間 d0 から、ramp 桁で d1 まで一定の比で縮み、その後は d1
-fn interval(i: usize, d0: f64, d1: f64, ramp: f64) -> f64 {
+pub(super) fn interval(i: usize, d0: f64, d1: f64, ramp: f64) -> f64 {
     d0 * (d1 / d0).powf((i as f64 / ramp).min(1.0))
 }
 
 /// 間の合計が build になる、速くなりきった間（二分で探す）
-fn solve_end(n: usize, d0: f64, ramp: f64, build: f64) -> f64 {
+pub(super) fn solve_end(n: usize, d0: f64, ramp: f64, build: f64) -> f64 {
     let sum = |d1: f64| (0..n.saturating_sub(1)).map(|i| interval(i, d0, d1, ramp)).sum::<f64>();
     let (mut lo, mut hi) = (1e-6, d0);
     if sum(hi) <= build {
