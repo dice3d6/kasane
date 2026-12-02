@@ -76,6 +76,11 @@ impl Layout {
     }
 }
 
+/// 幅 w・高さ h の絵で、マスの数が limit 以下になるいちばん大きい列の数とマスの数（2〜512 列。なければ None。GDR-ANIM-039）
+pub fn max_cols(w: usize, h: usize, gap: f64, hw: f64, limit: usize) -> Option<(usize, usize)> {
+    (2..=512).rev().map(|c| (c, Layout::new(w, h, c, gap, hw).len())).find(|&(_, n)| n <= limit)
+}
+
 /// 選び方に渡す値 v（0〜1）: マスの中の絵の平均の色と地の色の距離。rank はそのコマの全部のマスの中の順位、abs は距離 ÷ 255√3
 pub fn values(px: &[f64], w: usize, h: usize, lay: &Layout, ground: [f64; 3], rank: bool) -> Vec<f64> {
     let n = lay.len();
@@ -269,6 +274,15 @@ mod tests {
         assert!(l.rows as f64 * l.ch <= 50.0);
         // 高さに 1 行も入らなくても 1 行
         assert_eq!(Layout::new(100, 3, 10, 0.0, 0.5).rows, 1);
+    }
+
+    #[test]
+    fn max_cols_under_limit() {
+        // 縦長 540×960・間 0.05・Menlo-Bold の 0/1（0.637）: 72 列 = 5832 マス・73 列 = 6059 マス（レビューの実測）
+        let (c, n) = max_cols(540, 960, 0.05, 0.637, 6000).unwrap();
+        assert_eq!((c, n), (72, 5832));
+        assert!(Layout::new(540, 960, c + 1, 0.05, 0.637).len() > 6000);
+        assert_eq!(max_cols(540, 960, 0.05, 0.637, 1), None);
     }
 
     #[test]

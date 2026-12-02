@@ -1055,7 +1055,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         }
         let lv = &LEVELS[o.quality];
         let n = (o.shapes * lv.num / lv.den).max(1);
-        if n > parts::MAX_SHAPES {
+        // 数字の格子は -n を使わず、割り付けの後にマスの数で確かめる（GDR-ANIM-039）
+        let grid = o.kinds.only() == Some(Kind::Digit) && o.digit_set.num("grid") > 0.0;
+        if !grid && n > parts::MAX_SHAPES {
             return Err(format!("--parts は図形 {} 枚までです（今は {n} 枚。--style mosaic -n 2000 などで描いてください。3000 枚を超えると超極小の部品の箱が加わります）", parts::MAX_SHAPES));
         }
     }
@@ -2371,7 +2373,6 @@ fn digit_grid_check(o: &Opt) -> Result<(), String> {
         ("--video-renew", o.grain_set.is_given("renew")),
         ("--video-renew-band", o.grain_set.is_given("renew-band")),
         ("--movie", o.movie.is_some()),
-        ("--parts", o.parts.is_some()),
         ("--quiz", o.quiz.is_some()),
         ("-e", o.every.is_some()),
         ("--region", o.region.is_some()),
@@ -2493,7 +2494,15 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         let order = dgrid::by_ink(&dg.set, |d| dg.glyphs.ink(d as usize));
         let seq = (!dg.seq.is_empty()).then_some(dg.seq.as_slice());
         let (digits, _) = dgrid::choose(&t, &cur, &lay, &order, seq, dgrid::Pick::parse(ds.str("grid-pick"), false), ds.str("grid-norm") == "rank", avg);
+        if o.parts.is_some() && lay.len() > parts::MAX_SHAPES {
+            let hw = dg.set.iter().map(|&d| dg.glyphs.g[d as usize].hw).fold(0.0, f64::max);
+            let fit = dgrid::max_cols(w, h, ds.num("grid-gap"), hw, parts::MAX_SHAPES).map_or(String::new(), |(c, n)| format!("。この絵なら --digit-grid {c}（{n} マス）まで"));
+            return Err(format!("--parts は図形 {} 枚までです（数字の格子が {} マス{fit}。GDR-ANIM-039）", parts::MAX_SHAPES, lay.len()));
+        }
         for b in &dgrid::paint(&t, &cur, &lay, &digits, o.threads) {
+            if o.parts.is_some() {
+                placed.push(*b);
+            }
             t.apply(&mut cur, b);
             d.shapes.push_str(&shape_svg(b));
             d.count += 1;
@@ -3464,6 +3473,11 @@ mod tests {
         err("a.mp4 b.svg --video c.mp4 --shape digit --digit-message a", "数字の格子");
         err("a.png b.svg --digit-message a", "--shape digit と一緒");
         err("a.png b.svg --style binary --digit-read x.svg", "それだけで使います");
+        // 部品箱の動画（GDR-ANIM-039）: 数字の格子は -n の上限で止めない（マスの数は割り付けの後で確かめる）
+        assert!(args("a.png b.svg --style binary --digit-grid 48 --parts p.mp4 --parts-ui stream").is_ok());
+        assert!(args("a.png b.svg --shape digit --digit-grid 24 --parts p.mp4 --parts-ui stream").is_ok());
+        assert!(args("a.png b.svg --shape digit --digit-grid 24 -q max --parts p.mp4").is_ok());
+        assert!(args("a.png b.svg --shape digit --parts p.mp4").unwrap_err().contains("6000 枚まで"));
     }
 
     #[test]
