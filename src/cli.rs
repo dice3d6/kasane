@@ -2174,7 +2174,7 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
         let base = scr.render(&photo);
         // 野火（GDR-ANIM-031）: 写真に 1 点から火が付いて燃え広がり、描いた絵（wildfire）か焼け野原（wildfire-away）が現れる。長い辺 1280 で描く
         if name.starts_with("wildfire") {
-            let fp = effect::FireParams::from(&o.fire_set);
+            let mut fp = effect::FireParams::from(&o.fire_set);
             let wind = o.effect_wind.unwrap_or(90.0);
             let n = fire_stages(o, &fp);
             let (plan, len) = fp.plan(n, o.effect_len)?;
@@ -2191,9 +2191,19 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
                     (x * iw as f64 / work.ow as f64, y * ih as f64 / work.oh as f64)
                 }
             };
-            let flame = o.effect_color.as_ref().map_or([255.0, 140.0, 40.0], |c| c[0]);
+            // 段 k の natural の炎の色: --effect-color の k 番目（足りない段は最後。GDR-ANIM-033）
+            let flame = |k: usize| o.effect_color.as_ref().map_or([255.0, 140.0, 40.0], |c| c[k.min(c.len() - 1)]);
             let fronts: Vec<effect::FireFront> = plan.iter().enumerate().map(|(k, &(st, sp))| effect::FireFront::new(iw, ih, at(k), wind, &fp.stage(st, sp), o.seed + k as u64, total)).collect();
             let mut unused = Vec::new();
+            if o.effect_color.is_some() && (0..n).all(|k| fp.clone().nth(k).palette() != "natural") {
+                unused.push("--effect-color（natural の段がない）");
+            }
+            // 絵の色に寄せる: 焼け野原の段・透明では寄せる先がない（GDR-ANIM-033）
+            let away_only = name == "wildfire-away" && o.effect_under.is_empty();
+            if fp.tint > 0.0 && (o.effect_alpha || away_only) {
+                unused.push("--effect-fire-tint");
+                fp.tint = 0.0;
+            }
             if o.effect_dim.is_some() {
                 unused.push("--effect-dim");
             }
@@ -2215,7 +2225,7 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
                     unused.push("--effect-fire-ground");
                 }
                 let p0 = fp.stage(plan[0].0, plan[0].1);
-                let mk = |c: f64| effect::Wildfire::new(&fronts[0], &img, vec![c; iw * ih * 3], scr, &p0, flame, wind, opts.amount, o.seed).with_margin([c; 3]);
+                let mk = |c: f64| effect::Wildfire::new(&fronts[0], &img, vec![c; iw * ih * 3], scr, &p0, flame(0), wind, opts.amount, o.seed).with_margin([c; 3]);
                 let (fb, fwh) = (mk(0.0), mk(255.0));
                 let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
                 say!("エフェクト {name}（{}）: {}・透明では wildfire と wildfire-away は同じ{extra}", inf.ja, fb.note());
@@ -2231,7 +2241,16 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
             if o.effect_under.is_empty() || fp.burn_last {
                 layers.push(if name == "wildfire" { drawn_hi(placed, t, avg, iw, ih, ks) } else { (0..iw * ih * 3).map(|i| fp.ground[i % 3]).collect() });
             }
-            let stages: Vec<effect::Wildfire> = (0..n).map(|k| effect::Wildfire::new(&fronts[k], &layers[k], layers[k + 1].clone(), scr, &fp.stage(plan[k].0, plan[k].1), flame, wind, opts.amount, o.seed + k as u64)).collect();
+            let stages: Vec<effect::Wildfire> = (0..n)
+                .map(|k| {
+                    // 最後も燃やす wildfire-away の焼け野原の段は、寄せる先がない
+                    let mut pk = fp.stage(plan[k].0, plan[k].1).nth(k);
+                    if name == "wildfire-away" && k + 1 == n && (o.effect_under.is_empty() || fp.burn_last) {
+                        pk.tint = 0.0;
+                    }
+                    effect::Wildfire::new(&fronts[k], &layers[k], layers[k + 1].clone(), scr, &pk, flame(k), wind, opts.amount, o.seed + k as u64)
+                })
+                .collect();
             let ends: Vec<f64> = plan.iter().map(|&(st, sp)| st + sp + fp.end()).collect();
             let fx = effect::fire::Stages::new(stages, ends, fp.fadein);
             let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
@@ -2823,7 +2842,7 @@ mod tests {
                 let v = match &x.ty {
                     opts::Ty::Num(_, _, d) => d.to_string(),
                     opts::Ty::NumOr(..) | opts::Ty::NumsOr(..) => unreachable!(),
-                    opts::Ty::Choice(_, d) | opts::Ty::Text(d) | opts::Ty::Color(d) | opts::Ty::Colors(d) | opts::Ty::List(_, d) | opts::Ty::Nums(_, _, d) | opts::Ty::Words(_, d) => d.replace(' ', "\u{1}"),
+                    opts::Ty::Choice(_, d) | opts::Ty::Text(d) | opts::Ty::Color(d) | opts::Ty::Colors(d) | opts::Ty::List(_, d) | opts::Ty::Nums(_, _, d) | opts::Ty::Words(_, d) | opts::Ty::ColorsAuto(d) => d.replace(' ', "\u{1}"),
                 };
                 format!(" {}{} {v}", hype::PREFIX, x.name)
             })
@@ -2999,6 +3018,11 @@ mod tests {
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-region r.txt").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-burn 1 --effect-fire-burn 1").is_err());
         assert_eq!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-flame 1").unwrap().fire_set.num("flame"), 1.0);
+        // 炎の色と動き（GDR-ANIM-033）
+        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-palette natural,blue --effect-fire-core-color auto,ffffff --effect-color ff0000,00ff00").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-palette red").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-deep-color autox").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-fire-gust 2").is_err());
         // 下に現れる絵（GDR-ANIM-031 の追記）
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire --effect-under u.png").is_ok());
         assert!(args("a b.svg --effect e.mp4 --effect-type wildfire-away --effect-under u.png").is_ok());

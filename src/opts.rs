@@ -21,6 +21,8 @@ pub enum Ty {
     Color(&'static str),
     /// 色をカンマで並べる（既定。空は「既定の色」）
     Colors(&'static str),
+    /// 色か `auto` をカンマで並べる（段ごとの色。`auto` はその段は場合で決まる。既定）（GDR-ANIM-033）
+    ColorsAuto(&'static str),
     /// 文字をカンマで決まった数だけ並べる（数・既定）。`off` は全部空
     List(usize, &'static str),
 }
@@ -100,6 +102,14 @@ fn parse(prefix: &str, s: &Spec, v: &str) -> Result<Val, String> {
             }
             v.split(',').map(|w| color(w).ok_or(format!("{k} の色は rrggbb（16 進 6 桁）をカンマで並べます: {w}"))).collect::<Result<Vec<_>, _>>().map(Val::Colors)
         }
+        Ty::ColorsAuto(_) => {
+            for w in v.split(',') {
+                if w.trim() != "auto" && color(w).is_none() {
+                    return Err(format!("{k} は色（rrggbb）か auto をカンマで並べます: {w}"));
+                }
+            }
+            Ok(Val::Str(v.to_string()))
+        }
         Ty::List(n, _) => {
             if v == "off" {
                 return Ok(Val::List(vec![String::new(); *n]));
@@ -118,7 +128,7 @@ fn default(s: &Spec) -> Val {
         Ty::Num(_, _, d) => Val::Num(*d),
         Ty::NumOr(..) => Val::Num(f64::NAN),
         Ty::NumsOr(..) => Val::Str(String::new()),
-        Ty::Choice(_, d) | Ty::Text(d) | Ty::Nums(_, _, d) | Ty::Words(_, d) => Val::Str(d.to_string()),
+        Ty::Choice(_, d) | Ty::Text(d) | Ty::Nums(_, _, d) | Ty::Words(_, d) | Ty::ColorsAuto(d) => Val::Str(d.to_string()),
         Ty::Color(d) => Val::Colors(vec![color(d).expect("表の既定の色")]),
         Ty::Colors(d) => Val::Colors(if d.is_empty() { Vec::new() } else { d.split(',').map(|w| color(w).expect("表の既定の色")).collect() }),
         Ty::List(_, d) => Val::List(d.split(',').map(|x| x.to_string()).collect()),
@@ -213,6 +223,16 @@ impl Set {
         v.split(',').map(|x| x.trim().parse().unwrap_or_else(|_| panic!("{name} は数の並びではありません: {v}"))).collect()
     }
 
+    /// 色か `auto` の並び（`ColorsAuto`。`auto` は None）
+    pub fn colors_auto(&self, name: &str) -> Vec<Option<[f64; 3]>> {
+        self.str(name).split(',').map(color).collect()
+    }
+
+    /// 語の並び（`Words`）
+    pub fn words(&self, name: &str) -> Vec<String> {
+        self.str(name).split(',').map(|w| w.trim().to_string()).collect()
+    }
+
     pub fn list(&self, name: &str) -> &[String] {
         match self.get(name) {
             Val::List(l) => l,
@@ -234,6 +254,7 @@ impl Set {
                     Ty::Words(ws, d) => (format!("{},…", ws.join("|")), d.to_string()),
                     Ty::Color(d) => ("rrggbb".into(), d.to_string()),
                     Ty::Colors(d) => ("rrggbb,…".into(), if d.is_empty() { "種類の色".into() } else { d.to_string() }),
+                    Ty::ColorsAuto(d) => ("rrggbb|auto,…".into(), d.to_string()),
                     Ty::List(n, d) => (format!("{n} 個,…|off"), d.to_string()),
                 };
                 format!("      {}{} {val}  {}（既定 {def}）\n", self.prefix, s.name, s.help)

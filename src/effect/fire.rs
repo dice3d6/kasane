@@ -32,6 +32,19 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "flame", ty: Ty::Num(0.0, 3.0, 1.0), help: "炎の高さの倍率（1 で長い辺 1280 の画面の 70 画素。0 で炎なし）" },
     Spec { name: "smoke", ty: Ty::Num(0.0, 3.0, 1.0), help: "煙の量の倍率（0 で煙なし）" },
     Spec { name: "sparks", ty: Ty::Num(0.0, 3.0, 1.0), help: "火の粉の量の倍率（--effect-amount と掛ける。0 でなし）" },
+    Spec { name: "palette", ty: Ty::Words(&["natural", "blue", "green", "purple", "white", "rainbow"], "natural"), help: "段ごとの炎の色の組（natural は --effect-color の色。rainbow は場所と時刻で色相が回る）" },
+    Spec { name: "core-color", ty: Ty::ColorsAuto("auto"), help: "段ごとの炎の芯の色（auto は組から）" },
+    Spec { name: "deep-color", ty: Ty::ColorsAuto("auto"), help: "段ごとの炎の終わり（冷めた所）の色（auto は組から）" },
+    Spec { name: "cool", ty: Ty::Num(0.0, 1.0, 0.0), help: "遅く燃える所ほど炎が赤く冷める" },
+    Spec { name: "tint", ty: Ty::Num(0.0, 1.0, 0.0), help: "炎の色を下に現れる絵の色に寄せる（焼け野原・透明では使わない）" },
+    Spec { name: "rise", ty: Ty::Num(40.0, 800.0, 240.0), help: "炎の舌が上へ流れる速さ（長い辺 1280 の画素毎秒）" },
+    Spec { name: "tongue-width", ty: Ty::Num(3.0, 40.0, 10.0), help: "炎の舌の幅（画素）" },
+    Spec { name: "tongue-len", ty: Ty::Num(10.0, 120.0, 34.0), help: "炎の舌の縦の波の長さ（画素）" },
+    Spec { name: "smoke-life", ty: Ty::Num(0.5, 6.0, 2.8), help: "煙の寿命（秒）" },
+    Spec { name: "spark-life", ty: Ty::Num(0.5, 6.0, 3.0), help: "火の粉の寿命の上限（秒）" },
+    Spec { name: "flicker", ty: Ty::Num(0.0, 1.0, 0.15), help: "炎のちらつき（明るさの揺れ。0 で揺れない）" },
+    Spec { name: "gust", ty: Ty::Num(0.0, 1.0, 0.0), help: "突風（炎の傾き・煙・火の粉が時刻で横に揺れる）" },
+    Spec { name: "gust-period", ty: Ty::Num(0.5, 10.0, 3.0), help: "突風の周期の目安（秒）" },
     Spec { name: "char-color", ty: Ty::Color("1a1412"), help: "炭の色" },
     Spec { name: "smoke-color", ty: Ty::Color("4a4542"), help: "煙の色" },
     Spec { name: "ground", ty: Ty::Color("0f0d0c"), help: "wildfire-away の焼け野原の色（透明で書くときは使わない）" },
@@ -42,17 +55,17 @@ pub fn defaults() -> Set {
     Set::new(PREFIX, SPECS)
 }
 
-/// 煙の寿命・火の粉の寿命の上限・火の粉が前線から出るまでの遅れの上限（秒）
-const SMOKE_LIFE: f64 = 2.8;
-const SPARK_LIFE: f64 = 3.0;
+/// 火の粉が前線から出るまでの遅れの上限（秒）
 const SPARK_LAG: f64 = 0.3;
+/// 冷めた炎の寄せる先（熾火の色）と寄せる量の上限（GDR-ANIM-033）
+const COOL_TO: [f64; 3] = [180.0, 40.0, 15.0];
+const COOL_MAX: f64 = 0.8;
+/// 突風の正弦（周期の比・振幅）
+const GUSTS: [(f64, f64); 3] = [(1.0, 0.5), (0.61, 0.3), (0.37, 0.2)];
 /// 火の粉の割合（画素の。量 1 で）
 const SPARK_RATE: f64 = 0.0015;
-/// 炎の高さ（1280 の画面の画素。倍率 1 で）と、舌の幅・縦の波の長さ・上へ流れる速さ（画素・画素毎秒）
+/// 炎の高さ（1280 の画面の画素。倍率 1 で）
 const FLAME_H: f64 = 70.0;
-const TONGUE_W: f64 = 10.0;
-const TONGUE_L: f64 = 34.0;
-const TONGUE_V: f64 = 240.0;
 /// 終わりの最短（秒）と、広がる時間の最短（秒）
 const END_MIN: f64 = 4.0;
 pub const SPREAD_MIN: f64 = 3.0;
@@ -87,6 +100,53 @@ pub struct Params {
     pub char_color: [f64; 3],
     pub smoke_color: [f64; 3],
     pub ground: [f64; 3],
+    /// 炎の色（段ごと。GDR-ANIM-033）
+    pub palettes: Vec<String>,
+    pub cores: Vec<Option<[f64; 3]>>,
+    pub deeps: Vec<Option<[f64; 3]>>,
+    pub cool: f64,
+    pub tint: f64,
+    /// 炎の動き
+    pub rise: f64,
+    pub tongue_w: f64,
+    pub tongue_l: f64,
+    pub smoke_life: f64,
+    pub spark_life: f64,
+    pub flicker: f64,
+    pub gust: f64,
+    pub gust_period: f64,
+    /// 段の番号（0 から。段ごとの色を選ぶ）
+    pub index: usize,
+}
+
+/// 炎の 3 色（芯・炎・終わり）と、色相が回るか
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pal {
+    pub core: [f64; 3],
+    pub flame: [f64; 3],
+    pub deep: [f64; 3],
+    pub rainbow: bool,
+}
+
+/// 芯: 明るい成分ほど白へ寄せる（橙なら黄の芯。色の向きを保つ）
+fn core_of(flame: [f64; 3]) -> [f64; 3] {
+    let mx = flame.iter().cloned().fold(1.0, f64::max);
+    flame.map(|c| c + (255.0 - c) * 0.55 * c / mx)
+}
+
+fn hsv(h: f64, s: f64, v: f64) -> [f64; 3] {
+    let h6 = h.rem_euclid(1.0) * 6.0;
+    let f = h6 - h6.floor();
+    let (p, q, t) = (v * (1.0 - s), v * (1.0 - s * f), v * (1.0 - s * (1.0 - f)));
+    let c = match h6 as usize {
+        0 => [v, t, p],
+        1 => [q, v, p],
+        2 => [p, v, t],
+        3 => [p, q, v],
+        4 => [t, p, v],
+        _ => [v, p, q],
+    };
+    c.map(|x| x * 255.0)
 }
 
 impl Default for Params {
@@ -121,6 +181,20 @@ impl Params {
             char_color: s.color("char-color"),
             smoke_color: s.color("smoke-color"),
             ground: s.color("ground"),
+            palettes: s.words("palette"),
+            cores: s.colors_auto("core-color"),
+            deeps: s.colors_auto("deep-color"),
+            cool: s.num("cool"),
+            tint: s.num("tint"),
+            rise: s.num("rise"),
+            tongue_w: s.num("tongue-width"),
+            tongue_l: s.num("tongue-len"),
+            smoke_life: s.num("smoke-life"),
+            spark_life: s.num("spark-life"),
+            flicker: s.num("flicker"),
+            gust: s.num("gust"),
+            gust_period: s.num("gust-period"),
+            index: 0,
         }
     }
 
@@ -128,10 +202,10 @@ impl Params {
     pub fn end(&self) -> f64 {
         let mut e = END_MIN.max(self.burn + self.char_ + self.fade + 0.5);
         if self.smoke > 0.0 {
-            e = e.max(self.burn + SMOKE_LIFE + 0.5);
+            e = e.max(self.burn + self.smoke_life + 0.5);
         }
         if self.sparks > 0.0 {
-            e = e.max(SPARK_LAG + SPARK_LIFE + 0.5);
+            e = e.max(SPARK_LAG + self.spark_life + 0.5);
         }
         e
     }
@@ -193,9 +267,49 @@ impl Params {
         Ok((out, len))
     }
 
-    /// 段 k の値（火が付く時刻 start・燃え広がる時間 spread を入れた写し）
+    /// 段の値（火が付く時刻 start・燃え広がる時間 spread を入れた写し）
     pub fn stage(&self, start: f64, spread: f64) -> Params {
         Params { hold: start, spread_set: Some(spread), ..self.clone() }
+    }
+
+    /// 段の番号 k を入れた写し（段ごとの色を選ぶ）
+    pub fn nth(mut self, k: usize) -> Params {
+        self.index = k;
+        self
+    }
+
+    /// 段の色の組の名前
+    pub fn palette(&self) -> &str {
+        &self.palettes[self.index.min(self.palettes.len() - 1)]
+    }
+
+    /// 段の炎の 3 色（GDR-ANIM-033）。natural は炎を natural（`--effect-color` の段の色）にし、芯・終わりは式で。芯・終わりの直接の指定が優先する
+    pub fn colors(&self, natural: [f64; 3]) -> Pal {
+        let pick = |v: &[Option<[f64; 3]>]| v[self.index.min(v.len() - 1)];
+        let (core, flame, deep) = match self.palette() {
+            "blue" => ([232.0, 244.0, 255.0], [60.0, 140.0, 255.0], [28.0, 44.0, 144.0]),
+            "green" => ([234.0, 255.0, 216.0], [60.0, 224.0, 112.0], [12.0, 90.0, 40.0]),
+            "purple" => ([246.0, 220.0, 255.0], [176.0, 80.0, 255.0], [70.0, 16.0, 128.0]),
+            "white" => ([255.0, 255.0, 255.0], [255.0, 240.0, 216.0], [224.0, 122.0, 40.0]),
+            "rainbow" => ([255.0; 3], [255.0, 0.0, 0.0], [115.0, 0.0, 0.0]),
+            _ => (core_of(natural), natural, natural.map(|c| c * 0.45)),
+        };
+        Pal { core: pick(&self.cores).unwrap_or(core), flame, deep: pick(&self.deeps).unwrap_or(deep), rainbow: self.palette() == "rainbow" }
+    }
+
+    /// 突風の傾きの足し分 g(t) と、その積分 G(t)（正弦の和。phase は段で共通の位相）
+    fn gust_at(&self, t: f64, phase: f64) -> (f64, f64) {
+        if self.gust <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let (mut g, mut big) = (0.0, 0.0);
+        for (j, &(r, a)) in GUSTS.iter().enumerate() {
+            let w = TAU / (self.gust_period * r);
+            let ph = phase * (j as f64 + 1.0) * 2.3;
+            g += a * (w * t + ph).sin();
+            big += -a * (w * t + ph).cos() / w;
+        }
+        (self.gust * 0.8 * g, self.gust * 0.8 * big)
     }
 }
 
@@ -413,10 +527,12 @@ pub struct Wildfire<'a> {
     under: Vec<f64>,
     scr: Screen,
     p: Params,
-    /// 炎の色と、芯（明るい成分ほど白へ。最大 0.55）・終わり（× 0.45）の色
-    flame: [f64; 3],
-    core: [f64; 3],
-    deep: [f64; 3],
+    /// 炎の 3 色（段の組。GDR-ANIM-033）
+    pal: Pal,
+    /// 画素ごとに色を変えるか（rainbow・cool・tint）
+    varied: bool,
+    /// 突風の位相（段で共通）
+    gust_phase: f64,
     /// 風の向き（単位の向き。画面の座標）
     wd: (f64, f64),
     u: f64,
@@ -431,16 +547,16 @@ pub struct Wildfire<'a> {
 }
 
 impl<'a> Wildfire<'a> {
-    /// photo・under は front と同じ w×h。flame は炎の色・wind は風の向き（度）・amount は火の粉の量
+    /// photo・under は front と同じ w×h。flame は natural の炎の色（段の `--effect-color`）・wind は風の向き（度）・amount は火の粉の量
     #[allow(clippy::too_many_arguments)]
     pub fn new(front: &'a Front, photo: &'a [f64], under: Vec<f64>, scr: Screen, p: &Params, flame: [f64; 3], wind: f64, amount: f64, seed: u64) -> Wildfire<'a> {
         let (w, h) = (front.w, front.h);
         let u = w.max(h) as f64 / 1280.0;
         let th = wind.to_radians();
-        // 芯: 明るい成分ほど白へ寄せる（橙なら黄の芯。色の向きを保つ）
-        let mx = flame.iter().cloned().fold(1.0, f64::max);
-        let core = flame.map(|c| c + (255.0 - c) * 0.55 * c / mx);
-        let deep = flame.map(|c| c * 0.45);
+        let pal = p.colors(flame);
+        let varied = pal.rainbow || p.cool > 0.0 || p.tint > 0.0;
+        // 突風の位相: 段で共通（段 k の種は --seed + k）
+        let gust_phase = TAU * rnd(seed.wrapping_sub(p.index as u64), 0, 671);
         // 間隔 step 画素ごとに 1 つ（升の中でずらす）。時刻は根元の画素の時刻
         let sites = |step: f64, k: u64| -> Vec<Site> {
             let step = (step * u).max(1.0);
@@ -480,7 +596,7 @@ impl<'a> Wildfire<'a> {
         for v in [&mut puffs, &mut sparks] {
             v.sort_by(|a, b| a.t.total_cmp(&b.t));
         }
-        Wildfire { front, photo, under, scr, p: p.clone(), flame, core, deep, wd: (th.cos(), -th.sin()), u, seed, puffs, sparks, margin: None, fade_in: None }
+        Wildfire { front, photo, under, scr, p: p.clone(), pal, varied, gust_phase, wd: (th.cos(), -th.sin()), u, seed, puffs, sparks, margin: None, fade_in: None }
     }
 
     /// 余白を色 c で埋める（透明で書くとき。GDR-ANIM-024）
@@ -495,6 +611,49 @@ impl<'a> Wildfire<'a> {
             Some(d) if d > 0.0 => smooth((t - self.p.hold) / d),
             _ => 1.0,
         }
+    }
+
+    /// 画素 i（絵の座標 x, y）の炎の 3 色（芯・炎・終わり）: 段の組 → rainbow → cool → tint（GDR-ANIM-033）
+    fn pal_at(&self, i: usize, x: f64, y: f64, t: f64) -> [[f64; 3]; 3] {
+        let pl = &self.pal;
+        if !self.varied {
+            return [pl.core, pl.flame, pl.deep];
+        }
+        let p = &self.p;
+        let mut c = [pl.core, pl.flame, pl.deep];
+        if pl.rainbow {
+            let (w, h) = (self.front.w as f64, self.front.h as f64);
+            let f = hsv(0.6 * x / w + 0.4 * y / h + 0.12 * t, 0.85, 1.0);
+            c[1] = f;
+            c[2] = f.map(|v| v * 0.45);
+        }
+        if p.cool > 0.0 {
+            let sp = p.spread_set.unwrap_or(1.0).max(1e-6);
+            let k = p.cool * COOL_MAX * ((self.front.tc[i] - p.hold) / sp).clamp(0.0, 1.0);
+            c = c.map(|v| mix(v, COOL_TO, k));
+        }
+        if p.tint > 0.0 {
+            let o = i * 3;
+            let u = [self.under[o], self.under[o + 1], self.under[o + 2]];
+            let l = u.iter().cloned().fold(0.0, f64::max);
+            if l >= 1.0 {
+                let amt = p.tint * (l / 128.0).min(1.0);
+                c = c.map(|v| {
+                    let m = v.iter().cloned().fold(0.0, f64::max);
+                    mix(v, u.map(|q| q * m / l), amt)
+                });
+            }
+        }
+        c
+    }
+
+    /// ちらつき: 熱に掛ける 1 ± flicker（場所はゆっくり・時刻は速く変わる）
+    fn flicker(&self, x: f64, y: f64, t: f64) -> f64 {
+        if self.p.flicker <= 0.0 {
+            return 1.0;
+        }
+        let n = value_noise(x + 1300.0 * t * self.u, y + 900.0 * t * self.u, 220.0 * self.u, self.seed, 681);
+        1.0 + self.p.flicker * (2.0 * n - 1.0)
     }
 
     /// 画素 i（絵の座標 x, y）の時刻 t の色。under は下に現れるもの（photo と同じ大きさ）
@@ -517,10 +676,12 @@ impl<'a> Wildfire<'a> {
             // 燃える: 芯 → 炎 → 終わりの色。ちらつく
             // 揺らめき: 上へ流れる 2 段のノイズ（0〜1）。熱い所は芯の色へ、冷めた所は終わりの色へ
             let (xs, ys) = (x as f64, y as f64);
-            let n = 0.6 * value_noise(xs, ys + 90.0 * t * self.u, 26.0 * self.u, self.seed, 651) + 0.4 * value_noise(xs, ys + 160.0 * t * self.u, 9.0 * self.u, self.seed, 652);
+            let rs = p.rise / 240.0;
+            let n = 0.6 * value_noise(xs, ys + 90.0 * rs * t * self.u, 26.0 * self.u, self.seed, 651) + 0.4 * value_noise(xs, ys + 160.0 * rs * t * self.u, 9.0 * self.u, self.seed, 652);
             let f = a / p.burn;
-            let heat = (1.0 - f).powf(1.5) * (0.2 + 1.3 * n);
-            let c = if heat > 0.6 { mix(self.flame, self.core, ((heat - 0.6) / 0.5).min(1.0)) } else { mix(self.deep, self.flame, heat / 0.6) };
+            let heat = (1.0 - f).powf(1.5) * (0.2 + 1.3 * n) * self.flicker(xs, ys, t);
+            let [core, flame, deep] = self.pal_at(i, xs, ys, t);
+            let c = if heat > 0.6 { mix(flame, core, ((heat - 0.6) / 0.5).min(1.0)) } else { mix(deep, flame, heat / 0.6) };
             // 燃え始めは、焦げきった色から 0.08 秒で移る
             let burnt = mix(photo.map(|v| v * 0.7), [70.0, 38.0, 16.0], 0.4);
             return mix(burnt, c, (a / 0.08).min(1.0));
@@ -533,7 +694,7 @@ impl<'a> Wildfire<'a> {
             let r = rnd(self.seed, blk, 641);
             if r < 0.06 {
                 let k = (1.0 - b / p.char_).powf(2.5) * (0.7 + 0.3 * (11.0 * t + 40.0 * r).sin());
-                mix(ch, self.flame, k * 0.9)
+                mix(ch, self.pal_at(i, x as f64, y as f64, t)[1], k * 0.9)
             } else {
                 ch
             }
@@ -577,7 +738,7 @@ impl<'a> Wildfire<'a> {
         if m <= 0.0 {
             return;
         }
-        let lean = 0.6 * self.wd.0;
+        let lean = 0.6 * self.wd.0 + p.gust_at(t, self.gust_phase).0;
         let hmax = p.flame * FLAME_H * u * 1.35;
         let shift = (lean * h as f64).round() as i64;
         let (x0, x1) = (shift.min(0) - 1, w + shift.max(0) + 1);
@@ -609,14 +770,16 @@ impl<'a> Wildfire<'a> {
                 }
                 // 舌の高さ: 横に細かく・縦に長く・上へ流れるノイズ
                 let (xs, ys) = (x as f64, y as f64);
-                let n = value_noise(xs * (TONGUE_L / TONGUE_W), ys + TONGUE_V * u * t, TONGUE_L * u, self.seed, 661);
-                let hl = p.flame * FLAME_H * u * (0.2 + 1.15 * n.powf(1.5)) * heat;
+                let n = value_noise(xs * (p.tongue_l / p.tongue_w), ys + p.rise * u * t, p.tongue_l * u, self.seed, 661);
+                let fl = self.flicker(xs, ys, t);
+                let hl = p.flame * FLAME_H * u * (0.2 + 1.15 * n.powf(1.5)) * heat * fl;
                 if d >= hl {
                     continue;
                 }
                 let k = d / hl;
-                let al = (1.0 - k).powf(0.6) * (1.0 - 0.5 * d / hmax) * heat.min(1.0) * 0.95 * m;
-                let c = if k < 0.2 { mix(self.core, self.flame, k / 0.2) } else { mix(self.flame, self.deep, (k - 0.2) / 0.8) };
+                let al = (1.0 - k).powf(0.6) * (1.0 - 0.5 * d / hmax) * heat.min(1.0) * 0.95 * m * fl.min(1.0);
+                let [core, flame, deep] = self.pal_at(i, xs, ys, t);
+                let c = if k < 0.2 { mix(core, flame, k / 0.2) } else { mix(flame, deep, (k - 0.2) / 0.8) };
                 let o = i * 3;
                 for q in 0..3 {
                     pic[o + q] += (c[q] - pic[o + q]) * al;
@@ -638,31 +801,38 @@ impl Wildfire<'_> {
         let (u, p) = (self.u, &self.p);
         // 炎の舌（半透明の重ね + 根元の弱い光の加算）: 根元から先へ細くなる。風の横の成分で傾く
         // 煙（半透明。炎の後に重ねる。透明で書いたときに暗い側にだけずれる順）: 上がり、風に流され、広がりながら消える
-        let lo = self.puffs.partition_point(|s| s.t < t - SMOKE_LIFE);
+        let sl = p.smoke_life;
+        // 突風の横の流れ（傾き 1 あたり煙 75・火の粉 83 画素毎秒。積分の差で、生まれてからの分）
+        let gbig = |t0: f64| p.gust_at(t0, self.gust_phase).1;
+        let gnow = gbig(t);
+        let lo = self.puffs.partition_point(|s| s.t < t - sl);
         let hi = self.puffs.partition_point(|s| s.t <= t);
         for s in &self.puffs[lo..hi] {
             let e = t - s.t;
-            let k = e / SMOKE_LIFE;
-            let x = s.x + (self.wd.0 * 45.0 * e + 14.0 * (2.0 * e + 7.0 * s.r).sin()) * u;
+            let k = e / sl;
+            let gx = if p.gust > 0.0 { 75.0 * (gnow - gbig(s.t)) } else { 0.0 };
+            let x = s.x + (self.wd.0 * 45.0 * e + 14.0 * (2.0 * e + 7.0 * s.r).sin() + gx) * u;
             let y = s.y - (55.0 + 25.0 * s.r) * e * u + self.wd.1 * 20.0 * e * u;
             let r = (12.0 + 34.0 * k) * (0.7 + 0.6 * s.r) * u;
             let al = 0.22 * smooth(e / 0.4) * (1.0 - k).powf(1.3) * m;
             draw::disc(buf, fw, fh, ox + x, oy + y, r, 1.0, p.smoke_color, al, false);
         }
         // 火の粉（加算）: 上がって揺れながら冷める
-        let lo = self.sparks.partition_point(|s| s.t < t - SPARK_LIFE);
+        let lo = self.sparks.partition_point(|s| s.t < t - p.spark_life);
         let hi = self.sparks.partition_point(|s| s.t <= t);
         for s in &self.sparks[lo..hi] {
             let e = t - s.t;
-            let life = 1.5 + 1.5 * s.r;
+            let life = 0.5 * p.spark_life + 0.5 * p.spark_life * s.r;
             if e >= life {
                 continue;
             }
             let k = e / life;
             let ph = TAU * s.r;
-            let x = s.x + (self.wd.0 * 50.0 * e + 16.0 * (ph + 3.0 * e).sin()) * u;
+            let gx = if p.gust > 0.0 { 83.0 * (gnow - gbig(s.t)) } else { 0.0 };
+            let x = s.x + (self.wd.0 * 50.0 * e + 16.0 * (ph + 3.0 * e).sin() + gx) * u;
             let y = s.y - (80.0 + 120.0 * s.r) * e * u * (1.0 - 0.3 * k) + self.wd.1 * 30.0 * e * u;
-            let col = if k < 0.4 { mix(self.core, self.flame, k / 0.4) } else { mix(self.flame, self.deep, (k - 0.4) / 0.6) };
+            let [core, flame, deep] = if self.varied { self.pal_at(((s.y as usize).min(self.front.h - 1)) * self.front.w + (s.x as usize).min(self.front.w - 1), s.x, s.y, s.t) } else { [self.pal.core, self.pal.flame, self.pal.deep] };
+            let col = if k < 0.4 { mix(core, flame, k / 0.4) } else { mix(flame, deep, (k - 0.4) / 0.6) };
             let al = (1.0 - k).powf(0.7) * (0.75 + 0.25 * (17.0 * e + 30.0 * s.r).sin()) * m;
             let sz = (if k < 0.5 { 1.6 } else { 1.1 }) * u.max(0.5);
             draw::rect(buf, fw, fh, (ox + x, oy + y, sz, sz, 45.0 * (ph / PI), al), col);
@@ -683,8 +853,9 @@ impl Fx for Wildfire<'_> {
     }
     fn note(&self) -> String {
         format!(
-            "{}・飛び火 {}・煙 {}・火の粉 {}",
+            "{}・炎 {}・飛び火 {}・煙 {}・火の粉 {}",
             if self.margin.is_some() { "野火で燃える" } else { "野火" },
+            self.p.palette(),
             self.front.spots,
             self.puffs.len(),
             self.sparks.len()
@@ -863,6 +1034,52 @@ mod tests {
         let mut last = vec![0u8; scr.fw * scr.fh * 3];
         fx.draw(&mut last, (n - 1) as f64 / 30.0);
         assert!(last == scr.render(&l2));
+    }
+
+    /// 燃えている最中のコマの値（FNV-1a。GDR-ANIM-033 の前の見た目の控え。ちらつき 0 で同じになる）
+    fn look_hashes(extra: &[(&str, &str)]) -> Vec<u64> {
+        let (w, h) = (64, 48);
+        let photo: Vec<f64> = (0..w * h * 3).map(|i| ((i * 7) % 230) as f64).collect();
+        let under = vec![90.0; w * h * 3];
+        let mut args = vec![("spread", "4"), ("hold", "0.5")];
+        args.extend_from_slice(extra);
+        let p = set(&args);
+        let scr = Screen::new(w, h, None);
+        let f = Front::new(w, h, (32.0, 44.0), 70.0, &p.stage(0.5, 4.0), 3, 10.0);
+        let fx = Wildfire::new(&f, &photo, under, scr, &p.stage(0.5, 4.0), [255.0, 140.0, 40.0], 70.0, 1.0, 3);
+        [1.5, 2.5, 4.0]
+            .iter()
+            .map(|&t| {
+                let mut b = vec![0u8; scr.fw * scr.fh * 3];
+                fx.draw(&mut b, t);
+                b.iter().fold(0xcbf29ce484222325u64, |h, &v| (h ^ v as u64).wrapping_mul(0x100000001b3))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn flame_colors() {
+        // 色の組の解決（GDR-ANIM-033）: natural は渡した色・組の色・直接の指定が優先・auto は組から・足りない段は最後の値
+        let nat = [255.0, 140.0, 40.0];
+        let d = Params::default().colors(nat);
+        assert!(d.flame == nat && d.deep == nat.map(|c| c * 0.45) && d.core == core_of(nat) && !d.rainbow);
+        let p = set(&[("palette", "natural,blue"), ("core-color", "auto,ffffff"), ("deep-color", "102030")]);
+        let (c0, c1, c2) = (p.clone().nth(0).colors(nat), p.clone().nth(1).colors(nat), p.clone().nth(2).colors(nat));
+        assert!(c0.flame == nat && c0.core == core_of(nat) && c0.deep == [16.0, 32.0, 48.0]);
+        assert!(c1.flame == [60.0, 140.0, 255.0] && c1.core == [255.0; 3] && c1 == c2);
+        assert!(set(&[("palette", "rainbow")]).colors(nat).rainbow);
+        // 寿命で終わりの長さが延びる
+        assert!(set(&[("smoke-life", "6")]).end() > Params::default().end());
+        // ちらつき・突風・色を変えるとコマが変わる。rainbow は場所で色が変わる
+        let base = look_hashes(&[("flicker", "0")]);
+        for extra in [vec![("flicker", "0.5")], vec![("gust", "1"), ("flicker", "0")], vec![("palette", "rainbow"), ("flicker", "0")], vec![("cool", "1"), ("flicker", "0")], vec![("tint", "1"), ("flicker", "0")], vec![("rise", "500"), ("flicker", "0")]] {
+            assert_ne!(look_hashes(&extra), base, "{extra:?}");
+        }
+    }
+
+    #[test]
+    fn look_unchanged() {
+        assert_eq!(look_hashes(&[("flicker", "0")]), vec![18380196959126940402, 3051585032570186980, 4976567531724974642]);
     }
 
     #[test]
