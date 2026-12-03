@@ -15,7 +15,7 @@ pub const PREFIX: &str = "--effect-hole-";
 
 /// オプションの表（GDR-ANIM-041 の決定の表と同じ）
 pub const SPECS: &[Spec] = &[
-    Spec { name: "radius", ty: Ty::Num(0.01, 0.5, 0.09), help: "穴の半径（絵の短い辺に対する割合）" },
+    Spec { name: "radius", ty: Ty::Num(0.01, 0.5, 0.06), help: "穴の半径（絵の短い辺に対する割合）" },
     Spec { name: "spin", ty: Ty::Num(-2.0, 2.0, 0.08), help: "穴が回る速さ（回転毎秒。正で反時計回り・負で時計回り）" },
     Spec { name: "fade", ty: Ty::Num(0.5, 10.0, 2.5), help: "1 つの図形が吸い込まれ始めてから消えるまで（秒）" },
     Spec { name: "swirl", ty: Ty::Num(0.0, 6.0, 1.5), help: "吸い込まれる間に穴のまわりを回る数（周）" },
@@ -38,6 +38,15 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "color", ty: Ty::Color("000000"), help: "穴の色" },
     Spec { name: "move", ty: Ty::Num(0.5, 10.0, 2.5), help: "穴が動く長さ（秒。blackhole-move のときだけ。GDR-ANIM-043）" },
     Spec { name: "move-spin", ty: Ty::Choice(&["reverse", "same"], "reverse"), help: "blackhole-move で組み上げる間の回る向き（reverse 逆・same 同じ）" },
+    Spec { name: "flow", ty: Ty::Choice(&["overlap", "sequential"], "overlap"), help: "blackhole-move の流れ（overlap 穴が動きながら吸い込み、吸い込みと組み上げが重なる・sequential 吸い込む → 動く → 組み上げる。GDR-ANIM-044）" },
+    Spec { name: "lag", ty: Ty::NumOr(1.0, 60.0, "(T − 2 × (2 + open)) ÷ 3 と 2 × fade の大きい方"), help: "overlap で、図形が吸い込まれ始めてから元の場所に戻り終わるまで（秒。短いほど重なりが長い）" },
+    Spec { name: "path", ty: Ty::Choice(&["snake", "straight"], "snake"), help: "blackhole-move の穴の動く道筋（snake 蛇のようにうねる・straight まっすぐ）" },
+    Spec { name: "snake-amp", ty: Ty::Num(0.0, 0.5, 0.12), help: "うねりの幅（絵の短い辺に対する割合）" },
+    Spec { name: "snake-waves", ty: Ty::Num(0.5, 6.0, 1.5), help: "うねりの波の数" },
+    Spec { name: "streak", ty: Ty::Num(0.0, 1.0, 0.6), help: "blackhole-move で穴が通った道に残す筋の濃さ（0 でなし）" },
+    Spec { name: "streak-width", ty: Ty::Num(0.1, 4.0, 1.4), help: "筋の太さ（穴の半径に対する倍率）" },
+    Spec { name: "streak-life", ty: Ty::Num(0.0, 30.0, 5.0), help: "筋が細く薄くなって消えるまで（秒。0 で消えない）" },
+    Spec { name: "streak-color", ty: Ty::Color("000000"), help: "筋の色" },
     Spec { name: "trail", ty: Ty::Choice(&["none", "spiral", "golden"], "none"), help: "穴のまわりの軌跡（spiral 黄金螺旋の線・golden 黄金長方形の正方形の区切り付き。GDR-ANIM-042）" },
     Spec { name: "trail-size", ty: Ty::NumOr(2.0, 400.0, "画面全体"), help: "外の長方形の横（穴の半径に対する倍率）。付けなければ、図が回ってもいつも画面全体を覆う大きさにし、螺旋が穴に届くまで正方形を増やす" },
     Spec { name: "trail-squares", ty: Ty::Num(2.0, 40.0, 10.0), help: "正方形の数（整数。画面全体のときは穴に届く数より少なければ増やす）" },
@@ -46,7 +55,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "trail-flip", ty: Ty::Choice(&["on", "off"], "off"), help: "巻く向きを逆にする（off は穴の回る向きと逆に巻く・on は同じ向き）" },
     Spec { name: "trail-angle", ty: Ty::Num(-360.0, 360.0, 0.0), help: "軌跡の図の向き（度。反時計回り）" },
     Spec { name: "trail-color", ty: Ty::Color("e8e0ff"), help: "軌跡の線の色" },
-    Spec { name: "trail-width", ty: Ty::Num(0.005, 0.3, 0.06), help: "軌跡の線の太さ（穴の半径に対する割合。1 画素より細くしない）" },
+    Spec { name: "trail-width", ty: Ty::Num(0.005, 0.3, 0.09), help: "軌跡の線の太さ（穴の半径に対する割合。1 画素より細くしない）" },
     Spec { name: "trail-alpha", ty: Ty::Num(0.0, 1.0, 0.9), help: "螺旋の線の不透明さ" },
     Spec { name: "trail-grid", ty: Ty::Num(0.0, 1.0, 0.6), help: "枠と区切りの線の不透明さ（螺旋に対する割合。golden のときだけ）" },
     Spec { name: "trail-shadow", ty: Ty::Num(0.0, 1.0, 0.7), help: "溝の影の濃さ（右下に 1 画素。0 でなし）" },
@@ -92,6 +101,16 @@ pub struct Params {
     /// 穴が動く長さ（秒）と、組み上げる間に逆に回るか（GDR-ANIM-043）
     pub mv: f64,
     pub mv_reverse: bool,
+    /// 流れの型・遅れ（付けなければ NaN）・道筋・黒い筋（GDR-ANIM-044）
+    pub overlap: bool,
+    pub lag: f64,
+    pub snake: bool,
+    pub snake_amp: f64,
+    pub snake_waves: f64,
+    pub streak: f64,
+    pub streak_width: f64,
+    pub streak_life: f64,
+    pub streak_color: [f64; 3],
 }
 
 /// 軌跡の値（GDR-ANIM-042）
@@ -138,6 +157,15 @@ impl Params {
             color: s.color("color"),
             mv: s.num("move"),
             mv_reverse: s.str("move-spin") == "reverse",
+            overlap: s.str("flow") == "overlap",
+            lag: s.num("lag"),
+            snake: s.str("path") == "snake",
+            snake_amp: s.num("snake-amp"),
+            snake_waves: s.num("snake-waves"),
+            streak: s.num("streak"),
+            streak_width: s.num("streak-width"),
+            streak_life: s.num("streak-life"),
+            streak_color: s.color("streak-color"),
             trail: Trail {
                 kind: s.str("trail").to_string(),
                 size: s.num("trail-size"),
@@ -174,9 +202,34 @@ impl Params {
         (ta, ta - MORPH - self.open - self.fade)
     }
 
-    /// blackhole-move の長さの検査（描く前に。GDR-ANIM-043）
+    /// overlap の S0・E1・遅れ（GDR-ANIM-044）
+    pub fn overlap_times(&self, total: f64) -> (f64, f64, f64) {
+        let s0 = MORPH + self.open;
+        let e1 = total - s0;
+        let lag = if self.lag.is_nan() { ((e1 - s0) / 3.0).max(2.0 * self.fade) } else { self.lag };
+        (s0, e1, lag)
+    }
+
+    /// blackhole-move の長さの検査（描く前に。GDR-ANIM-043・044）
     pub fn check_move(&self, len: f64) -> Result<(), String> {
         self.check_common()?;
+        if self.overlap {
+            let (s0, e1, lag) = self.overlap_times(len);
+            if lag < 2.0 * self.fade {
+                return Err(format!("--effect-hole-lag {lag} 秒が短すぎます（同じ図形が吸い込まれる前に出てこないよう、2 × fade = {} 秒以上に）", 2.0 * self.fade));
+            }
+            if self.trail.kind != "none" && self.trail.t_in > len / 2.0 - MORPH {
+                return Err(format!("--effect-hole-trail-in {} 秒が長すぎます（長さ {len} 秒 ÷ 2 − 2 以下に）", self.trail.t_in));
+            }
+            if e1 - lag - s0 < 0.5 {
+                let need = if self.lag.is_nan() { 2.0 * s0 + 2.0 * self.fade + 0.5 } else { 2.0 * s0 + lag + 0.5 };
+                return Err(format!(
+                    "黒い穴の吸い込む時間が足りません（長さ {len} − 2 × (2 + open {}) − lag {lag:.1} が 0.5 秒より短い）。--effect-len を {:.1} 秒以上にするか、--effect-hole-lag・open を短く",
+                    self.open, need.ceil()
+                ));
+            }
+            return Ok(());
+        }
         let (ta, span) = self.move_half(len);
         if self.trail.kind != "none" && self.trail.t_in > ta - MORPH {
             return Err(format!("--effect-hole-trail-in {} 秒が長すぎます（前半 {ta:.1} 秒 − 2 以下に）", self.trail.t_in));
@@ -229,9 +282,16 @@ pub fn default_len(name: &str) -> f64 {
 
 /// 穴が動く形（GDR-ANIM-043）
 struct Move {
-    /// 組み上げる穴の中心（評価の座標）・前半の長さ
+    /// 組み上げる穴の中心（評価の座標）・前半の長さ（sequential）
     g2: (f64, f64),
     ta: f64,
+    /// overlap（GDR-ANIM-044）の S0・E1・遅れ
+    overlap: bool,
+    s0: f64,
+    e1: f64,
+    lag: f64,
+    /// うねりの幅（画素）
+    amp: f64,
 }
 
 /// ある時刻の様子: 前半か後半か（後半は 1）・その半分の中の時刻（動く間は None）・穴の中心・回った角度（ラジアン）
@@ -391,8 +451,17 @@ impl<'a> BlackHole<'a> {
             }
         };
         let s0 = MORPH + p.open;
-        let mv = (name == "blackhole-move").then(|| Move { g2: g2.unwrap_or((t0.w as f64 - g.0, g.1)), ta: p.move_half(total).0 });
-        let span = match &mv { Some(_) => p.move_half(total).1, None => p.span(total) }.max(0.0);
+        let mv = (name == "blackhole-move").then(|| {
+            let (s0, e1, lag) = p.overlap_times(total);
+            let amp = if p.snake { p.snake_amp * t0.w.min(t0.h) as f64 } else { 0.0 };
+            Move { g2: g2.unwrap_or((t0.w as f64 - g.0, g.1)), ta: p.move_half(total).0, overlap: p.overlap, s0, e1, lag, amp }
+        });
+        let span = match &mv {
+            Some(m) if m.overlap => m.e1 - m.lag - m.s0,
+            Some(_) => p.move_half(total).1,
+            None => p.span(total),
+        }
+        .max(0.0);
         // 始めは少なく後で多く（accel > 1 で後に詰まる）。動く形の後半は 2 つ目の場所で計算し直す
         let sched = |q: Vec<f64>| -> Vec<f64> { q.iter().map(|q| s0 + span * q.powf(1.0 / p.accel)).collect() };
         // 渦の向き（画面の角度の増える向き。y が下向きなので、正の spin = 反時計回り = 角度が減る）
@@ -400,6 +469,8 @@ impl<'a> BlackHole<'a> {
         let (start, dirs) = match &mv {
             None => (vec![sched(order(g))], vec![d0]),
             // 後半: reverse は時間の逆でそのまま逆に回って見える。same は spin を負にした away の逆（渦も穴の向きに）
+            // overlap: 吸い込みの時刻の列は 1 つ（戻り終わるのは lag 秒後）。渦は吸い込む向き・出てくる向き
+            Some(m) if m.overlap => (vec![sched(order(g))], vec![d0, if p.mv_reverse { d0 } else { -d0 }]),
             Some(m) => (vec![sched(order(g)), sched(order(m.g2))], vec![d0, if p.mv_reverse { d0 } else { -d0 }]),
         };
         let spin = (0..n).map(|i| Rng(o.seed, i as u64, 137).r(-2.0, 2.0)).collect();
@@ -443,13 +514,28 @@ impl<'a> BlackHole<'a> {
             let tt = if self.reverse { self.total - t } else { t };
             return St { half: 0, lt: Some(tt), c: self.g, rot: s * tt };
         };
+        if m.overlap {
+            // overlap: S0〜E1 にずっと動き、回る速さは spin × cos(π u)（reverse）
+            let l = m.e1 - m.s0;
+            let u = ((t - m.s0) / l).clamp(0.0, 1.0);
+            let pi = std::f64::consts::PI;
+            let rot = if !self.p.mv_reverse {
+                s * t
+            } else if t < m.s0 {
+                s * t
+            } else if t < m.e1 {
+                s * (m.s0 + l * (pi * u).sin() / pi)
+            } else {
+                s * (m.s0 - (t - m.e1))
+            };
+            return St { half: 2, lt: Some(t), c: self.path(smooth(u)), rot };
+        }
         if t < m.ta {
             return St { half: 0, lt: Some(t), c: self.g, rot: s * t };
         }
         if t < m.ta + self.p.mv {
             let u = (t - m.ta) / self.p.mv;
-            let e = smooth(u);
-            let c = (self.g.0 + (m.g2.0 - self.g.0) * e, self.g.1 + (m.g2.1 - self.g.1) * e);
+            let c = self.path(smooth(u));
             // reverse: 回る速さを spin × cos(π u) にし、動く間の回転の合計を 0 に（後半が 2 つ目の away の時間の逆とそろう）
             let rot = if self.p.mv_reverse { s * (m.ta + self.p.mv * (std::f64::consts::PI * u).sin() / std::f64::consts::PI) } else { s * t };
             return St { half: 0, lt: None, c, rot };
@@ -458,8 +544,29 @@ impl<'a> BlackHole<'a> {
         St { half: 1, lt: Some(lt), c: m.g2, rot: if self.p.mv_reverse { s * lt } else { s * t } }
     }
 
+    /// 穴の道筋（進み e は 0〜1）。うねりは 2 点を結ぶ線に直角な向きの波で、両端で 0（GDR-ANIM-044）
+    fn path(&self, e: f64) -> (f64, f64) {
+        let Some(m) = &self.mv else { return self.g };
+        let (dx, dy) = (m.g2.0 - self.g.0, m.g2.1 - self.g.1);
+        let l = dx.hypot(dy);
+        let (nx, ny) = if l > 1e-9 { (-dy / l, dx / l) } else { (0.0, 1.0) };
+        let w = m.amp * (TAU * self.p.snake_waves * e).sin() * (std::f64::consts::PI * e).sin();
+        (self.g.0 + dx * e + nx * w, self.g.1 + dy * e + ny * w)
+    }
+
+    /// 道筋を動く時間（動画の時刻）と、時刻 τ の穴の中心
+    fn path_span(&self) -> Option<(f64, f64)> {
+        let m = self.mv.as_ref()?;
+        Some(if m.overlap { (m.s0, m.e1) } else { (m.ta, m.ta + self.p.mv) })
+    }
+
     /// 様子の穴の半径（動く形は途中で閉じない）
     fn radius_at(&self, st: &St) -> f64 {
+        if st.half == 2 {
+            // overlap: 頭の 2 + open 秒で開き、終わりの 2 + open 秒で閉じる（対称）
+            let t = st.lt.unwrap_or(0.0);
+            return self.r0 * smooth((t - MORPH) / self.p.open).min(smooth((self.total - t - MORPH) / self.p.open));
+        }
         match (st.lt, &self.mv) {
             (None, _) => self.r0,
             (Some(lt), Some(_)) => self.r0 * smooth((lt - MORPH) / self.p.open),
@@ -507,9 +614,114 @@ impl<'a> BlackHole<'a> {
 
     /// 様子の絵（評価の大きさ）。動く間はキャンバスだけ
     fn picture_at(&self, st: &St) -> Vec<f64> {
+        if st.half == 2 {
+            return self.picture_overlap(st.lt.unwrap_or(0.0), st.c);
+        }
         match st.lt {
             None => self.canvas.clone(),
             Some(lt) => self.picture(lt, st.half),
+        }
+    }
+
+    /// overlap の時刻 t の絵（GDR-ANIM-044）: 図形は s_i で吸い込まれ始め、e_i = s_i + lag に元の場所へ戻り終わる。
+    /// 飛ぶ先・出てくる元はその時の穴の中心 c
+    fn picture_overlap(&self, t: f64, c: (f64, f64)) -> Vec<f64> {
+        let Some(m) = &self.mv else { return self.canvas.clone() };
+        let mix = |k: f64| self.photo.iter().zip(&self.full).map(|(p, f)| p + (f - p) * k).collect::<Vec<f64>>();
+        if t < PHOTO || t >= self.total - PHOTO {
+            return self.photo.to_vec();
+        }
+        if t < MORPH {
+            return mix(smooth(t - PHOTO));
+        }
+        if t >= self.total - MORPH {
+            return mix(smooth(self.total - PHOTO - t));
+        }
+        let mut cur = self.canvas.clone();
+        let fade = self.p.fade;
+        for (i, s) in self.shapes.iter().enumerate() {
+            let (si, ei) = (self.start[0][i], self.start[0][i] + m.lag);
+            if t < si || t >= ei {
+                self.t.apply_alpha(&mut cur, s, self.alpha);
+            } else if t < si + fade {
+                if let Some((sh, al)) = self.flying(i, t - si, c, self.dirs[0]) {
+                    self.t.apply_alpha(&mut cur, &sh, al);
+                }
+            } else if t > ei - fade
+                && let Some((sh, al)) = self.flying(i, ei - t, c, self.dirs[1])
+            {
+                self.t.apply_alpha(&mut cur, &sh, al);
+            }
+        }
+        cur
+    }
+
+    /// 穴が通った道の黒い筋（GDR-ANIM-044）。古い所ほど細く薄く、穴の開き具合を掛ける
+    fn streak(&self, buf: &mut [u8], st: &St, t: f64) {
+        let p = &self.p;
+        let Some((a, b)) = self.path_span() else { return };
+        if p.streak <= 0.0 || t <= a {
+            return;
+        }
+        let k = self.radius_at(st) / self.r0;
+        if k <= 0.0 {
+            return;
+        }
+        let from = if p.streak_life > 0.0 { a.max(t - p.streak_life) } else { a };
+        let to = t.min(b);
+        if to <= from {
+            return;
+        }
+        let at = |tau: f64| {
+            let e = smooth((tau - a) / (b - a));
+            let c = self.path(e);
+            (c.0 + self.scr.ox as f64, c.1 + self.scr.oy as f64)
+        };
+        let n = (((to - from) * 30.0).ceil() as usize).max(1);
+        let (fw, fh) = (self.scr.fw, self.scr.fh);
+        let mut cov = vec![0.0f32; fw * fh];
+        let (mut bx0, mut by0, mut bx1, mut by1) = (fw, fh, 0usize, 0usize);
+        for j in 0..n {
+            let (t0, t1) = (from + (to - from) * j as f64 / n as f64, from + (to - from) * (j + 1) as f64 / n as f64);
+            let age = t - t1;
+            let f = if p.streak_life > 0.0 { (1.0 - age / p.streak_life).clamp(0.0, 1.0) } else { 1.0 };
+            if f <= 0.0 {
+                continue;
+            }
+            let hw = p.streak_width * self.r0 / 2.0 * (0.4 + 0.6 * f);
+            let al = p.streak * f * k;
+            let (pa, pb) = (at(t0), at(t1));
+            let pad = hw + 2.0;
+            let x0 = (pa.0.min(pb.0) - pad).floor().max(0.0) as usize;
+            let y0 = (pa.1.min(pb.1) - pad).floor().max(0.0) as usize;
+            let x1 = ((pa.0.max(pb.0) + pad).ceil().max(0.0) as usize).min(fw.saturating_sub(1));
+            let y1 = ((pa.1.max(pb.1) + pad).ceil().max(0.0) as usize).min(fh.saturating_sub(1));
+            if x0 > x1 || y0 > y1 {
+                continue;
+            }
+            (bx0, by0, bx1, by1) = (bx0.min(x0), by0.min(y0), bx1.max(x1), by1.max(y1));
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let d = seg_dist(x as f64 + 0.5, y as f64 + 0.5, pa, pb);
+                    // 縁は太さの半分でぼかす
+                    let c = (((hw - d) / (0.5 * hw) + 0.5).clamp(0.0, 1.0) * al) as f32;
+                    let v = &mut cov[y * fw + x];
+                    if c > *v {
+                        *v = c;
+                    }
+                }
+            }
+        }
+        if bx0 > bx1 {
+            return;
+        }
+        for y in by0..=by1 {
+            for x in bx0..=bx1 {
+                let c = cov[y * fw + x] as f64;
+                if c > 0.0 {
+                    draw::blend(buf, (y * fw + x) * 3, p.streak_color, c);
+                }
+            }
         }
     }
 
@@ -546,6 +758,8 @@ impl<'a> BlackHole<'a> {
         let frac = match st.lt {
             None => 1.0,
             Some(_) if tr.t_in <= 0.0 => 1.0,
+            // overlap: 頭で描かれ、終わりで逆に消える（対称）
+            Some(lt) if st.half == 2 => ((lt - MORPH) / tr.t_in).min((self.total - lt - MORPH) / tr.t_in).clamp(0.0, 1.0),
             Some(lt) => ((lt - MORPH) / tr.t_in).clamp(0.0, 1.0),
         };
         let (fw, fh) = (self.scr.fw, self.scr.fh);
@@ -687,6 +901,7 @@ impl Fx for BlackHole<'_> {
         let st = self.state(t);
         let img = self.scr.render(&self.picture_at(&st));
         buf.copy_from_slice(&img);
+        self.streak(buf, &st, t);
         self.trail(buf, &st);
         self.hole(buf, &st);
     }
@@ -727,6 +942,8 @@ mod tests {
             let (n, total) = o.frames();
             let mut s = defaults();
             s.force("order", order).unwrap();
+            // 小さい絵なので前の既定の半径（0.09）で見る
+            s.force("radius", "0.09").unwrap();
             let p = Params::from(&s);
             p.check(len).unwrap();
             let mk = |name| BlackHole::new(name, &t, &shapes, &photo, [20.0, 30.0, 40.0], scr, (30.0, 20.0), &o, p.clone());
@@ -834,7 +1051,11 @@ mod tests {
         let (g1, g2) = ((24.0, 20.0), (56.0, 20.0));
         // 長さはコマに割り切れる値（前半 11 秒・比べる away は 12.5 秒）
         let o = Opts { len: 24.5, ..Opts::default() };
-        let p = Params::from(&defaults());
+        let mut ds = defaults();
+        for (k, v) in [("flow", "sequential"), ("path", "straight"), ("streak", "0")] {
+            ds.force(k, v).unwrap();
+        }
+        let p = Params::from(&ds);
         p.check_move(24.5).unwrap();
         let mv = BlackHole::with_move("blackhole-move", &t, &shapes, &photo, [20.0, 30.0, 40.0], scr, g1, None, &o, p.clone());
         // 2 つ目を書かなければ左右に返した所
@@ -863,12 +1084,75 @@ mod tests {
         let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
         assert!(near(mv.state(ta - 1e-9).rot, mv.state(ta).rot) && near(mv.state(ta + p.mv - 1e-9).rot, mv.state(ta + p.mv).rot));
         // same: 後半も同じ向きに回り続ける・渦の向きも逆
-        let mut s = defaults();
+        let mut s = ds.clone();
         s.force("move-spin", "same").unwrap();
         let same = BlackHole::with_move("blackhole-move", &t, &shapes, &photo, [20.0, 30.0, 40.0], scr, g1, Some(g2), &o, Params::from(&s));
         assert!(same.state(total - 1.0).rot > same.state(ta + p.mv).rot && same.dirs[1] == -same.dirs[0]);
         // 長さの検査: 既定の値で 14.5 秒が要る
         assert!(p.check_move(14.0).is_err() && p.check_move(15.0).is_ok());
+    }
+
+    #[test]
+    fn overlaps_while_moving() {
+        // overlap（GDR-ANIM-044）: 穴はうねりながらずっと動き、図形は吸い込まれてから lag 秒後に戻る
+        let (w, h) = (80, 40);
+        let t = Target { w, h, px: vec![0.0; w * h * 3], mask: vec![true; w * h], params: FitParams::default(), palette: Vec::new(), digit: None };
+        let shapes: Vec<Shape> = (0..40).map(|i| sh(4.0 + (i % 10) as f64 * 8.0, 6.0 + (i / 10) as f64 * 9.0, 3.0 + (i % 3) as f64, PINK)).collect();
+        let photo: Vec<f64> = (0..w * h * 3).map(|i| (i % 251) as f64).collect();
+        let (scr, _, _) = place(w, h, None);
+        let frame = |b: &BlackHole, tt: f64| {
+            let mut buf = vec![0u8; scr.fw * scr.fh * 3];
+            b.draw(&mut buf, tt);
+            buf
+        };
+        let o = Opts { len: 24.0, ..Opts::default() };
+        let p = Params::from(&defaults());
+        assert!(p.overlap && p.snake && (p.radius - 0.06).abs() < 1e-12);
+        p.check_move(24.0).unwrap();
+        assert!(p.check_move(11.0).is_err() && p.check_move(12.0).is_ok());
+        let (g1, g2) = ((24.0, 20.0), (56.0, 20.0));
+        let b = BlackHole::with_move("blackhole-move", &t, &shapes, &photo, [20.0, 30.0, 40.0], scr, g1, None, &o, p.clone());
+        let m = b.mv.as_ref().unwrap();
+        // 既定の遅れ (E1 − S0) ÷ 3 = 6 秒・S0 3・E1 21
+        assert!((m.s0 - 3.0).abs() < 1e-9 && (m.e1 - 21.0).abs() < 1e-9 && (m.lag - 6.0).abs() < 1e-9);
+        let (n, total) = o.frames();
+        let ph = scr.render(&photo);
+        assert!(frame(&b, 0.0) == ph && frame(&b, (n - 1) as f64 / 30.0) == ph && frame(&b, total - 0.5) == ph);
+        // どの図形も、吸い込まれて消えてから出てくる・最後の図形は E1 に戻り終わる
+        assert!(b.start[0].iter().all(|s| s + m.lag - p.fade >= s + p.fade - 1e-9));
+        assert!(b.start[0].iter().all(|s| s + m.lag <= m.e1 + 1e-9));
+        // 重なり: 吸い込まれる図形と出てくる図形が同時に飛ぶ時刻がある
+        let both = (0..200).map(|j| m.s0 + (m.e1 - m.s0) * j as f64 / 200.0).any(|tt| {
+            let sucking = b.start[0].iter().any(|s| tt > *s && tt < s + p.fade);
+            let coming = b.start[0].iter().any(|s| tt > s + m.lag - p.fade && tt < s + m.lag);
+            sucking && coming
+        });
+        assert!(both);
+        // 穴: S0〜E1 は開いたまま・道筋は両端で 2 つの場所・横へ止まらず進む・うねりで縦に外れる・角度は途切れない
+        let mut last_x = f64::MIN;
+        let mut off = 0.0f64;
+        for j in 0..=100 {
+            let tt = m.s0 + (m.e1 - m.s0) * j as f64 / 100.0;
+            let st = b.state(tt);
+            assert!((b.radius_at(&st) - b.r0).abs() < 1e-9);
+            assert!(st.c.0 >= last_x - 1e-9);
+            last_x = st.c.0;
+            off = off.max((st.c.1 - 20.0).abs());
+            let (r0, r1) = (b.state(tt - 1e-6).rot, b.state(tt + 1e-6).rot);
+            assert!((r0 - r1).abs() < 1e-4);
+        }
+        let near = |a: (f64, f64), c: (f64, f64)| (a.0 - c.0).hypot(a.1 - c.1) < 1e-9;
+        assert!(near(b.path(0.0), g1) && near(b.path(1.0), g2) && off > 1.0);
+        // 黒い筋: 通った後の道が暗くなる（筋なしと比べる）
+        let mut ns = defaults();
+        ns.force("streak", "0").unwrap();
+        let nb = BlackHole::with_move("blackhole-move", &t, &shapes, &photo, [200.0, 200.0, 200.0], scr, g1, None, &o, Params::from(&ns));
+        let sb = BlackHole::with_move("blackhole-move", &t, &shapes, &photo, [200.0, 200.0, 200.0], scr, g1, None, &o, p.clone());
+        let tt = 12.0;
+        let c = sb.path(smooth((tt - 1.5 - m.s0) / (m.e1 - m.s0)));
+        let px = ((c.1.round() as usize + scr.oy) * scr.fw + c.0.round() as usize + scr.ox) * 3;
+        let (fs, fnn) = (frame(&sb, tt), frame(&nb, tt));
+        assert!(fs[px] < fnn[px]);
     }
 
     #[test]

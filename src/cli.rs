@@ -1041,7 +1041,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             return Err(format!("{k} は --effect-type blackhole-away・blackhole-build・blackhole-move と一緒に使います"));
         }
         if name != "blackhole-move"
-            && let Some(k) = ["move", "move-spin"].iter().find(|k| o.hole_set.is_given(k))
+            && let Some(k) = ["move", "move-spin", "flow", "lag", "path", "snake-amp", "snake-waves", "streak", "streak-width", "streak-life", "streak-color"].iter().find(|k| o.hole_set.is_given(k))
         {
             return Err(format!("--effect-hole-{k} は --effect-type blackhole-move と一緒に使います"));
         }
@@ -1052,6 +1052,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             let len = effect::Opts { len: o.effect_len.unwrap_or(effect::hole::default_len(name)), ..effect::Opts::default() }.frames().1;
             let hp = effect::HoleParams::from(&o.hole_set);
             if name == "blackhole-move" { hp.check_move(len)? } else { hp.check(len)? }
+        }
+        if name == "blackhole-move" && o.hole_set.str("flow") == "sequential" && o.hole_set.is_given("lag") {
+            return Err("--effect-hole-lag は --effect-hole-flow overlap（既定）のときに使います".into());
         }
         if name == "blackhole-move" && o.effect_ats.len() > 2 {
             return Err("blackhole-move の --effect-at は 2 回まで（吸い込む穴・組み上げる穴）です".into());
@@ -4009,6 +4012,7 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
                 (o.effect_dim.is_some(), "--effect-dim"),
                 (mvg && o.hole_set.is_given("close"), "--effect-hole-close"),
                 (mvg && o.hole_set.is_given("hold"), "--effect-hole-hold"),
+                (mvg && o.hole_set.str("flow") == "overlap" && o.hole_set.is_given("move"), "--effect-hole-move（overlap では穴がずっと動く。sequential で使う）"),
             ] {
                 if given {
                     unused.push(n);
@@ -5110,7 +5114,14 @@ mod tests {
         assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-at 10,20 --effect-at 50,20 --effect-at 5,5").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-away --effect-at 10,20 --effect-at 50,20").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-away --effect-hole-move 3").is_err());
-        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-len 10").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-len 11").is_err());
+        // 重ねる流れ（GDR-ANIM-044）: 既定は 11.5 秒から・lag は overlap だけ・うねりと筋は blackhole-move だけ
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-len 12").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-hole-lag 6 --effect-hole-snake-amp 0.2 --effect-hole-streak 0.8").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-hole-lag 4").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-hole-flow sequential --effect-hole-lag 6").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-away --effect-hole-streak 0.5").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-hole-flow sequential --effect-len 14").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type tornado --effect-at 30,40").is_ok());
         assert!(args("a b.svg --effect e.mp4 --effect-type sakura --effect-at 30,40").unwrap_err().contains("--effect-at"));
         assert!(args("a b.svg --effect e.mp4 --effect-type tornado-build --effect-at 30").is_err());
