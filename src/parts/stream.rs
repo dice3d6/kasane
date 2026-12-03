@@ -227,8 +227,10 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
         .collect();
     // 列の見た目: 数字の text は列の色（印は印の色）でまっすぐ、part とほかの図形は部品の色と向きのまま（数字の印は印の色）
     let part = dg.is_none() || s.str("look") == "part";
-    let tick_col = |i: usize| if dg.is_some() && marked(i) { col_m } else if part { inp.shapes[i].color } else { col_t };
-    let tick_ang = |i: usize| if part { unit[i].2 } else { 0.0 };
+    // 字でない図形（文の順を図形で補ったもの。GDR-FIT-021）はいつも part
+    let part_i = |i: usize| part || !matches!(inp.shapes[i].e, Geom::Digit { .. });
+    let tick_col = |i: usize| if dg.is_some() && marked(i) { col_m } else if part_i(i) { inp.shapes[i].color } else { col_t };
+    let tick_ang = |i: usize| if part_i(i) { unit[i].2 } else { 0.0 };
     let landed = |i: usize| place(i, dest[i].0, dest[i].1, dest[i].2, dest[i].3);
     let al = inp.alpha;
     // 写真（絵の場所の大きさ）

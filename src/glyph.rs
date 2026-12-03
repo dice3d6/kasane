@@ -24,8 +24,11 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "message", ty: Ty::Text(""), help: "0/1 の並びに埋める文（UTF-8 のビット。GDR-IO-025）" },
     Spec { name: "message-file", ty: Ty::Text(""), help: "埋める文のファイル（UTF-8。時刻付きの歌詞 LRC なら動画のその時刻の行）" },
     Spec { name: "chars", ty: Ty::Text(""), help: "数字の代わりに置く字（1〜64 字。--digit-grid と一緒なら文字の格子で、半角・全角の空白は何も置かない候補。格子でなければ字を探して置く文字の図形で、空白は置かない。GDR-FIT-019・GDR-FIT-020）" },
-    Spec { name: "order-text", ty: Ty::Text(""), help: "この文の字の順に置く（文の順。使い切ったら頭から。字の組は文から取る・255 種まで。空白・改行と置けない字は飛ばす。GDR-FIT-020）" },
-    Spec { name: "order-file", ty: Ty::Text(""), help: "文の順の文のファイル（UTF-8。時刻付きの歌詞 LRC なら時刻の印を外して時刻の順に）" },
+    Spec { name: "order-text", ty: Ty::Text(""), help: "この文の字の順に置く（文の順。字の組は文から取る。空白・改行と置けない字は飛ばす。256 種目の字の手前で切る。足りなければ --digit-order-fill。GDR-FIT-020・GDR-FIT-021）" },
+    Spec { name: "order-file", ty: Ty::Text(""), help: "文の順の文のファイル（どの形式でも。読み方は --digit-order-read。要る字の数まで読んで切る）" },
+    Spec { name: "order-file-as", ty: Ty::Choice(&["text", "lossy", "bytes", "hex"], "text"), help: "--digit-order-file の読み方（text UTF-8 の文として丸ごと（時刻付きの歌詞 LRC なら時刻の印を外して時刻の順に）・lossy UTF-8 で読めないバイトは飛ばす・bytes 1 バイトを 1 字（Windows-1252）・hex 1 バイトを 16 進の 2 字。lossy・bytes・hex は置ける字が図形の数に届くまで読む。GDR-FIT-021）" },
+    Spec { name: "order-file-max", ty: Ty::Num(1.0, 4096.0, 16.0), help: "--digit-order-file を読む上限（MiB。lossy・bytes・hex はここで止め、text は超えたら誤り）" },
+    Spec { name: "order-fill", ty: Ty::Text("ellipse"), help: "文の順の文が図形の数より短いとき、残りを補う図形（--shape と同じ書き方: ellipse・triangle・rect・mix。カンマで並べると図形ごとに乱数で選ぶ。repeat なら文を頭から繰り返す。GDR-FIT-021）" },
     Spec { name: "text", ty: Ty::Text(""), help: "数字の格子の字を行ごとのテキストに書き出すファイル（--video は最後のコマ。GDR-IO-026・GDR-IO-027）" },
     Spec { name: "message-offset", ty: Ty::Num(-600.0, 600.0, 0.0), help: "時刻付きの文を動画に合わせるずれ（秒。正の値で早く出る）" },
 ];
@@ -63,6 +66,102 @@ pub fn text_chars(text: &str) -> Vec<char> {
         }
     }
     v
+}
+
+/// Windows-1252 の 0x80〜0x9F（決まっていない 0x81・0x8D・0x8F・0x90・0x9D は None。GDR-FIT-021）
+const CP1252: [Option<char>; 32] = [
+    Some('€'), None, Some('‚'), Some('ƒ'), Some('„'), Some('…'), Some('†'), Some('‡'), Some('ˆ'), Some('‰'), Some('Š'), Some('‹'), Some('Œ'), None, Some('Ž'), None,
+    None, Some('‘'), Some('’'), Some('“'), Some('”'), Some('•'), Some('–'), Some('—'), Some('˜'), Some('™'), Some('š'), Some('›'), Some('œ'), None, Some('ž'), Some('Ÿ'),
+];
+
+/// 1 バイトを Windows-1252 の字に（決まっていないバイトは None）
+pub fn cp1252(b: u8) -> Option<char> {
+    match b {
+        0x80..=0x9F => CP1252[(b - 0x80) as usize],
+        _ => Some(char::from(b)),
+    }
+}
+
+/// 文の順のファイルの読み手（GDR-FIT-021）: lossy・bytes・hex を少しずつ字にする。かたまりの大きさによらず同じ字の列になる
+pub struct FileText {
+    mode: String,
+    pend: Vec<u8>,
+    bom: bool,
+    /// 読んだ字の列
+    pub text: String,
+    /// 読んだバイトの数
+    pub bytes: usize,
+    /// ファイルの終わりまで読んだか
+    pub eof: bool,
+}
+
+impl FileText {
+    pub fn new(mode: &str) -> FileText {
+        FileText { mode: mode.to_string(), pend: Vec::new(), bom: mode == "lossy", text: String::new(), bytes: 0, eof: false }
+    }
+
+    /// かたまり b を字にする（last ならファイルの終わり）
+    pub fn push(&mut self, b: &[u8], last: bool) {
+        self.bytes += b.len();
+        match self.mode.as_str() {
+            "bytes" => self.text.extend(b.iter().filter_map(|&x| cp1252(x))),
+            "hex" => {
+                for &x in b {
+                    write!(self.text, "{x:02X}").unwrap();
+                }
+            }
+            _ => {
+                self.pend.extend_from_slice(b);
+                let mut i = 0;
+                while i < self.pend.len() {
+                    match std::str::from_utf8(&self.pend[i..]) {
+                        Ok(s) => {
+                            self.text.push_str(s);
+                            i = self.pend.len();
+                        }
+                        Err(e) => {
+                            let v = e.valid_up_to();
+                            self.text.push_str(std::str::from_utf8(&self.pend[i..i + v]).unwrap());
+                            i += v;
+                            match e.error_len() {
+                                // 読めないバイトは飛ばす
+                                Some(bad) => i += bad,
+                                // 字の途中で切れている: 次のかたまりへ持ち越す（終わりなら捨てる）
+                                None if last => i = self.pend.len(),
+                                None => break,
+                            }
+                        }
+                    }
+                }
+                self.pend.drain(..i);
+                // 頭の BOM は落とす（字が出てから 1 回だけ見る）
+                if self.bom && !self.text.is_empty() {
+                    if let Some(t) = self.text.strip_prefix('\u{feff}') {
+                        self.text = t.to_string();
+                    }
+                    self.bom = false;
+                }
+            }
+        }
+        self.eof |= last;
+    }
+}
+
+/// 文の順のファイルを lossy・bytes・hex で、置く字（空白・改行・制御文字でない字）が want 字に届くか、max バイトか、終わりまで読む（GDR-FIT-021）
+pub fn read_text_file(path: &str, mode: &str, want: usize, max: usize, chunk: usize) -> Result<FileText, String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut ft = FileText::new(mode);
+    let mut buf = vec![0u8; chunk.max(1)];
+    let mut count = 0usize;
+    while count < want && ft.bytes < max && !ft.eof {
+        let room = (max - ft.bytes).min(buf.len());
+        let k = f.read(&mut buf[..room]).map_err(|e| format!("{path}: {e}"))?;
+        let start = ft.text.len();
+        ft.push(&buf[..k], k == 0);
+        count += ft.text[start..].chars().filter(|&c| !c.is_whitespace() && !c.is_control()).count();
+    }
+    Ok(ft)
 }
 
 /// 時刻付きの歌詞の行の中の時刻（`<分:秒.xx>`）を外す（文の順。GDR-FIT-020）
@@ -142,6 +241,17 @@ pub struct Glyphs {
     pub wide: bool,
 }
 
+/// 文の順の字形と並び（GDR-FIT-020・GDR-FIT-021）
+pub struct TextOrder {
+    pub glyphs: Glyphs,
+    /// 文の字の並び（字の番号）
+    pub seq: Vec<u8>,
+    /// 置けない字と出た数
+    pub skipped: Vec<(char, usize)>,
+    /// 字の種類が 255 を超えて文を切ったか
+    pub cut: bool,
+}
+
 /// Swift の層の列（F の行の上の高さと下の深さ・字の列）
 type RawText = (Option<(f64, f64)>, Vec<RawGlyph>);
 
@@ -173,7 +283,7 @@ impl Glyphs {
 
     /// 文の順（GDR-FIT-020）: 文の字の組の字形と、文の字の並び（字の番号）。空白・改行・制御文字は黙って飛ばし、
     /// 置けない字（フォントに字形がない・輪郭がない・送り幅が 0）は飛ばして（字, 出た数）で返す。置ける字がなければ・255 種を超えれば誤り
-    pub fn load_text(font: &str, curve: usize, text: &str) -> Result<(Glyphs, Vec<u8>, Vec<(char, usize)>), String> {
+    pub fn load_text(font: &str, curve: usize, text: &str) -> Result<TextOrder, String> {
         let uniq = text_chars(text);
         if uniq.is_empty() {
             return Err("文の順の文に置く字がありません（空白と改行だけ）".into());
@@ -184,7 +294,7 @@ impl Glyphs {
     }
 
     /// load_text の読み方（Swift の層の列 out は字の組 uniq の順）
-    pub fn parse_text(out: &str, font: &str, curve: usize, text: &str, uniq: &[char]) -> Result<(Glyphs, Vec<u8>, Vec<(char, usize)>), String> {
+    pub fn parse_text(out: &str, font: &str, curve: usize, text: &str, uniq: &[char]) -> Result<TextOrder, String> {
         let n = curve.max(1);
         let (frame, raw) = Glyphs::read_raw(out, n)?;
         if raw.len() != uniq.len() {
@@ -203,14 +313,19 @@ impl Glyphs {
         if kc.is_empty() {
             return Err(format!("文の順の文に、フォント {font} で置ける字がありません"));
         }
-        if kc.len() > 255 {
-            return Err(format!("文の順の文の字は {} 種です（255 種まで。文を分けてください）", kc.len()));
-        }
+        // 255 種を超えたら、256 種目の字が初めて出た所で文を切る（GDR-FIT-021。字の組は初めて出た順なので、その手前の字は 255 種に入る）
+        let cut = kc.get(255).copied();
+        kc.truncate(255);
+        kr.truncate(255);
+        let text = match cut {
+            Some(c) => &text[..text.find(c).unwrap_or(text.len())],
+            None => text,
+        };
         let g = Glyphs::from_raw(frame, kr, font, n, &kc, false)?;
         let idx: std::collections::HashMap<char, u8> = kc.iter().enumerate().map(|(i, &c)| (c, i as u8)).collect();
         let seq: Vec<u8> = text.chars().filter_map(|c| idx.get(&c).copied()).collect();
-        let skipped = bad.iter().map(|&b| (b, text.chars().filter(|&c| c == b).count())).collect();
-        Ok((g, seq, skipped))
+        let skipped = bad.iter().map(|&b| (b, text.chars().filter(|&c| c == b).count())).filter(|x| x.1 > 0).collect();
+        Ok(TextOrder { glyphs: g, seq, skipped, cut: cut.is_some() })
     }
 
     /// Swift の層の列を字ごとに読む（曲線は n 等分の折れ線。F の行の上の高さと下の深さも返す）
@@ -485,6 +600,8 @@ pub struct Digits {
     pub lyrics: Option<crate::bits::Lyrics>,
     /// 文の順の文の字の数（文の順でなければ 0。GDR-FIT-020）
     pub text_len: usize,
+    /// 並びを置き終えたら埋める図形の種類（None なら並びを繰り返す。GDR-FIT-021）
+    pub fill: Option<crate::geom::Kinds>,
 }
 
 impl Digits {
@@ -497,7 +614,7 @@ impl Digits {
             s if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => s.bytes().map(|b| b - b'0').collect(),
             s => return Err(format!("--digit-order は free・pi・数字の列（0〜9）です: {s}")),
         };
-        Ok(Digits { glyphs, seq, pi: order == "pi", set: (0..10).collect(), msg_bytes: 0, lyrics: None, text_len: 0 })
+        Ok(Digits { glyphs, seq, pi: order == "pi", set: (0..10).collect(), msg_bytes: 0, lyrics: None, text_len: 0, fill: None })
     }
 
     /// 置いてよい数字を絞る（GDR-FIT-018）。並びの縛りの字はすべてこの中に、円周率は 10 字全部のときだけ
@@ -521,9 +638,14 @@ impl Digits {
         self.set[k]
     }
 
-    /// 置いた数 placed の次に置く数字（free なら None）
-    pub fn next(&self, placed: usize) -> Option<u8> {
-        (!self.seq.is_empty()).then(|| self.seq[placed % self.seq.len()])
+    /// 置いた数 placed の次の縛り: 並びがなければ Free・並びの中なら Glyph・埋める種類があり並びを置き終えたら Kind（GDR-FIT-021）
+    pub fn fixed(&self, placed: usize) -> crate::fit::Fixed {
+        use crate::fit::Fixed;
+        match (self.seq.is_empty(), self.fill) {
+            (true, _) => Fixed::Free,
+            (false, Some(k)) if placed >= self.seq.len() => Fixed::Fill(k),
+            _ => Fixed::Glyph(self.seq[placed % self.seq.len()]),
+        }
     }
 }
 
@@ -791,11 +913,26 @@ mod tests {
         let sq = "M 0 0\nL 500 0\nL 500 500\nZ\n";
         // 「が」は字形あり・「😀」はフォントにない・「ん」は送り幅 0
         let out = format!("F 800 200\nG が\nA 1000\n{sq}G 😀\nG ん\nA 0\n{sq}");
-        let (g, seq, skipped) = Glyphs::parse_text(&out, "F", 1, "が😀ん が", &['が', '😀', 'ん']).unwrap();
+        let TextOrder { glyphs: g, seq, skipped, cut } = Glyphs::parse_text(&out, "F", 1, "が😀ん が", &['が', '😀', 'ん']).unwrap();
+        assert!(!cut);
         assert_eq!(g.chars, vec!['が']);
         assert_eq!(seq, vec![0, 0]);
         assert_eq!(skipped, vec![('😀', 1), ('ん', 1)]);
-        assert!(Glyphs::parse_text("F 800 200\nG 😀\n", "F", 1, "😀", &['😀']).unwrap_err().contains("置ける字がありません"));
+        assert!(Glyphs::parse_text("F 800 200\nG 😀\n", "F", 1, "😀", &['😀']).err().unwrap().contains("置ける字がありません"));
+        // 256 種目の字が初めて出た所で切る
+        let chars: Vec<char> = (0..260u32).map(|i| char::from_u32(0x4E00 + i).unwrap()).collect();
+        let text: String = chars.iter().chain(chars.iter()).collect();
+        let out256: String = std::iter::once("F 800 200\n".to_string()).chain(chars.iter().map(|c| format!("G {c}\nA 1000\n{sq}"))).collect();
+        let t = Glyphs::parse_text(&out256, "F", 1, &text, &chars).unwrap();
+        assert!(t.cut && t.glyphs.chars.len() == 255 && t.seq.len() == 255);
+        // 文の字を置き終えたら、埋める種類（並びの縛りの後）
+        let mut d = Digits::new(g.clone(), "free", 5).unwrap();
+        d.seq = vec![0, 0];
+        assert_eq!(d.fixed(1), crate::fit::Fixed::Glyph(0));
+        assert_eq!(d.fixed(2), crate::fit::Fixed::Glyph(0));
+        let k = crate::geom::Kinds::parse("ellipse,rect").unwrap();
+        d.fill = Some(k);
+        assert_eq!(d.fixed(2), crate::fit::Fixed::Fill(k));
         // 乱数の並びは種で決まる
         let mut d = Digits::new(g.clone(), "random", 5).unwrap().with_set(vec![0]).unwrap();
         d.randomize(5, 1);
@@ -809,6 +946,45 @@ mod tests {
         b.randomize(50, 8);
         assert_ne!(a.seq, b.seq);
         assert!(a.seq.contains(&0) && a.seq.contains(&1));
+    }
+
+    /// ファイルの読み方（GDR-FIT-021）: かたまりの大きさによらない・Windows-1252・hex・止める所
+    #[test]
+    fn reads_file_text() {
+        // lossy: 多バイトの字が境目にまたがる・壊れたバイト・頭の BOM・終わりが字の途中
+        let data: Vec<u8> = [&b"\xEF\xBB\xBF"[..], "がん".as_bytes(), b"\xFF\xC3", "ばれ!".as_bytes(), &"あ".as_bytes()[..2]].concat();
+        let run = |mode: &str, chunk: usize| {
+            let mut ft = FileText::new(mode);
+            for c in data.chunks(chunk) {
+                ft.push(c, false);
+            }
+            ft.push(&[], true);
+            ft.text
+        };
+        for chunk in [1, 2, 3, 4096] {
+            assert_eq!(run("lossy", chunk), "がんばれ!", "{chunk}");
+        }
+        // bytes: Windows-1252（0x89 は ‰・決まっていない 0x81 は飛ばす）。hex: 大文字の 2 字
+        let mut b = FileText::new("bytes");
+        b.push(b"\x89PNG\x81\xE9", true);
+        assert_eq!(b.text, "‰PNGé");
+        let mut h = FileText::new("hex");
+        h.push(b"\x89P", true);
+        assert_eq!(h.text, "8950");
+        // 置く字が届いたら止める・上限で止める
+        let dir = std::env::temp_dir().join(format!("kasane_reads_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.bin");
+        std::fs::write(&f, vec![b'x'; 100_000]).unwrap();
+        let p = f.to_str().unwrap();
+        let ft = read_text_file(p, "bytes", 10, 1 << 20, 4).unwrap();
+        assert!(ft.bytes <= 12 && !ft.eof, "{}", ft.bytes);
+        let ft = read_text_file(p, "hex", 10, 1 << 20, 1).unwrap();
+        assert_eq!(ft.bytes, 5);
+        std::fs::write(&f, vec![0u8; 100_000]).unwrap();
+        let ft = read_text_file(p, "bytes", 10, 4096, 1024).unwrap();
+        assert!(ft.bytes == 4096 && text_chars(&ft.text).is_empty());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

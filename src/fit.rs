@@ -30,6 +30,14 @@ pub fn seed_for(seed: u64, n: u64, s: u64) -> u64 {
     if v == 0 { 1 } else { v }
 }
 
+/// 1 ラウンドに探す図形の縛り（GDR-FIT-016・GDR-FIT-021）: なし・この字（並びの縛り）・この種類（文の順を置き終えて図形で埋める）
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fixed {
+    Free,
+    Glyph(u8),
+    Fill(Kinds),
+}
+
 /// xorshift64。外部の crate を使わないための小さな乱数
 pub struct Rng(u64);
 impl Rng {
@@ -543,11 +551,16 @@ impl Target {
 
     /// 乱択の候補。中心は差の分布から選ぶ（差の合計が 0 なら一様）（GDR-FIT-003）
     /// 種類は、1 つだけなら乱数を引かずに決める（GDR-FIT-006）
-    fn random(&self, r: &mut Rng, max_r: f64, em: &ErrMap, fixed: Option<u8>) -> Geom {
-        let kind = match self.params.kinds.only() {
+    fn random(&self, r: &mut Rng, max_r: f64, em: &ErrMap, fixed: Fixed) -> Geom {
+        // 図形で補う間は、補う種類から（GDR-FIT-021）
+        let kinds = match fixed {
+            Fixed::Fill(k) => k,
+            _ => self.params.kinds,
+        };
+        let kind = match kinds.only() {
             Some(k) => k,
             None => {
-                let ks = self.params.kinds.as_slice();
+                let ks = kinds.as_slice();
                 ks[r.n(ks.len() as u64) as usize]
             }
         };
@@ -569,7 +582,10 @@ impl Target {
                 let s = self.params.digit_min + r.f() * max_r;
                 let a = self.digit_angle(r);
                 let dg = self.digit.as_ref().expect("数字の字形の表がありません");
-                let d = fixed.unwrap_or_else(|| dg.pick(r.n(dg.set.len() as u64) as usize));
+                let d = match fixed {
+                    Fixed::Glyph(d) => d,
+                    _ => dg.pick(r.n(dg.set.len() as u64) as usize),
+                };
                 self.digit_geom(x, y, s, a, d)
             }
         }
@@ -699,7 +715,7 @@ impl Target {
     }
 
     /// 1 回の探索（乱択から山登り）。state は乱数の状態
-    pub fn search(&self, cur: &[f64], em: &ErrMap, state: u64, max_r: f64, tries: usize, fixed: Option<u8>) -> Shape {
+    pub fn search(&self, cur: &[f64], em: &ErrMap, state: u64, max_r: f64, tries: usize, fixed: Fixed) -> Shape {
         let mut r = Rng::new(state);
         let mut best = Shape { e: Geom::Ellipse(Ellipse { x: 0., y: 0., rx: 1., ry: 1., a: 0. }), color: [0.; 3], delta: f64::INFINITY };
         for _ in 0..tries {
@@ -727,10 +743,10 @@ impl Target {
 
     /// 探索の番号の列 ns の候補を、それぞれ K 回の探索から (Δ, s) で選ぶ（GDR-PERF-002）。
     /// M×K 個の探索をスレッドに分ける。結果はスレッドの数によらない
-    fn search_round(&self, cur: &[f64], em: &ErrMap, plan: &Plan, seed: u64, ns: &[usize], fixed: Option<u8>) -> Vec<Option<Shape>> {
+    fn search_round(&self, cur: &[f64], em: &ErrMap, plan: &Plan, seed: u64, ns: &[usize], fixed: Fixed) -> Vec<Option<Shape>> {
         let m = ns.len();
         // 三角形を含むときは後半も今のまま（GDR-FIT-012 の追記: 画質が上がらず、時間が延びる）
-        let late_ok = !self.params.kinds.as_slice().contains(&Kind::Triangle);
+        let late_ok = !self.params.kinds.as_slice().contains(&Kind::Triangle) && !matches!(fixed, Fixed::Fill(k) if k.as_slice().contains(&Kind::Triangle));
         let k = plan.searches.max(1);
         let jobs = m * k;
         let next = AtomicUsize::new(0);
@@ -769,7 +785,7 @@ impl Target {
     #[cfg(test)]
     pub fn search_best(&self, cur: &[f64], plan: &Plan, n: usize) -> Option<Shape> {
         let em = ErrMap::new(self, cur);
-        self.search_round(cur, &em, plan, plan.seed, &[n], None).pop().flatten()
+        self.search_round(cur, &em, plan, plan.seed, &[n], Fixed::Free).pop().flatten()
     }
 
     /// 図形を計画どおり置いていく。M 個ずつのラウンドで同時に探し、外接の箱が重ならないものを置く（GDR-PERF-002）。
@@ -781,13 +797,13 @@ impl Target {
         let mut em = ErrMap::new(self, cur);
         let mut st = Stats::default();
         let npx = self.mask.iter().filter(|m| **m).count() as f64;
-        // 並びの縛り（GDR-FIT-016）: 1 ラウンドに 1 枚だけ探し、置いた数で次の数字を決める
-        let fixed_order = self.digit.as_ref().is_some_and(|g| !g.seq.is_empty());
-        let m = if fixed_order { 1 } else { plan.batch.max(1) };
+        // 並びの縛り（GDR-FIT-016）: 1 ラウンドに 1 枚だけ探し、置いた数で次の数字を決める。
+        // 文の順を置き終えたら、埋める種類で今までどおりの数を探す（GDR-FIT-021）
         let mut n0 = 1;
         while n0 <= plan.shapes {
+            let fixed = self.digit.as_ref().map_or(Fixed::Free, |g| g.fixed(st.placed));
+            let m = if matches!(fixed, Fixed::Glyph(_)) { 1 } else { plan.batch.max(1) };
             let len = m.min(plan.shapes - n0 + 1);
-            let fixed = self.digit.as_ref().and_then(|g| g.next(st.placed));
             let ns: Vec<usize> = (n0..n0 + len).collect();
             let cands = self.search_round(cur, &em, plan, plan.seed, &ns, fixed);
             let mut order: Vec<usize> = (0..len).filter(|&i| cands[i].is_some_and(|c| c.delta < 0.0)).collect();
@@ -1007,7 +1023,7 @@ impl Target {
         st.searched = todo.len();
         let mut em = ErrMap::new(self, cur);
         for ns in todo.chunks(plan.batch.max(1)) {
-            let cands = self.search_round(cur, &em, plan, seed, ns, None);
+            let cands = self.search_round(cur, &em, plan, seed, ns, Fixed::Free);
             let mut order: Vec<usize> = (0..ns.len()).filter(|&i| cands[i].is_some_and(|c| c.delta < 0.0)).collect();
             order.sort_by(|&a, &b| cands[a].unwrap().delta.total_cmp(&cands[b].unwrap().delta).then(a.cmp(&b)));
             let mut boxes: Vec<[f64; 4]> = Vec::new();
@@ -1580,5 +1596,37 @@ mod tests {
         for (i, d) in ds.iter().enumerate() {
             assert_eq!(*d, [3, 1, 4, 1, 5][i % 5]);
         }
+    }
+
+    /// 文の順を置き終えたら図形で補う（GDR-FIT-021）: 並びの字が順に、その後は補う種類だけ。補う間は --batch が効き、スレッドの数によらない
+    #[test]
+    fn fill_after_sequence() {
+        let run = |threads: usize| {
+            let mut t = target(48, 32, |x, y, k| if (x / 6 + y / 6 + k) % 2 == 0 { 230.0 } else { 20.0 }, 0.5);
+            t.params.kinds = Kinds::parse("digit").unwrap();
+            t.params.digit_min = 2.0;
+            let mut d = (*odd_digits("314")).clone();
+            d.fill = Some(Kinds::parse("rect,triangle").unwrap());
+            t.digit = Some(std::sync::Arc::new(d));
+            let mut out = Vec::new();
+            let mut cur = vec![128.0; 48 * 32 * 3];
+            let mut p = plan(30, 4, threads);
+            p.batch = 4;
+            t.run(&mut cur, &p, |_, b, _| {
+                if let Some(b) = b {
+                    out.push(b.e);
+                }
+                Ok(())
+            })
+            .unwrap();
+            out
+        };
+        let a = run(1);
+        assert_eq!(a, run(3));
+        let digits: Vec<u8> = a.iter().filter_map(|e| if let Geom::Digit { d, .. } = e { Some(*d) } else { None }).collect();
+        assert_eq!(digits, vec![3, 1, 4]);
+        assert!(a[..3].iter().all(|e| matches!(e, Geom::Digit { .. })));
+        assert!(a.len() > 10 && a[3..].iter().all(|e| matches!(e, Geom::Rect(_) | Geom::Tri(_))));
+        assert!(a.iter().any(|e| matches!(e, Geom::Rect(_))) && a.iter().any(|e| matches!(e, Geom::Tri(_))));
     }
 }

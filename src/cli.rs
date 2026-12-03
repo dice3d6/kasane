@@ -876,6 +876,17 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         if ot && ds.str("order-text").is_empty() || of && ds.str("order-file").is_empty() {
             return Err("文の順の文が空です".into());
         }
+        for k in ["order-file-as", "order-file-max"] {
+            if ds.is_given(k) && !of {
+                return Err(format!("--digit-{k} は --digit-order-file と一緒に使います"));
+            }
+        }
+        if ds.is_given("order-fill") && ds.str("order-fill") != "repeat" {
+            fill_kinds(ds.str("order-fill"))?;
+        }
+        if ds.is_given("order-fill") && !(ot || of) {
+            return Err("--digit-order-fill は文の順（--digit-order-text・--digit-order-file）と一緒に使います".into());
+        }
         if ot || of {
             let by = o.style.map_or(String::new(), |st| format!("（作風 {} が決めています）", st.name));
             for k in ["order", "set", "chars", "message", "message-file", "message-offset"] {
@@ -1604,7 +1615,7 @@ struct Drawn {
     shapes: String,
     count: usize,
     /// 種類ごとに置いた数（楕円・三角形・長方形）
-    by_kind: [usize; 3],
+    by_kind: [usize; 4],
     discarded: usize,
     rmse: f64,
     /// 動画の結果（--movie のとき）
@@ -1941,24 +1952,20 @@ fn run(o: &Opt) -> Result<(), String> {
         let chars = (!ds.str("chars").is_empty()).then(|| glyph::parse_chars(ds.str("chars"))).transpose()?;
         let curve = ds.num("curve").round() as usize;
         // 文の順（GDR-FIT-020）: 字の組と並びは文から
-        let otext = order_text(o)?;
+        let text_order = ds.is_given("order-text") || ds.is_given("order-file");
         let mut oseq = None;
-        let g = match (&otext, &chars) {
-            (Some(t), _) => {
-                let (g, seq, skipped) = glyph::Glyphs::load_text(ds.str("font"), curve, t)?;
-                if !skipped.is_empty() {
-                    let list: Vec<String> = skipped.iter().map(|(c, k)| format!("「{c}」{k}")).collect();
-                    say!("フォント {} で置けない字 {} 種（{}）は飛ばします", ds.str("font"), skipped.len(), list.join("・"));
-                }
-                oseq = Some(seq);
-                g
+        let g = match (text_order, &chars) {
+            (true, _) => {
+                let to = order_glyphs(o, (o.shapes * lv.num / lv.den).max(1), curve)?;
+                oseq = Some(to.seq);
+                to.glyphs
             }
-            (None, Some(c)) => glyph::Glyphs::load_chars(ds.str("font"), curve, c, ds.num("grid") > 0.0)?,
-            (None, None) => glyph::Glyphs::load(ds.str("font"), curve)?,
+            (false, Some(c)) => glyph::Glyphs::load_chars(ds.str("font"), curve, c, ds.num("grid") > 0.0)?,
+            (false, None) => glyph::Glyphs::load(ds.str("font"), curve)?,
         };
         // 格子でない文字の図形は空白を置かない
         let set: Vec<u8> = match &chars {
-            _ if otext.is_some() => (0..g.g.len() as u8).collect(),
+            _ if text_order => (0..g.g.len() as u8).collect(),
             Some(c) if ds.num("grid") == 0.0 => (0..g.g.len() as u8).filter(|&i| !glyph::is_space(c[i as usize])).collect(),
             Some(_) => (0..g.g.len() as u8).collect(),
             None => glyph::parse_set(ds.str("set"))?,
@@ -1988,10 +1995,15 @@ fn run(o: &Opt) -> Result<(), String> {
         }
         if let Some(seq) = oseq {
             let len = seq.len();
-            if len > n {
-                say!("文の順の文 {len} 字のうち、図形の数の {n} 字まで置きます");
-            } else {
+            let fill = ds.str("order-fill");
+            if len >= n {
+                say!("文の順の文の頭から、図形の数の {n} 字を置きます");
+            } else if fill == "repeat" {
                 say!("文の順の文 {len} 字を {:.1} 回くり返して置きます", n as f64 / len as f64);
+            } else {
+                let k = fill_kinds(fill)?;
+                dg.fill = Some(k);
+                say!("文の順の文 {len} 字を置いた後、残りの {} 枚は {} で補います", n - len, k.label());
             }
             dg.text_len = len;
             dg.seq = seq;
@@ -2010,14 +2022,22 @@ fn run(o: &Opt) -> Result<(), String> {
     } else {
         None
     };
-    let batch = if digit.as_ref().is_some_and(|d| !d.seq.is_empty()) {
-        if batch > 1 {
-            let ord = if digit.as_ref().is_some_and(|d| d.text_len > 0) { "text（文の順）" } else { o.digit_set.str("order") };
-            say!("--digit-order {ord} なので、1 ラウンドに 1 枚だけ探します（--batch 1）");
+    // 並びの縛りがあれば 1 ラウンドに 1 枚。図形で補うときは、文の字の間だけ 1 枚ずつ（GDR-FIT-021）
+    let batch = match digit.as_deref() {
+        Some(d) if !d.seq.is_empty() && d.fill.is_some() => {
+            if batch > 1 {
+                say!("文の順の字の間は 1 ラウンドに 1 枚ずつ、補う図形は {batch} 枚ずつ探します");
+            }
+            batch
         }
-        1
-    } else {
-        batch
+        Some(d) if !d.seq.is_empty() => {
+            if batch > 1 {
+                let ord = if d.text_len > 0 { "text（文の順）" } else { o.digit_set.str("order") };
+                say!("--digit-order {ord} なので、1 ラウンドに 1 枚だけ探します（--batch 1）");
+            }
+            1
+        }
+        _ => batch,
     };
     let cm = Common { o, size, batch, searches, digit };
     let scale = |n: usize| (n * lv.num / lv.den).max(1);
@@ -2057,7 +2077,9 @@ fn run(o: &Opt) -> Result<(), String> {
         let ly = Layer { n: scale(ly.n), ..ly.clone() };
         let d = draw(&cm, &work, &ly, started)?;
         let label = if d.name.is_empty() { String::new() } else { format!("層 {}: ", d.name) };
-        let mix = if ly.kinds.only().is_some() {
+        let mix = if cm.digit.as_ref().is_some_and(|d| d.fill.is_some()) {
+            format!("。字 {}・楕円 {}・三角形 {}・長方形 {}", d.by_kind[3], d.by_kind[0], d.by_kind[1], d.by_kind[2])
+        } else if ly.kinds.only().is_some() {
             String::new()
         } else {
             format!("。楕円 {}・三角形 {}・長方形 {}", d.by_kind[0], d.by_kind[1], d.by_kind[2])
@@ -2312,7 +2334,7 @@ fn run_grain(cm: &Common, work: &Work, mp4: &str, n: usize) -> Result<(), String
     }
     // SVG: 最後のコマの図形
     let ly = Layer { name: String::new(), n, region: None, holes: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: o.kinds, colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
-    let mut d = Drawn { name: String::new(), depth: 0.0, avg, clip: String::new(), shapes: String::new(), count: follow.list.len(), by_kind: [0; 3], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: String::new(), canvas: None, placed: Vec::new() };
+    let mut d = Drawn { name: String::new(), depth: 0.0, avg, clip: String::new(), shapes: String::new(), count: follow.list.len(), by_kind: [0; 4], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: String::new(), canvas: None, placed: Vec::new() };
     let id = cm.digit.as_ref().map_or("kd", |dg| dg.glyphs.id());
     for k in &follow.list {
         d.shapes.push_str(&shape_svg_id(&k.s, id));
@@ -2452,26 +2474,85 @@ fn message(o: &Opt) -> Result<Option<Msg>, String> {
     }))
 }
 
-/// 文の順の文（GDR-FIT-020）: --digit-order-text はそのまま、--digit-order-file は UTF-8 で読み、時刻付きの歌詞なら時刻の順の行をつなぐ。行の中の時刻は外す
-fn order_text(o: &Opt) -> Result<Option<String>, String> {
+/// 文の順（GDR-FIT-020・GDR-FIT-021）の字形と並び。--digit-order-text はそのまま。--digit-order-file は --digit-order-file-as の読み方で:
+/// text は丸ごと読み（上限を超えたら誤り）、時刻付きの歌詞なら時刻の順の行をつなぎ、行の中の時刻を外す。
+/// lossy・bytes・hex は置ける字が n に届くまで少しずつ読み、置けない字で足りなければ読み足す（ファイルの終わり・上限・256 種目まで）。並びは n 字で切る
+/// --digit-order-fill の補う種類（--shape と同じ書き方。数字は誤り。GDR-FIT-021）
+fn fill_kinds(s: &str) -> Result<Kinds, String> {
+    let k = Kinds::parse(s).map_err(|e| format!("--digit-order-fill: {e}"))?;
+    if k.as_slice().contains(&Kind::Digit) {
+        return Err("--digit-order-fill は ellipse・triangle・rect・mix（カンマで並べる）か repeat です（digit は使えません）".into());
+    }
+    Ok(k)
+}
+
+fn order_glyphs(o: &Opt, n: usize, curve: usize) -> Result<glyph::TextOrder, String> {
     let ds = &o.digit_set;
-    if ds.is_given("order-text") {
-        return Ok(Some(ds.str("order-text").to_string()));
-    }
-    if !ds.is_given("order-file") {
-        return Ok(None);
-    }
-    let t = crate::bits::read_file(ds.str("order-file")).map_err(|e| if e.contains("埋める文が空") { "文の順の文が空です".into() } else { e })?;
-    let t = match crate::bits::Lyrics::parse(&t) {
-        Some(l) => {
-            if l.skipped > 0 {
-                say!("歌詞の時刻の印のない行 {} 行は読みません", l.skipped);
+    let font = ds.str("font");
+    let mut to = if ds.is_given("order-text") {
+        glyph::Glyphs::load_text(font, curve, ds.str("order-text"))?
+    } else {
+        let path = ds.str("order-file");
+        let mode = ds.str("order-file-as");
+        let mib = ds.num("order-file-max");
+        let max = (mib * 1048576.0) as usize;
+        if mode == "text" {
+            let len = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?.len();
+            if len as f64 > max as f64 {
+                return Err(format!("{path} は {mib} MiB を超えます（--digit-order-file-max で上限を上げるか、--digit-order-file-as lossy なら頭から要る分だけ読みます）"));
             }
-            l.all()
+            let b = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+            let t = String::from_utf8(b).map_err(|_| format!("{path} は UTF-8 として読めません（--digit-order-file-as lossy・bytes・hex なら読めます）"))?;
+            let t = t.strip_prefix('\u{feff}').unwrap_or(&t).replace("\r\n", "\n").replace('\r', "\n");
+            let t = match crate::bits::Lyrics::parse(&t) {
+                Some(l) => {
+                    if l.skipped > 0 {
+                        say!("歌詞の時刻の印のない行 {} 行は読みません", l.skipped);
+                    }
+                    l.all()
+                }
+                None => t,
+            };
+            let t = glyph::strip_inline_times(&t);
+            if glyph::text_chars(&t).is_empty() {
+                return Err("文の順の文が空です（置く字がありません）".into());
+            }
+            glyph::Glyphs::load_text(font, curve, &t)?
+        } else {
+            let mut want = n;
+            loop {
+                let ft = glyph::read_text_file(path, mode, want, max, 1 << 16)?;
+                let stop = ft.eof || ft.bytes >= max;
+                if glyph::text_chars(&ft.text).is_empty() {
+                    if stop {
+                        return Err(format!("{path} に置く字がありません（--digit-order-file-as {mode}）"));
+                    }
+                    want = want.saturating_mul(2);
+                    continue;
+                }
+                let to = glyph::Glyphs::load_text(font, curve, &ft.text)?;
+                if to.seq.len() >= n || stop || to.cut {
+                    if ft.bytes >= max && !ft.eof && to.seq.len() < n {
+                        say!("{path} は読む上限 {mib} MiB で止めました（置ける字 {}）", to.seq.len());
+                    } else if !ft.eof {
+                        say!("{path} は頭から {} バイトだけ読みました", ft.bytes);
+                    }
+                    break to;
+                }
+                want += (n - to.seq.len()) * 2;
+            }
         }
-        None => t,
     };
-    Ok(Some(glyph::strip_inline_times(&t)))
+    if to.cut {
+        say!("文の順の文の字が 255 種を超えたので、256 種目の字の手前で切ります（{} 字）", to.seq.len());
+    }
+    if !to.skipped.is_empty() {
+        let list: Vec<String> = to.skipped.iter().take(10).map(|(c, k)| format!("「{c}」{k}")).collect();
+        let more = if to.skipped.len() > 10 { "・ほか" } else { "" };
+        say!("フォント {font} で置けない字 {} 種（{}{more}）は飛ばします", to.skipped.len(), list.join("・"));
+    }
+    to.seq.truncate(n);
+    Ok(to)
 }
 
 /// 見える字のマス（GDR-IO-026）: 空白でなく、SVG に書く色が地の色と違う
@@ -2638,7 +2719,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         }
     }
     let plan = Plan { shapes: ly.n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
-    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, by_kind: [0; 3], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette, canvas: None, placed: Vec::new() };
+    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, clip, shapes: String::new(), count: 0, by_kind: [0; 4], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette, canvas: None, placed: Vec::new() };
     let every = o.every.unwrap_or(ly.n).max(1);
     // 動画の画面（GDR-IO-006）
     let screen = movie::Screen::new(w, h, o.aspect);
@@ -2717,8 +2798,8 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
                 Kind::Ellipse => 0,
                 Kind::Triangle => 1,
                 Kind::Rect => 2,
-                // 数字はほかの種類と並べないので、内訳は出さない（GDR-FIT-016）
-                Kind::Digit => 0,
+                // 数字はほかの種類と並べない（GDR-FIT-016）。図形で補うときだけ内訳を出す（GDR-FIT-021）
+                Kind::Digit => 3,
             }] += 1;
         }
         if o.every.is_some() && n % every == 0 && n != ly.n {
@@ -3472,7 +3553,11 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
                         let ord = if dg.text_len > 0 { "text" } else { ds.str("order") };
                         write!(m, " digit-order={ord} digit-font={} digit-min={} digit-curve={} digit-tilt={} digit-chars={}", ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), ds.num("tilt"), glyph::chars_label(&dg.glyphs.chars)).unwrap();
                         if dg.text_len > 0 {
-                            write!(m, " digit-order-text={}chars", dg.text_len).unwrap();
+                            let fill = if ds.str("order-fill") == "repeat" { "repeat".to_string() } else { fill_kinds(ds.str("order-fill")).map(|k| k.label()).unwrap_or_default() };
+                            write!(m, " digit-order-text={}chars digit-order-fill={fill}", dg.text_len).unwrap();
+                            if ds.is_given("order-file") {
+                                write!(m, " digit-order-file-as={}", ds.str("order-file-as")).unwrap();
+                            }
                         }
                     }
                     _ => write!(m, " digit-order={} digit-font={} digit-min={} digit-curve={} digit-tilt={} digit-set={}", ds.str("order"), ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), ds.num("tilt"), ds.str("set")).unwrap(),
@@ -3709,6 +3794,16 @@ mod tests {
         err("a.png b.svg --shape digit --digit-order-text がんばれ -n 1500 --parts p.mp4 --parts-hype --parts-hype-meter-digits on", "文の順");
         err("a.png b.svg --shape digit --digit-chars ab -n 1500 --parts p.mp4 --parts-hype --parts-hype-meter-digits on", "文字の図形");
         err("a.mp4 b.svg --video c.mp4 --shape digit --digit-order-text がんばれ", "文の順");
+        // 読み方・補う図形（GDR-FIT-021）
+        assert!(args("a.png b.svg --shape digit --digit-order-file x.bin --digit-order-file-as bytes --digit-order-file-max 4").is_ok());
+        assert!(args("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-fill ellipse,rect,triangle").is_ok());
+        assert!(args("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-fill repeat").is_ok());
+        err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-file-as hex", "--digit-order-file と一緒");
+        err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-file-max 4", "--digit-order-file と一緒");
+        err("a.png b.svg --shape digit --digit-order-file x.bin --digit-order-file-as gzip", "--digit-order-file-as");
+        err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-fill digit", "digit は使えません");
+        err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-fill circle", "--digit-order-fill");
+        err("a.png b.svg --shape digit --digit-order pi --digit-order-fill ellipse", "文の順");
         err("a.mp4 b.svg --video c.mp4 --shape digit --digit-chars ab --digit-order random", "--digit-order");
         err("a.png b.svg --style aa --digit-chars ／／", "重なって");
         err("a.png b.svg --style aa --parts p.mp4 --parts-hype-meter-digits on", "文字の格子");
