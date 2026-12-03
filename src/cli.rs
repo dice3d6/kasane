@@ -1059,7 +1059,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             return Err("--effect-hole-to は --effect-type blackhole-move と一緒に使います".into());
         }
         if to.is_empty()
-            && let Some(k) = ["to-shape", "to-n"].iter().find(|k| o.hole_set.is_given(k))
+            && let Some(k) = ["to-shape", "to-n", "suck"].iter().find(|k| o.hole_set.is_given(k))
         {
             return Err(format!("--effect-hole-{k} は --effect-hole-to（組み上がる 2 枚目）と一緒に使います"));
         }
@@ -1083,6 +1083,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             if !n.is_nan() && n.fract() != 0.0 {
                 return Err(format!("--effect-hole-to-n は整数です: {n}"));
             }
+            let len = effect::Opts { len: o.effect_len.unwrap_or(effect::hole::default_len(name)), ..effect::Opts::default() }.frames().1;
+            effect::HoleParams::from(&o.hole_set).check_suck(len)?;
         }
         if name == "blackhole-move" && o.hole_set.str("flow") == "sequential" && o.hole_set.is_given("lag") {
             return Err("--effect-hole-lag は --effect-hole-flow overlap（既定）のときに使います".into());
@@ -5201,6 +5203,10 @@ mod tests {
         assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-hole-to c.png --movie m.mp4").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-hole-to c.png --effect-hole-to-shape digit").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-hole-to c.png --effect-hole-to-n 10.5").is_err());
+        // 1 枚目の窓（GDR-ANIM-046）: to のときだけ・短すぎれば誤り
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-hole-to c.png --effect-hole-suck 0.4").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-hole-suck 0.4").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-len 12 --effect-hole-to c.png --effect-hole-suck 0.2").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type tornado --effect-at 30,40").is_ok());
         assert!(args("a b.svg --effect e.mp4 --effect-type sakura --effect-at 30,40").unwrap_err().contains("--effect-at"));
         assert!(args("a b.svg --effect e.mp4 --effect-type tornado-build --effect-at 30").is_err());

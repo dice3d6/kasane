@@ -50,6 +50,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "to", ty: Ty::Text(""), help: "blackhole-move で組み上がる絵（2 枚目。入力と同じ大きさ・設定で描く。空なら入力の絵。GDR-ANIM-045）" },
     Spec { name: "to-shape", ty: Ty::Text(""), help: "2 枚目の図形の種類（--shape と同じ書き方。digit は使えない。空なら入力と同じ）" },
     Spec { name: "to-n", ty: Ty::NumOr(1.0, 1.0e6, "入力と同じ"), help: "2 枚目の図形の数" },
+    Spec { name: "suck", ty: Ty::NumOr(0.2, 1.0, "overlap 0.6・sequential 1"), help: "2 枚の絵のとき、1 枚目の吸い込まれ始めの窓を縮める割合（小さいほど早く吸い込みきる。GDR-ANIM-046）" },
     Spec { name: "trail", ty: Ty::Choice(&["none", "spiral", "golden"], "none"), help: "穴のまわりの軌跡（spiral 黄金螺旋の線・golden 黄金長方形の正方形の区切り付き。GDR-ANIM-042）" },
     Spec { name: "trail-size", ty: Ty::NumOr(2.0, 400.0, "画面全体"), help: "外の長方形の横（穴の半径に対する倍率）。付けなければ、図が回ってもいつも画面全体を覆う大きさにし、螺旋が穴に届くまで正方形を増やす" },
     Spec { name: "trail-squares", ty: Ty::Num(2.0, 40.0, 10.0), help: "正方形の数（整数。画面全体のときは穴に届く数より少なければ増やす）" },
@@ -107,6 +108,8 @@ pub struct Params {
     /// 流れの型・遅れ（付けなければ NaN）・道筋・黒い筋（GDR-ANIM-044）
     pub overlap: bool,
     pub lag: f64,
+    /// 2 枚の絵の 1 枚目の窓の割合（付けなければ NaN。GDR-ANIM-046）
+    pub suck: f64,
     pub snake: bool,
     pub snake_amp: f64,
     pub snake_waves: f64,
@@ -162,6 +165,7 @@ impl Params {
             mv_reverse: s.str("move-spin") == "reverse",
             overlap: s.str("flow") == "overlap",
             lag: s.num("lag"),
+            suck: s.num("suck"),
             snake: s.str("path") == "snake",
             snake_amp: s.num("snake-amp"),
             snake_waves: s.num("snake-waves"),
@@ -243,6 +247,34 @@ impl Params {
                 "黒い穴の吸い込む時間が足りません（前半 (長さ {len} − move {}) ÷ 2 − 2 − open {} − fade {} が 0.5 秒より短い）。--effect-len を {:.1} 秒以上にするか、--effect-hole-fade・open・move を短く",
                 self.mv, self.open, self.fade, need.ceil()
             ));
+        }
+        Ok(())
+    }
+
+    /// 2 枚の絵の 1 枚目の窓の割合（付けなければ overlap 0.6・sequential 1）
+    pub fn suck_of(&self) -> f64 {
+        if self.suck.is_nan() {
+            if self.overlap {
+                0.6
+            } else {
+                1.0
+            }
+        } else {
+            self.suck
+        }
+    }
+
+    /// 2 枚の絵の長さの検査: 縮めた 1 枚目の窓が 0.5 秒以上（GDR-ANIM-046）
+    pub fn check_suck(&self, len: f64) -> Result<(), String> {
+        let span = if self.overlap {
+            let (s0, e1, lag) = self.overlap_times(len);
+            e1 - lag - s0
+        } else {
+            self.move_half(len).1
+        };
+        let k = self.suck_of();
+        if span * k < 0.5 {
+            return Err(format!("1 枚目の吸い込む時間が足りません（窓 {span:.1} 秒 × suck {k} が 0.5 秒より短い）。--effect-len を延ばすか、--effect-hole-suck を {:.2} 以上に", (0.5 / span.max(1e-9)).min(1.0)));
         }
         Ok(())
     }
@@ -554,6 +586,11 @@ impl<'a> BlackHole<'a> {
         let away: Vec<f64> = q.iter().map(|q| s0 + span * q.powf(1.0 / p.accel)).collect();
         let times = if m.overlap { away.iter().map(|s| self.total - s).collect() } else { away };
         let spin = (0..n).map(|i| Rng(seed, i as u64, 139).r(-2.0, 2.0)).collect();
+        // 1 枚目の吸い込まれ始めの窓を suck の割合に縮める（GDR-ANIM-046）
+        let k = p.suck_of();
+        for st in self.start[0].iter_mut() {
+            *st = s0 + (*st - s0) * k;
+        }
         self.b = Some(Second { shapes, photo, full, canvas, spin, times });
         self
     }
@@ -986,7 +1023,8 @@ impl<'a> BlackHole<'a> {
                 if p.ring > 0.0 {
                     let mot = 0.6 + 0.25 * (2.0 * phi + 0.7).cos() + 0.15 * (5.0 * phi + 2.1).cos();
                     let ring = (-((d - r) / rw).powi(2)).exp();
-                    let glow = if p.glow > 0.0 && d > r { 0.35 * (-(d - r) / (p.glow * r)).exp() } else { 0.0 };
+                    // にじみは縁の 1 画素でなめらかに入れる（縁を横切るコマで画素が跳ねない）
+                    let glow = if p.glow > 0.0 { 0.35 * (-(d - r).max(0.0) / (p.glow * r)).exp() * (d - r + 0.5).clamp(0.0, 1.0) } else { 0.0 };
                     let a = p.ring * k * mot * (ring + glow);
                     if a > 0.002 {
                         draw::add(buf, o, p.ring_color, a.min(2.0));
@@ -1291,6 +1329,11 @@ mod tests {
                 prev = c;
             }
             let sec = b.b.as_ref().unwrap();
+            // 1 枚目の窓（GDR-ANIM-046）: overlap は既定 0.6 で縮み、sequential は既定で今と同じ
+            let one = BlackHole::with_move("blackhole-move", &t, &sa, &pa, [20.0, 30.0, 40.0], scr, g1, Some(g2), &o, p.clone());
+            let s0 = 2.0 + p.open;
+            let k = if flow == "overlap" { 0.6 } else { 1.0 };
+            assert!(b.start[0].iter().zip(&one.start[0]).all(|(x, y)| (x - (s0 + (y - s0) * k)).abs() < 1e-9), "{flow}");
             if flow == "overlap" {
                 let m = b.mv.as_ref().unwrap();
                 // e_j は S0 + lag〜E1・2 つ目の場所に近いほど遅い
