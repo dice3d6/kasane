@@ -23,8 +23,10 @@ case_() {
   local name=$1; shift
   rm -rf "$out"; mkdir -p "$out"
   ( cd "$out" && KASANE_RAW_MOV=1 "$k" "$@" ) > "$out/log.txt" 2>&1
-  echo "status $?" >> "$out/log.txt"
-  sed -E -e 's/[0-9]+\.[0-9]+ 秒/N 秒/g' -e 's/（[0-9.]+ 秒）/（N 秒）/g' -e "s|$out/||g" -e "s|$work/||g" -e "s|$root/||g" "$out/log.txt" > "$out/log.norm"
+  local st=$?
+  echo "status $st" >> "$out/log.txt"
+  [ $st -ne 0 ] && echo "注意: $name が status $st で終わりました" >&2
+  sed -E -e 's/[0-9]+\.[0-9]+ 秒/N 秒/g' -e 's/（[0-9.]+ 秒）/（N 秒）/g' -e 's/（描き直し[^）]*）/（描き直し N）/g' -e "s|$out/||g" -e "s|$work/||g" -e "s|$root/||g" "$out/log.txt" > "$out/log.norm"
   rm "$out/log.txt"
   for f in $(cd "$out" && ls | sort); do
     case $f in *.mp4) continue ;; esac   # MP4 は入れ物に書いた時刻が毎回変わる。.raw.mov で比べる
@@ -66,6 +68,18 @@ case_ video_lrc "$mov" a.svg --video v.mp4 --style binary --video-len 2 --video-
 case_ parts_pi "$img" a.svg "${c[@]}" -n 30 --digit-order pi --parts p.mp4 --parts-hype --parts-hype-meter-digits on
 case_ parts_free "$img" a.svg "${c[@]}" -n 30 --parts p.mp4 --parts-hype --parts-hype-meter-digits on
 case_ parts_stream "$img" a.svg "${c[@]}" -n 30 --digit-order-text がんばれ --digit-order-fill kaomoji --digit-order-fill-kaomoji-whole 3 --parts p.mp4 --parts-ui stream
+# 部品箱の印とスロー（GDR-ANIM-040 の段 0）: 印の範囲を明示して、スローと印の色の計算を通す
+s=(--digit-order pi -n 60 --parts p.mp4 --parts-ui stream --parts-stream-build 2 --parts-stream-hold 0 --parts-stream-fade 0 --parts-stream-end 0 --parts-stream-lead 0.2)
+case_ mark_stream "$img" a.svg "${c[@]}" "${s[@]}" --parts-stream-mark 20-25
+case_ mark_stream_vals "$img" a.svg "${c[@]}" "${s[@]}" --parts-stream-mark 20-25 --parts-stream-mark-step 0.1 --parts-stream-mark-ease 3 --parts-stream-mark-color 00ff00
+case_ mark_stream_two "$img" a.svg "${c[@]}" "${s[@]}" --parts-stream-mark 20-25,40-42
+case_ mark_stream_off "$img" a.svg "${c[@]}" "${s[@]}" --parts-stream-mark off
+case_ mark_stream_auto "$img" a.svg "${c[@]}" --digit-order pi -n 770 -s 200 --parts p.mp4 --parts-ui stream --parts-stream-build 2 --parts-stream-hold 0 --parts-stream-fade 0 --parts-stream-end 0 --parts-stream-lead 0.2
+b=(--digit-order pi -n 60 --parts p.mp4 --parts-hype --parts-hype-meter-digits on)
+case_ mark_box "$img" a.svg "${c[@]}" "${b[@]}" --parts-hype-meter-digits-mark 20-25
+case_ mark_box_vals "$img" a.svg "${c[@]}" "${b[@]}" --parts-hype-meter-digits-mark 20-25 --parts-hype-meter-digits-mark-step 0.1 --parts-hype-meter-digits-mark-hold 0.5 --parts-hype-meter-digits-mark-scroll 0.05 --parts-hype-meter-digits-mark-color 00ff00
+case_ mark_box_two "$img" a.svg "${c[@]}" "${b[@]}" --parts-hype-meter-digits-mark 20-25,40-42
+case_ mark_box_meter "$img" a.svg "${c[@]}" "${b[@]}" --parts-hype-meter-digits-mark 20-25,40-42 --parts-hype-meter-digits-mark-slow meter
 # 読み戻し
 "$k" "$img" "$work/m.svg" --style binary --digit-grid 24 --digit-message かさね > /dev/null 2>&1
 echo "read_back $("$k" --digit-read "$work/m.svg" 2>&1 | shasum -a 256 | cut -d' ' -f1)" >> "$sums"
