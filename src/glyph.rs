@@ -59,147 +59,31 @@ pub fn parse_set(s: &str) -> Result<Vec<u8>, String> {
     Ok(v)
 }
 
+/// 置く字か（空白・改行・制御文字でない字。文の順・文の源で数える字。GDR-DEV-006）
+pub fn is_text_char(c: char) -> bool {
+    !c.is_whitespace() && !c.is_control()
+}
+
 /// 文の順の字の組（GDR-FIT-020）: 文に出てくる字を初めて出た順に（空白・改行・制御文字は外す）
 pub fn text_chars(text: &str) -> Vec<char> {
     let mut v: Vec<char> = Vec::new();
     for c in text.chars() {
-        if !c.is_whitespace() && !c.is_control() && !v.contains(&c) {
+        if is_text_char(c) && !v.contains(&c) {
             v.push(c);
         }
     }
     v
 }
 
-/// Windows-1252 の 0x80〜0x9F（決まっていない 0x81・0x8D・0x8F・0x90・0x9D は None。GDR-FIT-021）
-const CP1252: [Option<char>; 32] = [
-    Some('€'), None, Some('‚'), Some('ƒ'), Some('„'), Some('…'), Some('†'), Some('‡'), Some('ˆ'), Some('‰'), Some('Š'), Some('‹'), Some('Œ'), None, Some('Ž'), None,
-    None, Some('‘'), Some('’'), Some('“'), Some('”'), Some('•'), Some('–'), Some('—'), Some('˜'), Some('™'), Some('š'), Some('›'), Some('œ'), None, Some('ž'), Some('Ÿ'),
-];
-
-/// 1 バイトを Windows-1252 の字に（決まっていないバイトは None）
-pub fn cp1252(b: u8) -> Option<char> {
-    match b {
-        0x80..=0x9F => CP1252[(b - 0x80) as usize],
-        _ => Some(char::from(b)),
-    }
-}
-
-/// 文の順のファイルの読み手（GDR-FIT-021）: lossy・bytes・hex を少しずつ字にする。かたまりの大きさによらず同じ字の列になる
-pub struct FileText {
-    mode: String,
-    pend: Vec<u8>,
-    bom: bool,
-    /// 読んだ字の列
-    pub text: String,
-    /// 読んだバイトの数
-    pub bytes: usize,
-    /// ファイルの終わりまで読んだか
-    pub eof: bool,
-}
-
-impl FileText {
-    pub fn new(mode: &str) -> FileText {
-        FileText { mode: mode.to_string(), pend: Vec::new(), bom: mode == "lossy", text: String::new(), bytes: 0, eof: false }
-    }
-
-    /// かたまり b を字にする（last ならファイルの終わり）
-    pub fn push(&mut self, b: &[u8], last: bool) {
-        self.bytes += b.len();
-        match self.mode.as_str() {
-            "bytes" => self.text.extend(b.iter().filter_map(|&x| cp1252(x))),
-            "hex" => {
-                for &x in b {
-                    write!(self.text, "{x:02X}").unwrap();
-                }
-            }
-            _ => {
-                self.pend.extend_from_slice(b);
-                let mut i = 0;
-                while i < self.pend.len() {
-                    match std::str::from_utf8(&self.pend[i..]) {
-                        Ok(s) => {
-                            self.text.push_str(s);
-                            i = self.pend.len();
-                        }
-                        Err(e) => {
-                            let v = e.valid_up_to();
-                            self.text.push_str(std::str::from_utf8(&self.pend[i..i + v]).unwrap());
-                            i += v;
-                            match e.error_len() {
-                                // 読めないバイトは飛ばす
-                                Some(bad) => i += bad,
-                                // 字の途中で切れている: 次のかたまりへ持ち越す（終わりなら捨てる）
-                                None if last => i = self.pend.len(),
-                                None => break,
-                            }
-                        }
-                    }
-                }
-                self.pend.drain(..i);
-                // 頭の BOM は落とす（字が出てから 1 回だけ見る）
-                if self.bom && !self.text.is_empty() {
-                    if let Some(t) = self.text.strip_prefix('\u{feff}') {
-                        self.text = t.to_string();
-                    }
-                    self.bom = false;
-                }
-            }
-        }
-        self.eof |= last;
-    }
-}
-
-/// 文の順のファイルを lossy・bytes・hex で、置く字（空白・改行・制御文字でない字）が want 字に届くか、max バイトか、終わりまで読む（GDR-FIT-021）
-pub fn read_text_file(path: &str, mode: &str, want: usize, max: usize, chunk: usize) -> Result<FileText, String> {
-    use std::io::Read;
-    let mut f = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
-    let mut ft = FileText::new(mode);
-    let mut buf = vec![0u8; chunk.max(1)];
-    let mut count = 0usize;
-    while count < want && ft.bytes < max && !ft.eof {
-        let room = (max - ft.bytes).min(buf.len());
-        let k = f.read(&mut buf[..room]).map_err(|e| format!("{path}: {e}"))?;
-        let start = ft.text.len();
-        ft.push(&buf[..k], k == 0);
-        count += ft.text[start..].chars().filter(|&c| !c.is_whitespace() && !c.is_control()).count();
-    }
-    Ok(ft)
-}
-
 /// 置く字（空白・改行・制御文字でない字）の数
 pub fn text_chars_count(text: &str) -> usize {
-    text.chars().filter(|&c| !c.is_whitespace() && !c.is_control()).count()
-}
-
-/// 時刻付きの歌詞の行の中の時刻（`<分:秒.xx>`）を外す（文の順。GDR-FIT-020）
-pub fn strip_inline_times(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(i) = rest.find('<') {
-        out.push_str(&rest[..i]);
-        let tail = &rest[i..];
-        match tail.find('>') {
-            Some(j) if tail[1..j].chars().all(|c| c.is_ascii_digit() || c == ':' || c == '.') && tail[1..j].contains(':') => rest = &tail[j + 1..],
-            _ => {
-                out.push('<');
-                rest = &tail[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
+    text.chars().filter(|&c| is_text_char(c)).count()
 }
 
 /// 丸ごとの字形（顔文字。GDR-FIT-022）の印の字（補助の私用領域 U+F0000〜）
 pub fn is_whole(c: char) -> bool {
     ('\u{F0000}'..='\u{FFFFD}').contains(&c)
 }
-
-/// 組み込みの顔文字の一覧（自作。既定のフォント HiraginoSans で全部の字が置ける。GDR-FIT-022）
-pub const KAOMOJI: &[&str] = &[
-    "(´・ω・`)", "(＾▽＾)", "(・∀・)", "(≧▽≦)", "(｀・ω・´)", "ヽ(・∀・)ﾉ", "(*´ω｀*)", "(^_^)", "(＞＜)", "(・_・;)",
-    "＼(^o^)／", "(´∀｀)", "(￣▽￣)", "(・ω・)", "(^ω^)", "(｡･ω･｡)", "♪(´ε｀)", "(*^^*)", "(っ´ω`c)", "(￣ー￣)",
-];
 
 /// 空白と扱う字（半角・全角。GDR-FIT-019）
 pub fn is_space(c: char) -> bool {
@@ -966,7 +850,6 @@ mod tests {
     #[test]
     fn parses_text_order() {
         assert_eq!(text_chars("がん ばれ\nがん\tば"), vec!['が', 'ん', 'ば', 'れ']);
-        assert_eq!(strip_inline_times("<00:01.20>がん<00:02.00>ばれ <a>"), "がんばれ <a>");
         let sq = "M 0 0\nL 500 0\nL 500 500\nZ\n";
         // 「が」は字形あり・「😀」はフォントにない・「ん」は送り幅 0
         let out = format!("F 800 200\nG が\nA 1000\n{sq}G 😀\nG ん\nA 0\n{sq}");
@@ -1005,45 +888,6 @@ mod tests {
         assert!(a.seq.contains(&0) && a.seq.contains(&1));
     }
 
-    /// ファイルの読み方（GDR-FIT-021）: かたまりの大きさによらない・Windows-1252・hex・止める所
-    #[test]
-    fn reads_file_text() {
-        // lossy: 多バイトの字が境目にまたがる・壊れたバイト・頭の BOM・終わりが字の途中
-        let data: Vec<u8> = [&b"\xEF\xBB\xBF"[..], "がん".as_bytes(), b"\xFF\xC3", "ばれ!".as_bytes(), &"あ".as_bytes()[..2]].concat();
-        let run = |mode: &str, chunk: usize| {
-            let mut ft = FileText::new(mode);
-            for c in data.chunks(chunk) {
-                ft.push(c, false);
-            }
-            ft.push(&[], true);
-            ft.text
-        };
-        for chunk in [1, 2, 3, 4096] {
-            assert_eq!(run("lossy", chunk), "がんばれ!", "{chunk}");
-        }
-        // bytes: Windows-1252（0x89 は ‰・決まっていない 0x81 は飛ばす）。hex: 大文字の 2 字
-        let mut b = FileText::new("bytes");
-        b.push(b"\x89PNG\x81\xE9", true);
-        assert_eq!(b.text, "‰PNGé");
-        let mut h = FileText::new("hex");
-        h.push(b"\x89P", true);
-        assert_eq!(h.text, "8950");
-        // 置く字が届いたら止める・上限で止める
-        let dir = std::env::temp_dir().join(format!("kasane_reads_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let f = dir.join("a.bin");
-        std::fs::write(&f, vec![b'x'; 100_000]).unwrap();
-        let p = f.to_str().unwrap();
-        let ft = read_text_file(p, "bytes", 10, 1 << 20, 4).unwrap();
-        assert!(ft.bytes <= 12 && !ft.eof, "{}", ft.bytes);
-        let ft = read_text_file(p, "hex", 10, 1 << 20, 1).unwrap();
-        assert_eq!(ft.bytes, 5);
-        std::fs::write(&f, vec![0u8; 100_000]).unwrap();
-        let ft = read_text_file(p, "bytes", 10, 4096, 1024).unwrap();
-        assert!(ft.bytes == 4096 && text_chars(&ft.text).is_empty());
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
     /// 丸ごとの字形（GDR-FIT-022）: 字を送り幅どおり横に並べ、表の末尾に。置けない字は飛ばす・字の組の印は digit-chars に出さない
     #[test]
     fn composes_whole_glyphs() {
@@ -1071,17 +915,6 @@ mod tests {
         assert!(parse_chars("a\tb").unwrap_err().contains("制御文字"));
         assert!(parse_chars(&"x".repeat(65)).is_err());
         assert_eq!(chars_label(&['／', ' ', '\u{3000}']), "／U+0020U+3000");
-    }
-
-    #[test]
-    fn builtin_kaomoji_place_on_apple() {
-        // 組み込みの顔文字の字は、既定のフォントで全部置ける（GDR-FIT-022）
-        if !cfg!(target_vendor = "apple") {
-            return;
-        }
-        let font = defaults().str("font").to_string();
-        let t = Glyphs::load_text(&font, 6, &KAOMOJI.concat()).unwrap();
-        assert!(t.skipped.is_empty(), "{:?}", t.skipped);
     }
 
     #[test]

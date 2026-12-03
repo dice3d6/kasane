@@ -1,7 +1,7 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
 
 use crate::effect::Fx as _;
-use crate::{anim, audio, bmp, camera, dgrid, effect, finale, fit, glyph, grain, hype, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, synth};
+use crate::{anim, audio, bmp, camera, dgrid, effect, finale, fit, glyph, grain, hype, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, synth, textsrc};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -2520,7 +2520,7 @@ fn fill_kinds(s: &str) -> Result<Kinds, String> {
 /// 頭の --digit-order-fill-kaomoji-whole 枚は丸ごとの字形 1 枚ずつ、その後は顔文字の字を 1 字ずつ
 fn kaomoji_order(o: &Opt, to: glyph::TextOrder, n: usize, curve: usize) -> Result<glyph::TextOrder, String> {
     let ds = &o.digit_set;
-    let mut list: Vec<String> = if ds.str("order-fill-kaomoji").is_empty() { glyph::KAOMOJI.iter().map(|s| s.to_string()).collect() } else { ds.str("order-fill-kaomoji").split_whitespace().map(String::from).collect() };
+    let mut list: Vec<String> = if ds.str("order-fill-kaomoji").is_empty() { textsrc::KAOMOJI.iter().map(|s| s.to_string()).collect() } else { ds.str("order-fill-kaomoji").split_whitespace().map(String::from).collect() };
     // 置けない字を含む顔文字は一覧から外す（レビュー A-5）
     let probe = glyph::Glyphs::load_text(ds.str("font"), curve, &list.concat()).map_err(|_| format!("顔文字の一覧に、フォント {} で置ける字がありません", ds.str("font")))?;
     let bad: Vec<char> = probe.skipped.iter().map(|x| x.0).collect();
@@ -2583,23 +2583,10 @@ fn order_glyphs(o: &Opt, n: usize, curve: usize) -> Result<glyph::TextOrder, Str
         let mib = ds.num("order-file-max");
         let max = (mib * 1048576.0) as usize;
         if mode == "text" {
-            let len = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?.len();
-            if len as f64 > max as f64 {
-                return Err(format!("{path} は {mib} MiB を超えます（--digit-order-file-max で上限を上げるか、--digit-order-file-as lossy なら頭から要る分だけ読みます）"));
+            let (t, skipped) = textsrc::read_text(path, max, mib)?;
+            if skipped > 0 {
+                say!("歌詞の時刻の印のない行 {} 行は読みません", skipped);
             }
-            let b = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-            let t = String::from_utf8(b).map_err(|_| format!("{path} は UTF-8 として読めません（--digit-order-file-as lossy・bytes・hex なら読めます）"))?;
-            let t = t.strip_prefix('\u{feff}').unwrap_or(&t).replace("\r\n", "\n").replace('\r', "\n");
-            let t = match crate::bits::Lyrics::parse(&t) {
-                Some(l) => {
-                    if l.skipped > 0 {
-                        say!("歌詞の時刻の印のない行 {} 行は読みません", l.skipped);
-                    }
-                    l.all()
-                }
-                None => t,
-            };
-            let t = glyph::strip_inline_times(&t);
             if glyph::text_chars(&t).is_empty() {
                 return Err("文の順の文が空です（置く字がありません）".into());
             }
@@ -2607,7 +2594,7 @@ fn order_glyphs(o: &Opt, n: usize, curve: usize) -> Result<glyph::TextOrder, Str
         } else {
             let mut want = n;
             loop {
-                let ft = glyph::read_text_file(path, mode, want, max, 1 << 16)?;
+                let ft = textsrc::read_text_file(path, mode, want, max, 1 << 16)?;
                 let stop = ft.eof || ft.bytes >= max;
                 if glyph::text_chars(&ft.text).is_empty() {
                     if stop {
