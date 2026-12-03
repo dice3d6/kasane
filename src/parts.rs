@@ -1049,12 +1049,12 @@ fn blurred_bg(photo: &[f64], w: usize, h: usize, sw: usize, sh: usize) -> Vec<f6
 
 /// 印の桁（GDR-FIT-016）: auto は円周率のときファインマン・ポイント（小数 762〜767 桁）
 fn mark_of(h: &Hype, dg: &crate::digit::Digits) -> Vec<(usize, usize)> {
-    h.meter_mark.clone().unwrap_or_else(|| if dg.order.pi { vec![(762, 767)] } else { Vec::new() })
+    h.meter_mark.clone().unwrap_or_else(|| dg.order.meter().mark)
 }
 
 /// 印の範囲を列の添字（円周率は「3」が 0・小数の k 桁目が k。ほかは k 桁目が k − 1）の [始め, 終わり) にする
-fn mark_index(mark: &[(usize, usize)], pi: bool) -> Vec<(usize, usize)> {
-    let mut v: Vec<(usize, usize)> = mark.iter().map(|&(a, b)| if pi { (a, b + 1) } else { (a.saturating_sub(1), b) }).collect();
+fn mark_index(mark: &[(usize, usize)], lead: bool) -> Vec<(usize, usize)> {
+    let mut v: Vec<(usize, usize)> = mark.iter().map(|&(a, b)| if lead { (a, b + 1) } else { (a.saturating_sub(1), b) }).collect();
     v.sort();
     v
 }
@@ -1108,7 +1108,7 @@ pub fn stretch(inp: &Input) -> Option<Stretch> {
     let h = inp.hype.as_ref().filter(|h| h.meter && h.meter_mark_video && h.meter_digits != Some(false) && !inp.reverse)?;
     // 文字の格子はメーターに字を並べない（GDR-FIT-019）
     let dg = inp.digit.as_ref().filter(|d| !d.glyphs.cell)?;
-    let (a, e) = *mark_index(&mark_of(h, dg), dg.order.pi).first()?;
+    let (a, e) = *mark_index(&mark_of(h, dg), dg.order.meter().lead).first()?;
     let grp = groups(inp.shapes, inp.w, inp.h);
     let (w, hh) = (inp.w as f64, inp.h as f64);
     let diag: Vec<f64> = inp.shapes.iter().map(|s| { let (x, y) = s.e.center(); ((x / w + y / hh) / 2.0).clamp(0.0, 1.0) }).collect();
@@ -1425,7 +1425,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     // 止めた後に流している印の終わり（列の添字）と、前のコマで左の端に見えていた最初の添字
     let (mut trail, mut first_vis): (Option<usize>, usize) = (None, 0);
     // 印の範囲を列の添字（円周率は「3」が 0・小数の k 桁目が k。ほかは k 桁目が k − 1）の [始め, 終わり) にする
-    let mark_idx = mark_index(&mark, inp.digit.as_ref().is_some_and(|d| d.order.pi));
+    let mark_idx = mark_index(&mark, inp.digit.as_ref().is_some_and(|d| d.order.meter().lead));
     for f in 0..total {
         // 逆向きの型は、今の型の時刻を後ろから辿る（終わりは止める。GDR-ANIM-014）
         // 動画の時刻 → 実際の時刻（スローの間はゆっくり進む）
@@ -1715,7 +1715,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                         }
                     }
                     let mut s = String::new();
-                    if dg.order.seq.is_empty() {
+                    if dg.order.is_free() {
                         let mut by_t = landed.clone();
                         by_t.sort_by(|&a, &b| (p.launch[a] + p.dur[a]).total_cmp(&(p.launch[b] + p.dur[b])).then(a.cmp(&b)));
                         by_t.truncate(shown);
@@ -1727,7 +1727,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                     } else {
                         for k in 0..shown {
                             s.push((b'0' + dg.order.seq[k % dg.order.seq.len()]) as char);
-                            if k == 0 && dg.order.pi {
+                            if k == 0 && dg.order.meter().point {
                                 s.push('.');
                             }
                         }
@@ -1738,12 +1738,12 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                         cut += 1;
                     }
                     // 左の端に見える最初の文字の、列の添字（円周率は「3.」の小数点の分を引く）
-                    first_vis = if dg.order.pi && dg.order.seq.len() > 0 && cut >= 2 { cut - 1 } else { cut };
+                    first_vis = if dg.order.meter().point && dg.order.seq.len() > 0 && cut >= 2 { cut - 1 } else { cut };
                     let ty = (by_1 - h.meter_bar - 2.0 - gl.h as f64).max(my0);
                     // 1 文字ずつ: 列の中の位置から小数の桁の番号（円周率は「3.」の後が 1 桁目、ほかは頭が 1 桁目）を出し、印の桁は色を変える
                     let mut x = bx_1 - gl.width(&s[cut..]);
                     for (j, c) in s.char_indices().skip_while(|&(j, _)| j < cut) {
-                        let place = if dg.order.pi { j.checked_sub(1) } else { Some(j + 1) };
+                        let place = if dg.order.meter().lead { j.checked_sub(1) } else { Some(j + 1) };
                         let red = c != '.' && place.is_some_and(|k| mark.iter().any(|&(a, b)| (a..=b).contains(&k)));
                         let g = match (&mark_gl, red) {
                             (Some(m), true) => m,

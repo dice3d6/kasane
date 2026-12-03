@@ -1824,13 +1824,13 @@ fn run(o: &Opt) -> Result<(), String> {
     let digit = digit_setup(o, lv, &work)?;
     // 並びの縛りがあれば 1 ラウンドに 1 枚。図形で補うときは、文の字の間だけ 1 枚ずつ（GDR-FIT-021）
     let batch = match digit.as_deref() {
-        Some(d) if !d.order.seq.is_empty() && d.order.fill.is_some() => {
+        Some(d) if !d.order.is_free() && d.order.fill.is_some() => {
             if batch > 1 {
                 say!("文の順の字の間は 1 ラウンドに 1 枚ずつ、補う図形は {batch} 枚ずつ探します");
             }
             batch
         }
-        Some(d) if !d.order.seq.is_empty() => {
+        Some(d) if !d.order.is_free() => {
             if batch > 1 {
                 let ord = if d.order.text_len > 0 { "text（文の順）".to_string() } else { order_label(o.digit_set.str("order")) };
                 say!("--digit-order {ord} なので、1 ラウンドに 1 枚だけ探します（--batch 1）");
@@ -2220,7 +2220,7 @@ impl GridVideo {
         // 歌詞はその時刻の行（文なしは 0 の画面）・並びの縛り・埋めた文
         let seq: Option<Vec<u8>> = match &self.dg.order.lyrics {
             Some(l) => Some(l.at(at + self.offset).map_or(vec![0], crate::bits::bits)),
-            None => (!self.dg.order.seq.is_empty()).then(|| self.dg.order.seq.clone()),
+            None => (!self.dg.order.is_free()).then(|| self.dg.order.seq.clone()),
         };
         let (mut ds, v) = dgrid::choose(t, &cur, &lay, &self.order, seq.as_deref(), self.pick, self.rank, avg, cm.o.threads);
         self.changed = if seq.is_none() && cols == self.cols && self.prev.len() == ds.len() {
@@ -2829,7 +2829,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         let ds = &o.digit_set;
         let lay = grid_layout(cm, dg, w, h, gcols)?;
         let order = dgrid::by_ink(&dg.set, |d| dg.glyphs.ink(d as usize));
-        let seq = (!dg.order.seq.is_empty()).then_some(dg.order.seq.as_slice());
+        let seq = (!dg.order.is_free()).then_some(dg.order.seq.as_slice());
         let (digits, _) = dgrid::choose(&t, &cur, &lay, &order, seq, grid_pick(ds, dg, false), ds.str("grid-norm") == "rank", avg, o.threads);
         // 文字の格子は空白のマスに図形を作らないので、置いた字の数で確かめる（GDR-FIT-019）
         if o.parts.is_some() && !dg.glyphs.cell && lay.len() > parts::MAX_SHAPES {

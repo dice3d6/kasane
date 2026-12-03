@@ -150,7 +150,7 @@ pub fn plan(n: usize, s: &Set, mark: &[(usize, usize)], vis: usize, fin_need: f6
 pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Out, Vec<Scene>), String> {
     // 数字の図形なら字形の列（円周率なら小数点・印の桁も）、ほかの図形なら部品をそのままの色で流す
     let dg = inp.digit.as_deref();
-    let pi = dg.is_some_and(|d| d.order.pi);
+    let meter = dg.map(|d| d.order.meter()).unwrap_or_default();
     let n = inp.shapes.len();
     let (sw, sh) = if inp.landscape { (H, W) } else { (W, H) };
     let dim = (sw, sh);
@@ -169,7 +169,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
         Some(dg) => (2.0 * dg.glyphs.g.iter().enumerate().filter(|(d, _)| !whole(*d)).map(|(_, g)| g.hw).fold(0.0, f64::max) * half * 1.12).ceil(),
         None => (2.0 * half * 1.15).ceil(),
     };
-    let dot = if pi { pitch * 0.5 } else { 0.0 };
+    let dot = if meter.point { pitch * 0.5 } else { 0.0 };
     // 列の字の真ん中の位置（左の端から）: 字ごとの幅を足していく。丸ごとの顔文字がなければ i × pitch（円周率は小数点の分）
     let widths: Vec<f64> = inp
         .shapes
@@ -203,8 +203,8 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
         .collect();
     // 印の桁（列の添字）
     let mark = match crate::hype::mark_ranges(s.str("mark"))? {
-        Some(v) if dg.is_some() => mark_index(&v, pi),
-        None if pi => mark_index(&[(762, 767)], true),
+        Some(v) if dg.is_some() => mark_index(&v, meter.lead),
+        None => mark_index(&meter.mark, meter.lead),
         _ => Vec::new(),
     };
     let marked = |i: usize| mark.iter().any(|&(a, e)| (a..e).contains(&i));
@@ -316,7 +316,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
                 }
                 fill_shape(&mut buf, dim, &place(i, x, ty, tick_ang(i), half), c, 1.0, None, 1.0);
             }
-            if pi && k <= 1 {
+            if meter.point && k <= 1 {
                 let x = slot_x(0, pitch, dot) - off + pitch / 2.0 + dot / 2.0 - pitch * 0.06;
                 let r = half * 0.17;
                 let yb = ty + half * 0.98 - r;

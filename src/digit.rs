@@ -67,7 +67,7 @@ impl Digits {
 
     /// 置いてよい数字を絞る（GDR-FIT-018）。並びの縛りの字はすべてこの中に、円周率は 10 字全部のときだけ
     pub fn with_set(mut self, set: Vec<u8>) -> Result<Digits, String> {
-        crate::order::check_order(if self.order.pi { "pi" } else { "" }, &set)?;
+        crate::order::check_order(if self.order.rule == crate::order::Rule::Pi { "pi" } else { "" }, &set)?;
         if let Some(d) = self.order.seq.iter().find(|d| !set.contains(d)) {
             return Err(format!("--digit-order の字 {d} が --digit-set にありません"));
         }

@@ -668,7 +668,7 @@ impl Target {
             Geom::Rect(e) => Some(Geom::Rect(step(e, r))),
             Geom::Digit { e, d } => {
                 // 位置・大きさ・向き（楕円と同じ）と、並びの縛りがないときだけ数字を替える（GDR-FIT-016）
-                let free = self.digit.as_ref().is_some_and(|g| g.order.seq.is_empty());
+                let free = self.digit.as_ref().is_some_and(|g| g.order.is_free());
                 let (mut x, mut y, mut s, mut a, mut d) = (e.x, e.y, e.ry, e.a, d);
                 match r.n(if free { 4 } else { 3 }) {
                     0 => {

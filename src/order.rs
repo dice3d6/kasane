@@ -12,13 +12,39 @@ pub enum Fixed {
     Fill(Kinds),
 }
 
-/// 並び: 置く順の数字の番号と、決まりの目印
+/// 並びの決まり（GDR-DEV-006）
+#[derive(Clone, Debug, PartialEq)]
+pub enum Rule {
+    /// 自由（字も探す。`--digit-order free`）
+    Free,
+    /// 円周率の順（`--digit-order pi`）
+    Pi,
+    /// 数字の列を繰り返す（`--digit-order 0〜9 の列`）
+    List,
+    /// 置いてよい字から乱数で（`--digit-order random`。GDR-FIT-020）
+    Random,
+}
+
+/// メーター・流れる列の数字の書き方（GDR-FIT-016）
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Meter {
+    /// 頭の字の後に小数点を書くか
+    pub point: bool,
+    /// 頭の字が整数の部分か（小数の k 桁目が列の添字 k。でなければ k 桁目が k − 1）
+    pub lead: bool,
+    /// 既定の印の桁（小数の桁の番号の範囲。円周率はファインマン・ポイント 762〜767）
+    pub mark: Vec<(usize, usize)>,
+}
+
+/// 並び: 決まりと、置く順の数字の番号
 #[derive(Clone, Debug, PartialEq)]
 pub struct Order {
+    /// 決まり
+    pub rule: Rule,
     /// 置く順の数字（空なら数字も探す = free）
     pub seq: Vec<u8>,
-    /// 円周率の順か（メーターで 3 の後に小数点を書く）
-    pub pi: bool,
+    /// 図形の数（円周率の桁の数・格子ならマスの数）
+    pub n: usize,
     /// 埋めた文のバイトの数（埋めていなければ 0。並び seq は文のビット。GDR-IO-025）
     pub msg_bytes: usize,
     /// 時刻付きの歌詞（--video ではコマの時刻の行を埋める。GDR-IO-025）
@@ -32,14 +58,27 @@ pub struct Order {
 impl Order {
     /// `--digit-order` を読む: free・pi・数字の列。n は図形の数（pi の桁の数）
     pub fn new(order: &str, n: usize) -> Result<Order, String> {
-        let seq = match order {
-            "free" => Vec::new(),
-            "pi" => pi_digits(n.max(1)),
-            "random" => Vec::new(),
-            s if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => s.bytes().map(|b| b - b'0').collect(),
+        let (rule, seq) = match order {
+            "free" => (Rule::Free, Vec::new()),
+            "pi" => (Rule::Pi, pi_digits(n.max(1))),
+            "random" => (Rule::Random, Vec::new()),
+            s if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => (Rule::List, s.bytes().map(|b| b - b'0').collect()),
             s => return Err(format!("--digit-order は free・pi・数字の列（0〜9）です: {s}")),
         };
-        Ok(Order { seq, pi: order == "pi", msg_bytes: 0, lyrics: None, text_len: 0, fill: None })
+        Ok(Order { rule, seq, n, msg_bytes: 0, lyrics: None, text_len: 0, fill: None })
+    }
+
+    /// 自由か（並びの縛りがなく、字も探す）
+    pub fn is_free(&self) -> bool {
+        self.seq.is_empty()
+    }
+
+    /// メーター・流れる列の数字の書き方（円周率は「3.」と小数の桁の番号・ファインマン・ポイント）
+    pub fn meter(&self) -> Meter {
+        match self.rule {
+            Rule::Pi => Meter { point: true, lead: true, mark: vec![(762, 767)] },
+            _ => Meter::default(),
+        }
     }
 
     /// 置く順を乱数で決める（置いてよい字 set から n 個。seed で決まる）
