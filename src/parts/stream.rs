@@ -177,6 +177,8 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     // 丸ごとの顔文字（GDR-FIT-022）は 1 字の幅に入れず、図形ごとの幅で並べる
     let whole = |d: usize| dg.is_some_and(|dg| crate::glyph::is_whole(dg.glyphs.chars[d]));
     let pitch = match dg {
+        // 1 字の字形が無い表（src を塊だけで区切った。GDR-FIT-023）は、いちばん細い塊の幅（見える数が足りるように）
+        Some(dg) if dg.glyphs.chars.iter().all(|&c| crate::glyph::is_whole(c)) => (2.0 * dg.glyphs.g.iter().map(|g| g.hw).fold(f64::INFINITY, f64::min) * half * 1.12).ceil(),
         Some(dg) => (2.0 * dg.glyphs.g.iter().enumerate().filter(|(d, _)| !whole(*d)).map(|(_, g)| g.hw).fold(0.0, f64::max) * half * 1.12).ceil(),
         None => (2.0 * half * 1.15).ceil(),
     };

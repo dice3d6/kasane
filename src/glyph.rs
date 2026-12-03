@@ -85,6 +85,13 @@ pub struct Glyphs {
     pub wide: bool,
 }
 
+/// src の区切りの部品（GDR-FIT-023）: 1 字ずつの字か、丸ごと 1 つの字形にする塊
+#[derive(Clone, Debug, PartialEq)]
+pub enum Piece {
+    Char(char),
+    Whole(String),
+}
+
 /// 文の順の字形と並び（GDR-FIT-020・GDR-FIT-021）
 pub struct TextOrder {
     pub glyphs: Glyphs,
@@ -211,6 +218,123 @@ impl Glyphs {
         let seq: Vec<u8> = text.chars().filter_map(|c| idx.get(&c).copied()).collect();
         let skipped = bad.iter().map(|&b| (b, text.chars().filter(|&c| c == b).count())).filter(|x| x.1 > 0).collect();
         Ok(TextOrder { glyphs: g, seq, skipped, cut: cut.is_some(), whole, wholes: wholes.to_vec() })
+    }
+
+    /// src の区切り（GDR-FIT-023）の字形と並び: 1 字の字と丸ごとの塊を、src に初めて出た順に 1 つの表に並べる。
+    /// 塊は置ける字の輪郭を送り幅どおり横に並べ、空白は送り幅だけ空ける（輪郭は無い）。置けない字は飛ばして（字, 出た数）で返す。
+    /// 種類が 255 を超えたら、256 種目が初めて出る部品の手前で切る。塊の番号は TextOrder.wholes の順（印の字は U+F0000 + i）
+    pub fn load_pieces(font: &str, curve: usize, pieces: &[Piece]) -> Result<TextOrder, String> {
+        let mut uniq: Vec<char> = Vec::new();
+        let mut add = |c: char| {
+            if !uniq.contains(&c) {
+                uniq.push(c);
+            }
+        };
+        for p in pieces {
+            match p {
+                Piece::Char(c) if is_text_char(*c) => add(*c),
+                Piece::Char(_) => {}
+                Piece::Whole(w) => {
+                    for c in w.chars().filter(|c| !c.is_control()) {
+                        add(c);
+                    }
+                    if w.chars().any(|c| c.is_whitespace()) {
+                        add(' ');
+                    }
+                }
+            }
+        }
+        if uniq.iter().all(|&c| !is_text_char(c)) {
+            return Err("文の順の文に置く字がありません（空白と改行だけ）".into());
+        }
+        let s: String = uniq.iter().collect();
+        let out = crate::platform::glyph_outline(font, &s)?;
+        Glyphs::parse_pieces(&out, font, curve, &uniq, pieces)
+    }
+
+    /// load_pieces の読み方（Swift の層の列 out は字の組 uniq の順）
+    pub fn parse_pieces(out: &str, font: &str, curve: usize, uniq: &[char], pieces: &[Piece]) -> Result<TextOrder, String> {
+        let n = curve.max(1);
+        let (frame, raw) = Glyphs::read_raw(out, n)?;
+        if raw.len() != uniq.len() {
+            return Err(format!("フォント {font} から字の数（{}）だけの字形を取れません（{} 字）", uniq.len(), raw.len()));
+        }
+        let ok = |g: &RawGlyph| g.adv.is_some_and(|a| a > 0.0) && !g.contours.is_empty();
+        let by: std::collections::HashMap<char, &RawGlyph> = uniq.iter().copied().zip(raw.iter()).collect();
+        // 空白の送り幅（取れなければ半角の空白の幅・それも無ければ字の枠の高さの 0.3）
+        let space0 = by.get(&' ').and_then(|g| g.adv).filter(|&a| a > 0.0).or(frame.map(|(a, d)| 0.3 * (a + d))).unwrap_or(0.0);
+        let mut bad: Vec<(char, usize)> = Vec::new();
+        let mut miss = |c: char| match bad.iter_mut().find(|b| b.0 == c) {
+            Some(b) => b.1 += 1,
+            None => bad.push((c, 1)),
+        };
+        // 種類（1 字の字か塊の中身）と字形
+        let (mut kinds, mut kr): (Vec<Piece>, Vec<RawGlyph>) = (Vec::new(), Vec::new());
+        let (mut seq, mut cut) = (Vec::new(), false);
+        for p in pieces {
+            let (key, g) = match p {
+                Piece::Char(c) if !is_text_char(*c) => continue,
+                Piece::Char(c) => match by.get(c).filter(|g| ok(g)) {
+                    Some(g) => (p.clone(), (*g).clone()),
+                    None => {
+                        miss(*c);
+                        continue;
+                    }
+                },
+                Piece::Whole(w) => {
+                    let (mut x, mut body) = (0.0, String::new());
+                    let mut g = RawGlyph { adv: None, contours: Vec::new() };
+                    for c in w.chars().filter(|c| !c.is_control()) {
+                        if c.is_whitespace() {
+                            x += by.get(&c).and_then(|g| g.adv).filter(|&a| a > 0.0).unwrap_or(space0);
+                            body.push(c);
+                            continue;
+                        }
+                        let Some(r) = by.get(&c).filter(|r| ok(r)) else {
+                            miss(c);
+                            continue;
+                        };
+                        g.contours.extend(r.contours.iter().map(|cs| cs.iter().map(|q| (q.0 + x, q.1)).collect::<Vec<_>>()));
+                        x += r.adv.unwrap_or(0.0);
+                        body.push(c);
+                    }
+                    if g.contours.is_empty() {
+                        continue;
+                    }
+                    (Piece::Whole(body.trim().to_string()), RawGlyph { adv: Some(x), ..g })
+                }
+            };
+            let k = match kinds.iter().position(|q| *q == key) {
+                Some(k) => k,
+                None if kinds.len() == 255 => {
+                    cut = true;
+                    break;
+                }
+                None => {
+                    kinds.push(key);
+                    kr.push(g);
+                    kinds.len() - 1
+                }
+            };
+            seq.push(k as u8);
+        }
+        if kinds.is_empty() {
+            return Err(format!("文の順の文に、フォント {font} で置ける字がありません"));
+        }
+        let mut wholes = Vec::new();
+        let kc: Vec<char> = kinds
+            .iter()
+            .map(|k| match k {
+                Piece::Char(c) => *c,
+                Piece::Whole(w) => {
+                    wholes.push(w.clone());
+                    char::from_u32(0xF0000 + wholes.len() as u32 - 1).unwrap()
+                }
+            })
+            .collect();
+        let g = Glyphs::from_raw(frame, kr, font, n, &kc, false)?;
+        let whole = (0..wholes.len()).map(|i| kc.iter().position(|&c| c as u32 == 0xF0000 + i as u32).map(|p| p as u8)).collect();
+        Ok(TextOrder { glyphs: g, seq, skipped: bad, cut, whole, wholes })
     }
 
     /// Swift の層の列を字ごとに読む（曲線は n 等分の折れ線。F の行の上の高さと下の深さも返す）
@@ -676,6 +800,33 @@ mod tests {
         assert_eq!(xs, vec![-2.0, -0.8, 1.0]);
         let ink = t.glyphs.g[w].contours.iter().flatten().map(|p| p.0.abs()).fold(0.0, f64::max);
         assert!(ink <= t.glyphs.g[w].hw);
+    }
+
+    /// src の区切り（GDR-FIT-023）: 1 字と塊を初めて出た順に 1 つの表に・空白は送り幅だけ・置けない字は飛ばす・同じ塊は 1 種・255 種で切る
+    #[test]
+    fn pieces_table() {
+        let sq = |x0: f64| format!("M {x0} 0\nL {} 0\nL {} 500\nZ\n", x0 + 400.0, x0 + 400.0);
+        // 字の組: a・b・空白（送り幅 250・輪郭なし）・x（置けない）
+        let out = format!("F 800 200\nG a\nA 500\n{}G b\nA 500\n{}G  \nA 250\nG x\n", sq(0.0), sq(0.0));
+        let pieces = [Piece::Char('a'), Piece::Whole("a b".into()), Piece::Whole("ax".into()), Piece::Char('x'), Piece::Whole("a b".into()), Piece::Char('a')];
+        let t = Glyphs::parse_pieces(&out, "F", 1, &['a', 'b', ' ', 'x'], &pieces).unwrap();
+        assert_eq!(t.seq, vec![0, 1, 2, 1, 0]);
+        assert_eq!(t.wholes, vec!["a b".to_string(), "a".to_string()]);
+        assert_eq!(t.skipped, vec![('x', 2)]);
+        assert!(!t.cut);
+        assert_eq!(t.glyphs.chars[0], 'a');
+        assert!(is_whole(t.glyphs.chars[1]) && is_whole(t.glyphs.chars[2]));
+        // 「a b」の送り幅は 500 + 250 + 500 = 1250（字の枠の高さ 1000 で 2 にすると横の比 1.25）。b の輪郭は 750 から
+        assert_eq!(t.glyphs.g[1].hw, 1.25);
+        let xs: Vec<f64> = t.glyphs.g[1].contours.iter().map(|c| c[0].0).collect();
+        assert_eq!(xs, vec![-1.25, 0.25]);
+        // 255 種を超えたら 256 種目の部品の手前で切る
+        let chars: Vec<char> = (0..256u32).map(|i| char::from_u32(0x4E00 + i).unwrap()).collect();
+        let out256: String = std::iter::once("F 800 200\n".to_string()).chain(chars.iter().map(|c| format!("G {c}\nA 500\n{}", sq(0.0)))).collect();
+        let mut ps: Vec<Piece> = chars.iter().map(|&c| Piece::Char(c)).collect();
+        ps.insert(1, Piece::Char(chars[0]));
+        let t = Glyphs::parse_pieces(&out256, "F", 1, &chars, &ps).unwrap();
+        assert!(t.cut && t.glyphs.g.len() == 255 && t.seq.len() == 256);
     }
 
     #[test]

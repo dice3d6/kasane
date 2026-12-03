@@ -2553,6 +2553,35 @@ fn check_digit(o: &mut Opt) -> Result<(), String> {
         if ds.is_given("order-fill") && !(ot || of) {
             return Err("--digit-order-fill は文の順（--digit-order-text・--digit-order-file）と一緒に使います".into());
         }
+        // src の区切り（GDR-FIT-023）: 文の順のときだけ・上限は塊を作る区切りのときだけ・行の頭の記号は mixed のときだけ
+        let unit = ds.str("order-unit");
+        for k in ["order-unit", "order-unit-max", "order-prefix-whole", "order-prefix-image", "order-prefix-escape"] {
+            if ds.is_given(k) && !(ot || of) {
+                return Err(format!("--digit-{k} は文の順（--digit-order-text・--digit-order-file）と一緒に使います"));
+            }
+        }
+        if ds.is_given("order-unit-max") && ["char", "image"].contains(&unit) {
+            return Err(format!("--digit-order-unit-max は --digit-order-unit line・word・mixed と一緒に使います（今は {unit}）"));
+        }
+        for k in ["order-prefix-whole", "order-prefix-image", "order-prefix-escape"] {
+            if ds.is_given(k) && unit != "mixed" {
+                return Err(format!("--digit-{k} は --digit-order-unit mixed と一緒に使います"));
+            }
+        }
+        if unit == "mixed" {
+            prefixes(ds)?;
+        }
+        if unit != "char" {
+            if of && ds.str("order-file-as") != "text" {
+                return Err(format!("--digit-order-unit {unit} は --digit-order-file-as text（既定）と一緒に使います"));
+            }
+            if ds.str("order-fill") == "kaomoji" {
+                return Err(format!("--digit-order-fill kaomoji は --digit-order-unit {unit} と一緒に使えません（繰り返し・図形で補うは使えます）"));
+            }
+            if unit == "image" {
+                return Err("画像の部品（--digit-order-unit image）はまだ使えません".into());
+            }
+        }
         if ot || of {
             let by = o.style.map_or(String::new(), |st| format!("（作風 {} が決めています）", st.name));
             for k in ["order", "set", "chars", "message", "message-file", "message-offset"] {
@@ -2647,6 +2676,69 @@ fn script_lines(o: &Opt) -> Result<Option<Vec<scenario::Line>>, String> {
     Ok(Some(v))
 }
 
+/// 行の頭の記号（`--digit-order-prefix-*`。GDR-FIT-023）: どれも空白・制御文字でない 1 字で、互いに違う字
+fn prefixes(ds: &opts::Set) -> Result<textsrc::Prefix, String> {
+    let one = |k: &str| {
+        let s = ds.str(k);
+        let mut c = s.chars();
+        match (c.next(), c.next()) {
+            (Some(x), None) if !x.is_whitespace() && !x.is_control() => Ok(x),
+            _ => Err(format!("--digit-{k} は空白・制御文字でない 1 字です: {s:?}")),
+        }
+    };
+    let p = textsrc::Prefix { whole: one("order-prefix-whole")?, image: one("order-prefix-image")?, escape: one("order-prefix-escape")? };
+    if p.whole == p.image || p.whole == p.escape || p.image == p.escape {
+        return Err("--digit-order-prefix-whole・-image・-escape は互いに違う字にします".into());
+    }
+    Ok(p)
+}
+
+/// 区切った src の字形と並び（`--digit-order-unit` が char でないとき。GDR-FIT-023）: 文を区切り、1 字と塊を 1 つの表にする
+fn order_units(o: &Opt, n: usize, curve: usize) -> Result<glyph::TextOrder, String> {
+    let ds = &o.digit_set;
+    let (font, unit) = (ds.str("font"), ds.str("order-unit"));
+    let text = if ds.is_given("order-text") {
+        ds.str("order-text").to_string()
+    } else {
+        let mib = ds.num("order-file-max");
+        let (t, skipped) = textsrc::read_text(ds.str("order-file"), (mib * 1048576.0) as usize, mib)?;
+        if skipped > 0 {
+            say!("歌詞の時刻の印のない行 {} 行は読みません", skipped);
+        }
+        t
+    };
+    let max = ds.num("order-unit-max").round() as usize;
+    let pre = prefixes(ds).unwrap_or(textsrc::Prefix { whole: '=', image: '@', escape: '\\' });
+    let (parts, cut) = textsrc::split_units(&text, unit, max, pre);
+    if cut > 0 {
+        say!("置く字が {max} 字を超える塊 {cut} 個は、頭から {max} 字で切ります（--digit-order-unit-max）");
+    }
+    let mut pieces = Vec::new();
+    for p in parts {
+        match p {
+            textsrc::Part::Chars(s) => pieces.extend(s.chars().map(glyph::Piece::Char)),
+            textsrc::Part::Whole(w) => pieces.push(glyph::Piece::Whole(w)),
+            textsrc::Part::Image(path, line) => {
+                return Err(format!("{line} 行目の画像の行（{}{path}）: 画像の部品はまだ使えません（行の頭の {} を字として置くなら {}{} と書きます）", pre.image, pre.image, pre.escape, pre.image));
+            }
+        }
+    }
+    if pieces.is_empty() {
+        return Err("文の順の文が空です（置く部品がありません）".into());
+    }
+    let mut to = glyph::Glyphs::load_pieces(font, curve, &pieces)?;
+    if to.cut {
+        say!("文の順の部品が 255 種を超えたので、256 種目の部品の手前で切ります（{} 部品）", to.seq.len());
+    }
+    if !to.skipped.is_empty() {
+        let list: Vec<String> = to.skipped.iter().take(10).map(|(c, k)| format!("「{c}」{k}")).collect();
+        let more = if to.skipped.len() > 10 { "・ほか" } else { "" };
+        say!("フォント {font} で置けない字 {} 種（{}{more}）は飛ばします", to.skipped.len(), list.join("・"));
+    }
+    to.seq.truncate(n);
+    Ok(to)
+}
+
 /// 数字の列のファイル（`--digit-order-file-as digits`。GDR-ANIM-040）: 読んだ列を --digit-order の数字の列に移し、
 /// 文の順のオプション（--digit-order-file・-as・-max）は付けなかったことにする（以後は数字の列と同じ道）
 fn digits_file(o: &mut Opt) -> Result<(), String> {
@@ -2738,6 +2830,8 @@ fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std::sync::Arc
         }
         if let Some(seq) = oseq {
             let len = kao.unwrap_or(seq.len());
+            // 知らせの数の語（src を区切ったら部品の数。GDR-FIT-023）
+            let u = if ds.str("order-unit") == "char" { "字" } else { "部品" };
             let tail = match ds.str("order-fill") {
                 "repeat" => order::Tail::Repeat,
                 "kaomoji" => order::Tail::Kaomoji { whole: ds.num("order-fill-kaomoji-whole").round() as usize, custom: !ds.str("order-fill-kaomoji").is_empty() },
@@ -2748,9 +2842,9 @@ fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std::sync::Arc
                     let whole = (ds.num("order-fill-kaomoji-whole").round() as usize).min(n - m);
                     say!("文の順の文 {m} 字を置いた後、残りの {} 枚は顔文字で補います（頭の {whole} 枚は顔文字を丸ごと、その後は 1 字ずつ）", n - m);
                 }
-                _ if len >= n => say!("文の順の文の頭から、図形の数の {n} 字を置きます"),
-                (order::Tail::Repeat, None) => say!("文の順の文 {len} 字を {:.1} 回くり返して置きます", n as f64 / len as f64),
-                (order::Tail::Shapes(k), None) => say!("文の順の文 {len} 字を置いた後、残りの {} 枚は {} で補います", n - len, k.label()),
+                _ if len >= n => say!("文の順の文の頭から、図形の数の {n} {u}を置きます"),
+                (order::Tail::Repeat, None) => say!("文の順の文 {len} {u}を {:.1} 回くり返して置きます", n as f64 / len as f64),
+                (order::Tail::Shapes(k), None) => say!("文の順の文 {len} {u}を置いた後、残りの {} 枚は {} で補います", n - len, k.label()),
                 // 顔文字で補い文が短ければ、並びは顔文字の分まで延びている（kao がある）
                 (order::Tail::Kaomoji { .. }, None) => unreachable!("顔文字で補う並びは延ばしてある"),
             }
@@ -2843,6 +2937,9 @@ fn kaomoji_order(o: &Opt, to: glyph::TextOrder, n: usize, curve: usize) -> Resul
 fn order_glyphs(o: &Opt, n: usize, curve: usize) -> Result<glyph::TextOrder, String> {
     let ds = &o.digit_set;
     let font = ds.str("font");
+    if ds.str("order-unit") != "char" {
+        return order_units(o, n, curve);
+    }
     let mut to = if ds.is_given("order-text") {
         glyph::Glyphs::load_text(font, curve, ds.str("order-text"))?
     } else {
@@ -3891,9 +3988,26 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
                     // 文字の図形・文の順（GDR-FIT-020）: 使う数字は書かない。文の順は文そのものは書かず字の数だけ
                     Some(dg) if dg.glyphs.cell => {
                         let ord = dg.order.meta_order(ds.str("order"));
-                        write!(m, " digit-order={ord} digit-font={} digit-min={} digit-curve={} digit-tilt={} digit-chars={}", ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), ds.num("tilt"), glyph::chars_label(&dg.glyphs.chars)).unwrap();
+                        write!(m, " digit-order={ord} digit-font={} digit-min={} digit-curve={} digit-tilt={}", ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), ds.num("tilt")).unwrap();
+                        // src の区切り（GDR-FIT-023）: 1 字の字形が無い区切り（line・word・image）は digit-chars を書かない
+                        let unit = ds.str("order-unit");
+                        if !["line", "word", "image"].contains(&unit) {
+                            write!(m, " digit-chars={}", glyph::chars_label(&dg.glyphs.chars)).unwrap();
+                        }
                         if let Some(t) = dg.order.meta_text() {
-                            m.push_str(&t);
+                            // 区切ったら数は部品の数（Nparts）
+                            m.push_str(&if unit == "char" { t } else { t.replacen("chars", "parts", 1) });
+                            if unit != "char" {
+                                write!(m, " digit-order-unit={unit}").unwrap();
+                                if unit != "image" {
+                                    write!(m, " digit-order-unit-max={}", ds.num("order-unit-max").round()).unwrap();
+                                }
+                                for k in ["order-prefix-whole", "order-prefix-image", "order-prefix-escape"] {
+                                    if unit == "mixed" && ds.is_given(k) {
+                                        write!(m, " digit-{k}={}", ds.str(k)).unwrap();
+                                    }
+                                }
+                            }
                             if ds.is_given("order-file") {
                                 write!(m, " digit-order-file-as={}", ds.str("order-file-as")).unwrap();
                             }
@@ -4062,6 +4176,25 @@ mod tests {
 
     fn args(s: &str) -> Result<Opt, String> {
         parse_args(s.split_whitespace().map(String::from))
+    }
+
+    /// src の区切り（GDR-FIT-023）の引数
+    #[test]
+    fn unit_args() {
+        let err = |s: &str, want: &str| {
+            let e = args(s).unwrap_err();
+            assert!(e.contains(want), "{s}: {e}");
+        };
+        let d = "a.png b.svg --shape digit";
+        assert!(args(&format!("{d} --digit-order-text abc --digit-order-unit line --digit-order-unit-max 8")).is_ok());
+        assert!(args(&format!("{d} --digit-order-file s.txt --digit-order-unit mixed --digit-order-prefix-whole * --digit-order-fill repeat")).is_ok());
+        err(&format!("{d} --digit-order-unit line"), "文の順");
+        err(&format!("{d} --digit-order-text abc --digit-order-unit-max 8"), "line・word・mixed");
+        err(&format!("{d} --digit-order-text abc --digit-order-unit line --digit-order-prefix-whole *"), "mixed と一緒");
+        err(&format!("{d} --digit-order-text abc --digit-order-unit mixed --digit-order-prefix-whole @"), "互いに違う字");
+        err(&format!("{d} --digit-order-text abc --digit-order-unit mixed --digit-order-prefix-image ab"), "1 字です");
+        err(&format!("{d} --digit-order-file s.bin --digit-order-file-as bytes --digit-order-unit word"), "--digit-order-file-as text");
+        err(&format!("{d} --digit-order-text abc --digit-order-unit line --digit-order-fill kaomoji"), "一緒に使えません");
     }
 
     /// 2 回書いたら誤り・数の上限・値が無いときの文（GDR-CLI-009）

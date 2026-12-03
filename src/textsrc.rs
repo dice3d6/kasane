@@ -146,6 +146,84 @@ pub fn digits_of(t: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// src の区切りの 1 つ（GDR-FIT-023）: 1 字ずつ置く字の並び・丸ごと 1 つの字形にする塊・画像のパス（行の番号付き。GDR-FIT-024）
+#[derive(Clone, Debug, PartialEq)]
+pub enum Part {
+    Chars(String),
+    Whole(String),
+    Image(String, usize),
+}
+
+/// 行の頭の記号（`--digit-order-prefix-*`。GDR-FIT-023）
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Prefix {
+    pub whole: char,
+    pub image: char,
+    pub escape: char,
+}
+
+/// 塊の中身: 制御文字を除き、置く字（空白は数えない）が max 字を超えたら頭から max 字で切る（切った後の終わりの空白も除く）。
+/// 返すのは中身と、切ったか。置く字がなければ None
+fn whole_body(s: &str, max: usize) -> Option<(String, bool)> {
+    let mut out = String::new();
+    let (mut n, mut cut) = (0, false);
+    for c in s.trim().chars().filter(|c| !c.is_control()) {
+        if is_text_char(c) {
+            if n == max {
+                cut = true;
+                break;
+            }
+            n += 1;
+        }
+        out.push(c);
+    }
+    (n > 0).then(|| (out.trim_end().to_string(), cut))
+}
+
+/// src を区切る（GDR-FIT-023）: unit は line・word・image・mixed（char はここを通らない）。改行は LF・CRLF・CR。
+/// line は全部の行を丸ごとの行、image は全部の行を画像の行として読む（記号は見ない）。mixed は行の頭の記号で行ごとに選ぶ。
+/// 返すのは部品の列と、上限で切った塊の数
+pub fn split_units(text: &str, unit: &str, max: usize, pre: Prefix) -> (Vec<Part>, usize) {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let (mut out, mut cut) = (Vec::new(), 0);
+    let mut whole = |s: &str, out: &mut Vec<Part>| {
+        if let Some((w, c)) = whole_body(s, max) {
+            cut += c as usize;
+            out.push(Part::Whole(w));
+        }
+    };
+    if unit == "word" {
+        for w in text.split(char::is_whitespace) {
+            whole(w, &mut out);
+        }
+        return (out, cut);
+    }
+    for (i, line) in text.split('\n').enumerate() {
+        let l = line.trim_start();
+        let image = |s: &str, out: &mut Vec<Part>| {
+            let p = s.trim();
+            if !p.is_empty() {
+                out.push(Part::Image(p.to_string(), i + 1));
+            }
+        };
+        match unit {
+            "line" => whole(l, &mut out),
+            "image" => image(l, &mut out),
+            _ => {
+                let mut cs = l.chars();
+                match cs.next() {
+                    None => {}
+                    Some(c) if c == pre.whole => whole(cs.as_str(), &mut out),
+                    Some(c) if c == pre.image => image(cs.as_str(), &mut out),
+                    Some(c) if c == pre.escape && cs.clone().next().is_some_and(|d| [pre.whole, pre.image, pre.escape].contains(&d)) => out.push(Part::Chars(cs.as_str().to_string())),
+                    Some(_) => out.push(Part::Chars(l.to_string())),
+                }
+            }
+        }
+    }
+    (out, cut)
+}
+
 /// 時刻付きの歌詞の行の中の時刻（`<分:秒.xx>`）を外す（文の順。GDR-FIT-020）
 pub fn strip_inline_times(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -182,6 +260,24 @@ mod tests {
     }
 
     use super::*;
+
+    /// src の区切り（GDR-FIT-023）: line・word・mixed の行の頭の記号・逃がし・上限・CRLF
+    #[test]
+    fn splits_units() {
+        let pre = Prefix { whole: '=', image: '@', escape: '\\' };
+        let w = |s: &str| Part::Whole(s.into());
+        let c = |s: &str| Part::Chars(s.into());
+        assert_eq!(split_units("  (・∀・) \r\n\n I love\tyou \r=x", "line", 16, pre), (vec![w("(・∀・)"), w("I loveyou"), w("=x")], 0));
+        assert_eq!(split_units("a  bb\u{3000}ccc\n", "word", 2, pre), (vec![w("a"), w("bb"), w("cc")], 1));
+        let (v, _) = split_units("きみ\n =(・∀・) \n@ icons/a.png \n\\=は\n\\(^o^)/\n\\\\x\n==^.^=\n=\n@\n  \n#c", "mixed", 16, pre);
+        assert_eq!(v, vec![c("きみ"), w("(・∀・)"), Part::Image("icons/a.png".into(), 3), c("=は"), c("\\(^o^)/"), c("\\x"), w("=^.^="), c("#c")]);
+        assert_eq!(split_units("@a\n=b", "image", 16, pre).0, vec![Part::Image("@a".into(), 1), Part::Image("=b".into(), 2)]);
+        // 記号の字を変える
+        let p2 = Prefix { whole: '*', image: '&', escape: '!' };
+        assert_eq!(split_units("*ab\n=cd\n!*e", "mixed", 16, p2).0, vec![w("ab"), c("=cd"), c("*e")]);
+        // 上限は置く字の数（空白は数えない）
+        assert_eq!(split_units("a b c d", "line", 3, pre), (vec![w("a b c")], 1));
+    }
 
     #[test]
     fn strips_inline_times() {
