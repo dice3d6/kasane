@@ -1423,19 +1423,20 @@ fn usage() -> String {
     )
 }
 
-/// 引数（コマンドの名前を除く）で kasane を走らせる。戻り値は終了コード（0 成功・1 失敗・2 使い方の誤り）と、
-/// 標準エラーに出す文（なければ空）。CLI とアプリの入口（`kasane_run`）が共に使う（GDR-DEV-003）
+/// 引数（コマンドの名前を除く）で kasane を走らせる。戻り値は終了コード（0 成功・1 失敗・2 使い方の誤り）と文:
+/// 誤りなら誤りの 1 行（使い方の全文は付けない。GDR-CLI-008）、`-h` なら終了コード 0 と使い方、成功なら空。
+/// CLI とアプリの入口（`kasane_run`）が共に使う（GDR-DEV-003）。`kasane -h` の案内は CLI（`cli_main`）だけが足す
 pub fn run_args(args: impl Iterator<Item = String>) -> (i32, String) {
     // オプションのファイル（GDR-CLI-006）: 書いた場所に語を差し込む（コマンドに書いたのと同じ扱い）
     let (args, files) = match expand_args(args) {
         Ok(v) => v,
-        Err(e) => return (2, format!("{e}\n\n{}", usage())),
+        Err(e) => return (2, e),
     };
     let mut o = match parse_args(args.into_iter()) {
         Ok(o) => o,
         Err(e) if e.is_empty() => return (0, usage()),
-        Err(e) if !files.is_empty() => return (2, format!("{e}（--args で読んだ {} の中身を含みます）\n\n{}", files.join("・"), usage())),
-        Err(e) => return (2, format!("{e}\n\n{}", usage())),
+        Err(e) if !files.is_empty() => return (2, format!("{e}（--args で読んだ {} の中身を含みます）", files.join("・"))),
+        Err(e) => return (2, e),
     };
     o.args_files = files;
     match run(&o) {
@@ -1496,9 +1497,17 @@ pub fn cli_main() {
             }
         }
     }
+    // 使い方（-h）は標準出力に・誤りは標準エラーに。使い方の誤りには -h の案内を 1 行足す（GDR-CLI-008）
     let (code, msg) = run_args(a.into_iter());
-    if !msg.is_empty() {
+    if code == 0 {
+        if !msg.is_empty() {
+            println!("{msg}");
+        }
+    } else {
         eprintln!("{msg}");
+        if code == 2 {
+            eprintln!("使い方は kasane -h");
+        }
     }
     std::process::exit(code);
 }
@@ -3981,6 +3990,18 @@ mod tests {
 
     fn args(s: &str) -> Result<Opt, String> {
         parse_args(s.split_whitespace().map(String::from))
+    }
+
+    /// 誤りは 1 行だけ・-h は終了コード 0 で使い方（GDR-CLI-008）
+    #[test]
+    fn error_is_one_line() {
+        let run = |s: &str| run_args(s.split_whitespace().map(String::from));
+        let (code, e) = run("in.jpg");
+        assert_eq!((code, e.as_str()), (2, "入力と出力を指定してください"));
+        let (code, e) = run("a.png b.svg --nai");
+        assert!(code == 2 && !e.contains('\n'), "{e}");
+        let (code, u) = run("-h");
+        assert!(code == 0 && u.starts_with("使い方: kasane"), "{u}");
     }
 
     /// 読むファイル・書き出すファイルの確かめ（GDR-CLI-007）: 名前だけで分かるものは引数を読んだ最後、ファイルシステムに聞くものは描く前
