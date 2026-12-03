@@ -511,6 +511,46 @@ kasane in.png out.svg --shape digit --digit-order-text "がんばれ！" --digit
 - 文の順は `--digit-order`・`--digit-set`・`--digit-chars`・`--digit-grid`・文を埋める（`--digit-message`）と、`random`・文の順は `--video` とは一緒に使えません。`random` は格子では使えません。部品箱のメーターに字は並べません
 - SVG には文そのものは書かず、字の数だけを書きます（作り直すには文のファイルが要ります）
 
+#### 行・塊・画像を 1 つの部品にする（`--digit-order-unit`）
+
+文の順の src を、何を 1 つの部品にするかで区切れます（GDR-FIT-023・GDR-FIT-024）。顔文字を 1 行に 1 つ書けば、顔文字が丸ごと 1 つの図形になります。行のパスの画像の形（シルエット）も部品にできます。
+
+```sh
+# 1 行 = 1 部品（顔文字・I love you は丸ごと 1 つの図形。空白は空く）
+kasane in.png out.svg --shape digit --digit-order-file kao.txt --digit-order-unit line --digit-order-fill repeat -n 1500
+# 画像の形を部品に（1 行に 1 つのパス。src のファイルからの相対）
+kasane in.png out.svg --shape digit --digit-order-file icons.txt --digit-order-unit image --digit-order-fill repeat -n 1500
+# 行の頭の記号で行ごとに選ぶ（記号なし 1 字ずつ・= 丸ごと・@ 画像・\ 次の字を記号として読まない）
+kasane in.png out.svg --shape digit --digit-order-file mix.txt --digit-order-unit mixed --digit-order-fill repeat -n 1500 --parts out.mp4 --parts-ui stream
+```
+
+`mix.txt` の例（zsh では語の頭の `=` が展開されるので、`--digit-order-text` に直に書くときは引用符で囲みます）:
+
+```text
+きみに届け
+=(・∀・)
+@icons/heart.png
+\=は等号
+```
+
+| オプション | 範囲 | 既定 | 意味 |
+|---|---|---|---|
+| `--digit-order-unit` | `char`・`line`・`word`・`image`・`mixed` | `char` | `char` は 1 字ずつ（今まで）。`line` は 1 行（頭と終わりの空白を除く）を丸ごと 1 つの字形に。`word` は空白で区切った塊を丸ごと。`image` は 1 行が 1 つの画像のパス。`mixed` は行の頭の記号で選ぶ |
+| `--digit-order-unit-max` | 1〜64 | 16 | 1 つの塊の置く字の数の上限（空白は数えない。超える塊は頭から切って知らせる。`line`・`word`・`mixed`） |
+| `--digit-order-prefix-whole`・`-image`・`-escape` | 1 字 | `=`・`@`・`\` | `mixed` の行の頭の記号。`\` は次の字が記号の字のときだけ消える（`\(^o^)/` はそのまま） |
+| `--digit-image-threshold` | 0〜1 | 0.5 | 画像の形の閾値。透明のある画像は不透明度がこれ以上の所、ない画像は明るさがこれより暗い所が形 |
+| `--digit-image-invert` | `off`・`on` | `off` | 形を閾値の反対側にする |
+| `--digit-image-size` | 16〜1024 | 128 | 形を作る大きさ（長い辺の画素。小さい画像は広げない） |
+| `--digit-image-simplify` | 0〜8 | 1 | 輪郭の間引き（画素） |
+
+- 1 字の字・塊・画像は、src に初めて出た順に 1 つの表に並びます（255 種まで。超えたら 256 種目の部品の手前で切ります）。同じ塊・同じ画像は何度出ても 1 種です
+- 塊は字を送り幅どおり横に並べた形で、横長なので大きさは横幅で釣り合うように探します。画像の形は外接の箱の高さを字の枠の高さにそろえます
+- 画像は BMP・PNG・JPEG など OS が読める形式です（Apple の OS だけ）。形は 1 色で塗り、画像の色は使いません。読めない画像・形が空の画像は行の番号付きの誤りです
+- `char` でないときは `--digit-order-file-as text` だけで、`--digit-order-fill kaomoji` は使えません。`image` はフォントを使わないので `--digit-font`・`--digit-curve` は付けられません
+- 台本（`--parts-script`）の `find=` は、塊なら置いた字の並び（空白を除く。`find=Iloveyou`）、画像なら書いたパス（`find=icons/heart.png`）に当たります
+- SVG には部品の数（`digit-order-text=Nparts`）と区切りの設定だけを書き、文・画像のパスは書きません
+- `examples/icons/`（`flower.png`・`heart.png`・`ring.png`）は、この README のために描いた白黒のアイコンです
+
 #### 数字の格子・0/1 の画面（`--digit-grid`・`--style binary`）
 
 数字を升目に並べ、1 マスに 1 字を置きます（探しません。GDR-FIT-018）。字の色は絵に合わせ、どの字を置くかは選び方で決めます。`--style binary` は 0 と 1 だけの「ビットの画面」の組です（黒地・96 列）。近くで見ると 0 と 1 の並び、離れると絵になります。

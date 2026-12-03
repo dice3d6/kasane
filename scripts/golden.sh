@@ -17,6 +17,13 @@ lrc=$work/l.lrc
 printf '[ti:x]\n[00:00.50]かさね<00:01.00>は\n[00:01.50][00:02.50]重ね\nnote\n' > "$lrc"
 bin=$work/bin.dat
 head -c 4096 "$img" > "$bin"
+# src の区切り（GDR-FIT-023・024）: 1 行 1 つの顔文字・画像のパス・行の頭の記号を混ぜた src
+kao=$work/kao.txt
+printf '(・∀・)\n(´∀｀)\nI love you\n' > "$kao"
+icons=$work/icons.txt
+printf '%s\n' "$root/examples/icons/flower.png" "$root/examples/icons/heart.png" "$root/examples/icons/ring.png" > "$icons"
+mix=$work/mix.txt
+printf 'きみに\n=(・∀・)\n@%s\n\\=は\n' "$root/examples/icons/heart.png" > "$mix"
 
 # 1 組: 名前・引数（出力は $out/名前.*）。知らせの文は秒とパスを消して比べる
 case_() {
@@ -68,6 +75,12 @@ case_ video_lrc "$mov" a.svg --video v.mp4 --style binary --video-len 2 --video-
 case_ parts_pi "$img" a.svg "${c[@]}" -n 30 --digit-order pi --parts p.mp4 --parts-hype --parts-hype-meter-digits on
 case_ parts_free "$img" a.svg "${c[@]}" -n 30 --parts p.mp4 --parts-hype --parts-hype-meter-digits on
 case_ parts_stream "$img" a.svg "${c[@]}" -n 30 --digit-order-text がんばれ --digit-order-fill kaomoji --digit-order-fill-kaomoji-whole 3 --parts p.mp4 --parts-ui stream
+# src の区切り（行・塊・画像・行の頭の記号。ストリーム UI の列の幅）
+case_ unit_line "$img" a.svg "${c[@]}" -n 40 --digit-order-file "$kao" --digit-order-unit line --digit-order-fill repeat
+case_ unit_word "$img" a.svg "${c[@]}" -n 40 --digit-order-text "I love you so much" --digit-order-unit word --digit-order-unit-max 3
+case_ unit_image "$img" a.svg "${c[@]}" -n 40 --digit-order-file "$icons" --digit-order-unit image --digit-order-fill repeat --digit-image-simplify 0.5
+case_ unit_mixed "$img" a.svg "${c[@]}" -n 40 --digit-order-file "$mix" --digit-order-unit mixed --digit-order-fill repeat
+case_ unit_stream "$img" a.svg "${c[@]}" -n 30 --digit-order-file "$kao" --digit-order-unit line --digit-order-fill repeat --parts p.mp4 --parts-ui stream
 # 部品箱の印とスロー（GDR-ANIM-040 の段 0）: 印の範囲を明示して、スローと印の色の計算を通す
 s=(--digit-order pi -n 60 --parts p.mp4 --parts-ui stream --parts-stream-build 2 --parts-stream-hold 0 --parts-stream-fade 0 --parts-stream-end 0 --parts-stream-lead 0.2)
 case_ mark_stream "$img" a.svg "${c[@]}" "${s[@]}" --parts-stream-mark 20-25
