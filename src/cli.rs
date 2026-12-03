@@ -2293,6 +2293,7 @@ fn check_digit(o: &mut Opt, pos: &[String]) -> Result<(), String> {
         return Err(format!("{k} は --shape digit と一緒に使います"));
     }
     if o.kinds.only() == Some(Kind::Digit) {
+        digits_file(o)?;
         if o.layers.is_some() || o.morph.is_some() || o.effect.is_some() {
             return Err("数字の図形（--shape digit）は --layers・--morph・--effect と一緒に使えません".into());
         }
@@ -2420,6 +2421,30 @@ fn check_digit(o: &mut Opt, pos: &[String]) -> Result<(), String> {
             }
         }
         digit_grid_check(o)?;
+    }
+    Ok(())
+}
+
+/// 数字の列のファイル（`--digit-order-file-as digits`。GDR-ANIM-040）: 読んだ列を --digit-order の数字の列に移し、
+/// 文の順のオプション（--digit-order-file・-as・-max）は付けなかったことにする（以後は数字の列と同じ道）
+fn digits_file(o: &mut Opt) -> Result<(), String> {
+    let ds = &o.digit_set;
+    if ds.str("order-file-as") != "digits" {
+        return Ok(());
+    }
+    if !ds.is_given("order-file") {
+        return Err("--digit-order-file-as は --digit-order-file と一緒に使います".into());
+    }
+    for k in ["order", "order-text"] {
+        if ds.is_given(k) {
+            return Err(format!("--digit-{k} は --digit-order-file-as digits と一緒に使えません（数字の列はファイルから読みます）"));
+        }
+    }
+    let mib = ds.num("order-file-max");
+    let seq = textsrc::read_digits(ds.str("order-file"), (mib * 1048576.0) as usize, mib)?;
+    o.digit_set.force("order", &seq)?;
+    for k in ["order-file", "order-file-as", "order-file-max"] {
+        o.digit_set.clear(k);
     }
     Ok(())
 }
@@ -3893,6 +3918,19 @@ mod tests {
         err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-file-as hex", "--digit-order-file と一緒");
         err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-file-max 4", "--digit-order-file と一緒");
         err("a.png b.svg --shape digit --digit-order-file x.bin --digit-order-file-as gzip", "--digit-order-file-as");
+        // 数字の列のファイル（GDR-ANIM-040）: 読んで --digit-order の数字の列に移す
+        let f = std::env::temp_dir().join(format!("kasane_digits_{}.txt", std::process::id()));
+        std::fs::write(&f, "27182\n81828\n").unwrap();
+        let fp = f.to_str().unwrap();
+        let o = args(&format!("a.png b.svg --shape digit --digit-order-file {fp} --digit-order-file-as digits")).unwrap();
+        assert_eq!(o.digit_set.str("order"), "2718281828");
+        assert!(o.digit_set.is_given("order") && !o.digit_set.is_given("order-file") && !o.digit_set.is_given("order-file-as"));
+        err(&format!("a.png b.svg --shape digit --digit-order-file {fp} --digit-order-file-as digits --digit-order pi"), "一緒に使えません");
+        err(&format!("a.png b.svg --shape digit --digit-order-file {fp} --digit-order-file-as digits --digit-set 01"), "--digit-set");
+        std::fs::write(&f, "2.718").unwrap();
+        err(&format!("a.png b.svg --shape digit --digit-order-file {fp} --digit-order-file-as digits"), "数字でない字");
+        std::fs::remove_file(&f).unwrap();
+        err("a.png b.svg --shape digit --digit-order-file-as digits", "--digit-order-file と一緒");
         err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-fill digit", "digit は使えません");
         err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-fill circle", "--digit-order-fill");
         err("a.png b.svg --shape digit --digit-order pi --digit-order-fill ellipse", "文の順");

@@ -119,6 +119,33 @@ pub fn read_text(path: &str, max: usize, mib: f64) -> Result<(String, usize), St
     Ok((strip_inline_times(&t), skipped))
 }
 
+/// 数字の列のファイル（`--digit-order-file-as digits`。GDR-ANIM-040）: 上限 max バイトを超えれば誤り・頭の BOM と
+/// 空白（改行を含む）を除き、0〜9 だけの列を返す（数字でない字・空は誤り）
+pub fn read_digits(path: &str, max: usize, mib: f64) -> Result<String, String> {
+    let len = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?.len();
+    if len as f64 > max as f64 {
+        return Err(format!("{path} は {mib} MiB を超えます（--digit-order-file-max で上限を上げます）"));
+    }
+    let b = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let t = String::from_utf8(b).map_err(|_| format!("{path} は UTF-8 として読めません（--digit-order-file-as digits は数字だけのファイル）"))?;
+    digits_of(t.strip_prefix('\u{feff}').unwrap_or(&t)).map_err(|e| format!("{path}: {e}"))
+}
+
+/// 空白を除いた 0〜9 だけの列（数字でない字があれば、その字と何字目かの誤り）
+pub fn digits_of(t: &str) -> Result<String, String> {
+    let mut out = String::with_capacity(t.len());
+    for (i, c) in t.chars().filter(|c| !c.is_whitespace()).enumerate() {
+        if !c.is_ascii_digit() {
+            return Err(format!("数字でない字 {c:?} があります（空白を除いて {} 字目。--digit-order-file-as digits は 0〜9 と空白だけ）", i + 1));
+        }
+        out.push(c);
+    }
+    if out.is_empty() {
+        return Err("数字がありません".into());
+    }
+    Ok(out)
+}
+
 /// 時刻付きの歌詞の行の中の時刻（`<分:秒.xx>`）を外す（文の順。GDR-FIT-020）
 pub fn strip_inline_times(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -146,6 +173,14 @@ pub const KAOMOJI: &[&str] = &[
 
 #[cfg(test)]
 mod tests {
+    /// 数字の列のファイルの中身（GDR-ANIM-040）
+    #[test]
+    fn digits_of_strips_space() {
+        assert_eq!(super::digits_of("27182\n81828 45\r\n").unwrap(), "271828182845");
+        assert!(super::digits_of("2.718").unwrap_err().contains("'.'"));
+        assert!(super::digits_of(" \n").is_err());
+    }
+
     use super::*;
 
     #[test]

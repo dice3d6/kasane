@@ -183,6 +183,21 @@ impl Set {
         Ok(())
     }
 
+    /// 値を入れて指定したことにする（ファイルから読んだ値を別の名前の値に移すとき。GDR-ANIM-040）
+    pub fn force(&mut self, name: &str, v: &str) -> Result<(), String> {
+        let i = self.specs.iter().position(|s| s.name == name).unwrap_or_else(|| panic!("表にないオプション: {name}"));
+        self.vals[i] = parse(self.prefix, &self.specs[i], v)?;
+        self.given[i] = true;
+        Ok(())
+    }
+
+    /// 指定しなかったことにして既定に戻す（値を別の名前へ移した後。GDR-ANIM-040）
+    pub fn clear(&mut self, name: &str) {
+        let i = self.specs.iter().position(|s| s.name == name).unwrap_or_else(|| panic!("表にないオプション: {name}"));
+        self.vals[i] = default(&self.specs[i]);
+        self.given[i] = false;
+    }
+
     /// どれかを指定したか（指定したオプションの名前）
     pub fn given(&self) -> Option<String> {
         self.given.iter().position(|&g| g).map(|i| format!("{}{}", self.prefix, self.specs[i].name))
