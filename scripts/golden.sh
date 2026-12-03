@@ -62,9 +62,9 @@ case_ file_hex "$img" a.svg "${c[@]}" -n 40 --digit-order-file "$bin" --digit-or
 # 動画の数字の格子（文のビット・時刻付きの歌詞）
 case_ video_grid "$mov" a.svg --video v.mp4 --style binary --video-len 1 --video-size 240 --digit-text t.txt
 case_ video_lrc "$mov" a.svg --video v.mp4 --style binary --video-len 2 --video-size 240 --digit-message-file "$lrc" --digit-message-offset 0.5
-# 部品箱（箱 UI のメーター: 円周率と自由・ストリーム UI）
-case_ parts_pi "$img" a.svg "${c[@]}" -n 30 --digit-order pi --parts p.mp4 --parts-hype --parts-len 3
-case_ parts_free "$img" a.svg "${c[@]}" -n 30 --parts p.mp4 --parts-hype --parts-len 3
+# 部品箱（箱 UI のメーターの数字の列: 円周率と自由・ストリーム UI）
+case_ parts_pi "$img" a.svg "${c[@]}" -n 30 --digit-order pi --parts p.mp4 --parts-hype --parts-hype-meter-digits on
+case_ parts_free "$img" a.svg "${c[@]}" -n 30 --parts p.mp4 --parts-hype --parts-hype-meter-digits on
 case_ parts_stream "$img" a.svg "${c[@]}" -n 30 --digit-order-text がんばれ --digit-order-fill kaomoji --digit-order-fill-kaomoji-whole 3 --parts p.mp4 --parts-ui stream
 # 読み戻し
 "$k" "$img" "$work/m.svg" --style binary --digit-grid 24 --digit-message かさね > /dev/null 2>&1
