@@ -9,7 +9,7 @@ use std::fmt::Write;
 /// 数字の図形のオプション（表から読む。GDR-FIT-016）
 pub const PREFIX: &str = "--digit-";
 pub const SPECS: &[Spec] = &[
-    Spec { name: "order", ty: Ty::Text("free"), help: "置く順の数字の縛り（free 数字も探す・pi 円周率 3,1,4,1,5,… の順・0〜9 の列ならそれを繰り返す。free 以外は 1 ラウンドに 1 枚だけ探す）" },
+    Spec { name: "order", ty: Ty::Text("free"), help: "置く順の字の縛り（free 字も探す・random 字の組から乱数で（--seed で決まる）・pi 円周率 3,1,4,1,5,… の順・0〜9 の列ならそれを繰り返す。free 以外は 1 ラウンドに 1 枚だけ探す。--digit-chars では free・random。GDR-FIT-020）" },
     Spec { name: "font", ty: Ty::Text("HiraginoSans-W8"), help: "字形を取るフォント（PostScript 名）" },
     Spec { name: "min", ty: Ty::Num(0.5, 100.0, 4.0), help: "字の高さの半分の下限（評価の画素。0.1 単位に切り上げる）" },
     Spec { name: "curve", ty: Ty::Num(1.0, 32.0, 6.0), help: "字の曲線を折れ線に分ける数（整数に丸める）" },
@@ -23,7 +23,9 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "grid-hold", ty: Ty::Num(0.0, 1.0, 0.1), help: "--video で前のコマの字を保つ度合い（0 = コマごとに選び直す・1 = 最初の字のまま）" },
     Spec { name: "message", ty: Ty::Text(""), help: "0/1 の並びに埋める文（UTF-8 のビット。GDR-IO-025）" },
     Spec { name: "message-file", ty: Ty::Text(""), help: "埋める文のファイル（UTF-8。時刻付きの歌詞 LRC なら動画のその時刻の行）" },
-    Spec { name: "chars", ty: Ty::Text(""), help: "数字の代わりに置く字（1〜64 字。半角・全角の空白は何も置かない候補。--digit-grid と一緒に。文字の格子。GDR-FIT-019）" },
+    Spec { name: "chars", ty: Ty::Text(""), help: "数字の代わりに置く字（1〜64 字。--digit-grid と一緒なら文字の格子で、半角・全角の空白は何も置かない候補。格子でなければ字を探して置く文字の図形で、空白は置かない。GDR-FIT-019・GDR-FIT-020）" },
+    Spec { name: "order-text", ty: Ty::Text(""), help: "この文の字の順に置く（文の順。使い切ったら頭から。字の組は文から取る・255 種まで。空白・改行と置けない字は飛ばす。GDR-FIT-020）" },
+    Spec { name: "order-file", ty: Ty::Text(""), help: "文の順の文のファイル（UTF-8。時刻付きの歌詞 LRC なら時刻の印を外して時刻の順に）" },
     Spec { name: "text", ty: Ty::Text(""), help: "数字の格子の字を行ごとのテキストに書き出すファイル（--video は最後のコマ。GDR-IO-026・GDR-IO-027）" },
     Spec { name: "message-offset", ty: Ty::Num(-600.0, 600.0, 0.0), help: "時刻付きの文を動画に合わせるずれ（秒。正の値で早く出る）" },
 ];
@@ -50,6 +52,36 @@ pub fn parse_set(s: &str) -> Result<Vec<u8>, String> {
     v.sort();
     v.dedup();
     Ok(v)
+}
+
+/// 文の順の字の組（GDR-FIT-020）: 文に出てくる字を初めて出た順に（空白・改行・制御文字は外す）
+pub fn text_chars(text: &str) -> Vec<char> {
+    let mut v: Vec<char> = Vec::new();
+    for c in text.chars() {
+        if !c.is_whitespace() && !c.is_control() && !v.contains(&c) {
+            v.push(c);
+        }
+    }
+    v
+}
+
+/// 時刻付きの歌詞の行の中の時刻（`<分:秒.xx>`）を外す（文の順。GDR-FIT-020）
+pub fn strip_inline_times(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        match tail.find('>') {
+            Some(j) if tail[1..j].chars().all(|c| c.is_ascii_digit() || c == ':' || c == '.') && tail[1..j].contains(':') => rest = &tail[j + 1..],
+            _ => {
+                out.push('<');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// 空白と扱う字（半角・全角。GDR-FIT-019）
@@ -132,11 +164,53 @@ impl Glyphs {
         Glyphs::parse(&text, font, curve)
     }
 
-    /// フォントから `--digit-chars` の字形を取る（文字の格子。GDR-FIT-019）
-    pub fn load_chars(font: &str, curve: usize, chars: &[char]) -> Result<Glyphs, String> {
+    /// フォントから `--digit-chars` の字形を取る（grid なら文字の格子 GDR-FIT-019・ほかは文字の図形 GDR-FIT-020）
+    pub fn load_chars(font: &str, curve: usize, chars: &[char], grid: bool) -> Result<Glyphs, String> {
         let s: String = chars.iter().collect();
         let text = crate::platform::glyph_outline(font, &s)?;
-        Glyphs::parse_chars(&text, font, curve, chars)
+        Glyphs::parse_chars(&text, font, curve, chars, grid)
+    }
+
+    /// 文の順（GDR-FIT-020）: 文の字の組の字形と、文の字の並び（字の番号）。空白・改行・制御文字は黙って飛ばし、
+    /// 置けない字（フォントに字形がない・輪郭がない・送り幅が 0）は飛ばして（字, 出た数）で返す。置ける字がなければ・255 種を超えれば誤り
+    pub fn load_text(font: &str, curve: usize, text: &str) -> Result<(Glyphs, Vec<u8>, Vec<(char, usize)>), String> {
+        let uniq = text_chars(text);
+        if uniq.is_empty() {
+            return Err("文の順の文に置く字がありません（空白と改行だけ）".into());
+        }
+        let s: String = uniq.iter().collect();
+        let out = crate::platform::glyph_outline(font, &s)?;
+        Glyphs::parse_text(&out, font, curve, text, &uniq)
+    }
+
+    /// load_text の読み方（Swift の層の列 out は字の組 uniq の順）
+    pub fn parse_text(out: &str, font: &str, curve: usize, text: &str, uniq: &[char]) -> Result<(Glyphs, Vec<u8>, Vec<(char, usize)>), String> {
+        let n = curve.max(1);
+        let (frame, raw) = Glyphs::read_raw(out, n)?;
+        if raw.len() != uniq.len() {
+            return Err(format!("フォント {font} から字の数（{}）だけの字形を取れません（{} 字）", uniq.len(), raw.len()));
+        }
+        let ok = |g: &RawGlyph| g.adv.is_some_and(|a| a > 0.0) && !g.contours.is_empty();
+        let (mut kc, mut kr, mut bad) = (Vec::new(), Vec::new(), Vec::new());
+        for (&c, g) in uniq.iter().zip(raw) {
+            if ok(&g) {
+                kc.push(c);
+                kr.push(g);
+            } else {
+                bad.push(c);
+            }
+        }
+        if kc.is_empty() {
+            return Err(format!("文の順の文に、フォント {font} で置ける字がありません"));
+        }
+        if kc.len() > 255 {
+            return Err(format!("文の順の文の字は {} 種です（255 種まで。文を分けてください）", kc.len()));
+        }
+        let g = Glyphs::from_raw(frame, kr, font, n, &kc, false)?;
+        let idx: std::collections::HashMap<char, u8> = kc.iter().enumerate().map(|(i, &c)| (c, i as u8)).collect();
+        let seq: Vec<u8> = text.chars().filter_map(|c| idx.get(&c).copied()).collect();
+        let skipped = bad.iter().map(|&b| (b, text.chars().filter(|&c| c == b).count())).collect();
+        Ok((g, seq, skipped))
     }
 
     /// Swift の層の列を字ごとに読む（曲線は n 等分の折れ線。F の行の上の高さと下の深さも返す）
@@ -260,9 +334,21 @@ impl Glyphs {
 
     /// 文字の格子の字形（GDR-FIT-019）: 字の枠（横 0〜送り幅・縦は下の深さ〜上の高さ）の真ん中を原点にし、枠の高さを 2 に縮める（字は枠の中の位置のまま）。
     /// 空白（U+0020・U+3000）は輪郭なし・送り幅の検査から外す。ほかの字は輪郭があり、送り幅がすべて同じ
-    pub fn parse_chars(text: &str, font: &str, curve: usize, chars: &[char]) -> Result<Glyphs, String> {
+    /// 格子でない（grid が false。文字の図形 GDR-FIT-020）ときは、字ごとの送り幅の枠の真ん中を原点にし、箱が墨を含むようにする（from_raw）
+    pub fn parse_chars(text: &str, font: &str, curve: usize, chars: &[char], grid: bool) -> Result<Glyphs, String> {
         let n = curve.max(1);
         let (frame, raw) = Glyphs::read_raw(text, n)?;
+        if raw.len() != chars.len() {
+            return Err(format!("フォント {font} から字の数（{}）だけの字形を取れません（{} 字。結合した字は使えません）", chars.len(), raw.len()));
+        }
+        if let Some((c, _)) = chars.iter().zip(&raw).find(|(_, g)| g.adv.is_none()) {
+            return Err(format!("フォント {font} に字「{c}」がありません"));
+        }
+        Glyphs::from_raw(frame, raw, font, n, chars, grid)
+    }
+
+    /// 字の列から字形の表を作る（parse_chars・parse_text）
+    fn from_raw(frame: Option<(f64, f64)>, raw: Vec<RawGlyph>, font: &str, n: usize, chars: &[char], grid: bool) -> Result<Glyphs, String> {
         if raw.len() != chars.len() {
             return Err(format!("フォント {font} から字の数（{}）だけの字形を取れません（{} 字。結合した字は使えません）", chars.len(), raw.len()));
         }
@@ -282,13 +368,16 @@ impl Glyphs {
             let a = g.adv.ok_or_else(|| format!("フォント {font} の字「{c}」の送り幅を取れません"))?;
             match adv {
                 None => adv = Some((c, a)),
-                Some((c0, a0)) if (a - a0).abs() > 0.01 => {
+                Some((c0, a0)) if grid && (a - a0).abs() > 0.01 => {
                     return Err(format!("文字の格子の字は送り幅がすべて同じです（「{c0}」は {}・「{c}」は {}）。等幅のフォントか、全角の字だけにしてください", r3(a0), r3(a)));
                 }
                 _ => {}
             }
         }
         let a = adv.map(|x| x.1).ok_or("--digit-chars が空白だけです")?;
+        if !grid {
+            return Ok(Glyphs::free_frames(&raw, font, n, chars, asc, desc));
+        }
         let k = 2.0 / hgt;
         let (cx, cy) = (a / 2.0, (asc - desc) / 2.0);
         let hw = r3(a / hgt);
@@ -317,6 +406,44 @@ impl Glyphs {
             })
             .collect();
         Ok(Glyphs { g, font: font.to_string(), curve: n, chars: chars.to_vec(), cell: true, wide: a >= 750.0 })
+    }
+
+    /// 文字の図形の字形（GDR-FIT-020）: 字ごとの枠（横 0〜その字の送り幅）の真ん中を原点にし、枠の高さを 2 に縮める。
+    /// 墨が上下の ±1 から出る字があれば、全部の字を同じ率でさらに縮める。箱の幅 hw は「枠の半分の幅」と「墨の端」の大きい方（箱が墨を含む）
+    fn free_frames(raw: &[RawGlyph], font: &str, n: usize, chars: &[char], asc: f64, desc: f64) -> Glyphs {
+        let cy = (asc - desc) / 2.0;
+        let k0 = 2.0 / (asc + desc);
+        let ymax = raw.iter().flat_map(|g| g.contours.iter().flatten()).map(|p| ((p.1 - cy) * k0).abs()).fold(0.0, f64::max);
+        let k = k0 / ymax.max(1.0);
+        let g = raw
+            .iter()
+            .map(|g| {
+                let a = g.adv.unwrap_or(0.0);
+                let cx = a / 2.0;
+                let contours: Vec<Vec<(f64, f64)>> = g
+                    .contours
+                    .iter()
+                    .map(|c| {
+                        let mut out: Vec<(f64, f64)> = Vec::with_capacity(c.len());
+                        for &(x, y) in c {
+                            let p = (r3((x - cx) * k), r3(-(y - cy) * k));
+                            if out.last() != Some(&p) {
+                                out.push(p);
+                            }
+                        }
+                        while out.len() > 1 && out.first() == out.last() {
+                            out.pop();
+                        }
+                        out
+                    })
+                    .filter(|c| c.len() >= 3)
+                    .collect();
+                let ink = contours.iter().flatten().map(|p| p.0.abs()).fold(0.0, f64::max);
+                Glyph { hw: r3(cx * k).max(ink), contours }
+            })
+            .collect();
+        let wide = raw.iter().filter_map(|g| g.adv).fold(0.0, f64::max) >= 750.0;
+        Glyphs { g, font: font.to_string(), curve: n, chars: chars.to_vec(), cell: true, wide }
     }
 
     /// 字 d が空白か（文字の格子の空白の字。置かない）
@@ -356,6 +483,8 @@ pub struct Digits {
     pub msg_bytes: usize,
     /// 時刻付きの歌詞（--video ではコマの時刻の行を埋める。GDR-IO-025）
     pub lyrics: Option<crate::bits::Lyrics>,
+    /// 文の順の文の字の数（文の順でなければ 0。GDR-FIT-020）
+    pub text_len: usize,
 }
 
 impl Digits {
@@ -364,10 +493,11 @@ impl Digits {
         let seq = match order {
             "free" => Vec::new(),
             "pi" => pi_digits(n.max(1)),
+            "random" => Vec::new(),
             s if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => s.bytes().map(|b| b - b'0').collect(),
             s => return Err(format!("--digit-order は free・pi・数字の列（0〜9）です: {s}")),
         };
-        Ok(Digits { glyphs, seq, pi: order == "pi", set: (0..10).collect(), msg_bytes: 0, lyrics: None })
+        Ok(Digits { glyphs, seq, pi: order == "pi", set: (0..10).collect(), msg_bytes: 0, lyrics: None, text_len: 0 })
     }
 
     /// 置いてよい数字を絞る（GDR-FIT-018）。並びの縛りの字はすべてこの中に、円周率は 10 字全部のときだけ
@@ -378,6 +508,12 @@ impl Digits {
         }
         self.set = set;
         Ok(self)
+    }
+
+    /// 置く順を乱数で決める（置いてよい字から n 個。seed で決まる）
+    pub fn randomize(&mut self, n: usize, seed: u64) {
+        let mut r = crate::fit::Rng::new(seed ^ 0x9E37_79B9_7F4A_7C15);
+        self.seq = (0..n.max(1)).map(|_| self.set[r.n(self.set.len() as u64) as usize]).collect();
     }
 
     /// 乱択の数字（置いてよい数字から。10 字全部なら今までと同じ乱数の使い方）
@@ -602,7 +738,7 @@ mod tests {
         // 枠: 上の高さ 800・下の深さ 200（高さ 1000）・送り幅 1000。＿ は下の端・ー は真ん中の横棒・全角の空白は輪郭なし（半角の幅 333）
         let sq = |x0: f64, y0: f64, x1: f64, y1: f64| format!("M {x0} {y0}\nL {x1} {y0}\nL {x1} {y1}\nL {x0} {y1}\nZ\n");
         let text = format!("F 800 200\nG ＿\nA 1000\n{}G ー\nA 1000\n{}G  \nA 333\n", sq(0.0, -200.0, 1000.0, -150.0), sq(100.0, 275.0, 900.0, 325.0));
-        let g = Glyphs::parse_chars(&text, "F", 1, &['＿', 'ー', '\u{3000}']).unwrap();
+        let g = Glyphs::parse_chars(&text, "F", 1, &['＿', 'ー', '\u{3000}'], true).unwrap();
         assert!(g.cell && g.wide && g.is_blank(2) && !g.is_blank(0));
         assert_eq!(g.id(), "kc");
         // 枠の真ん中は (500, 300)、高さを 2 に縮める: ＿ は y 0.9〜1（下向き）、ー は y −0.05〜0.05
@@ -613,13 +749,66 @@ mod tests {
         assert!(g.g[2].contours.is_empty());
         // 送り幅の違う字は誤り
         let bad = format!("F 800 200\nG ＿\nA 1000\n{}G a\nA 600\n{}", sq(0.0, -200.0, 1000.0, -150.0), sq(0.0, 0.0, 500.0, 500.0));
-        assert!(Glyphs::parse_chars(&bad, "F", 1, &['＿', 'a']).unwrap_err().contains("送り幅"));
+        assert!(Glyphs::parse_chars(&bad, "F", 1, &['＿', 'a'], true).unwrap_err().contains("送り幅"));
         // 字の数が合わない・空白でない字に輪郭がない
-        assert!(Glyphs::parse_chars(&text, "F", 1, &['＿', 'ー']).unwrap_err().contains("字の数"));
+        assert!(Glyphs::parse_chars(&text, "F", 1, &['＿', 'ー'], true).unwrap_err().contains("字の数"));
         let nolines = "F 800 200\nG x\nA 1000\n";
-        assert!(Glyphs::parse_chars(nolines, "F", 1, &['x']).unwrap_err().contains("輪郭がありません"));
+        assert!(Glyphs::parse_chars(nolines, "F", 1, &['x'], true).unwrap_err().contains("輪郭がありません"));
         // 数字の読み方は F・A の行を読み飛ばす
         assert!(Glyphs::parse("F 1 1\nG 0\nA 5\n", "F", 1).is_err());
+    }
+
+    /// 文字の図形の字形（GDR-FIT-020）: 字ごとの枠の真ん中・箱が墨を含む・墨が上下に出れば全体を縮める
+    #[test]
+    fn parses_free_chars() {
+        let sq = |x0: f64, y0: f64, x1: f64, y1: f64| format!("M {x0} {y0}\nL {x1} {y0}\nL {x1} {y1}\nL {x0} {y1}\nZ\n");
+        // 全角（送り幅 1000）と半角（500）。半角の字は自分の枠の真ん中に置かれる
+        let text = format!("F 800 200\nG あ\nA 1000\n{}G !\nA 500\n{}", sq(100.0, 0.0, 900.0, 700.0), sq(200.0, 0.0, 300.0, 700.0));
+        let g = Glyphs::parse_chars(&text, "F", 1, &['あ', '!'], false).unwrap();
+        let xs = |d: usize| g.g[d].contours[0].iter().map(|p| p.0).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(x), b.max(x)));
+        assert_eq!(xs(1), (-0.1, 0.1));
+        assert_eq!((g.g[0].hw, g.g[1].hw), (1.0, 0.5));
+        // 格子では送り幅の違いは誤りのまま
+        assert!(Glyphs::parse_chars(&text, "F", 1, &['あ', '!'], true).unwrap_err().contains("送り幅"));
+        // 墨が横に出る字は箱を墨まで広げ、上に出る字があれば全体を縮める（墨が ±1 に入る）
+        let out = format!("F 800 200\nG ─\nA 1000\n{}G ↑\nA 1000\n{}", sq(-100.0, 250.0, 1100.0, 350.0), sq(400.0, 0.0, 600.0, 1300.0));
+        let g = Glyphs::parse_chars(&out, "F", 1, &['─', '↑'], false).unwrap();
+        for d in 0..2 {
+            let ink = g.g[d].contours.iter().flatten().fold((0.0f64, 0.0f64), |(a, b), p| (a.max(p.0.abs()), b.max(p.1.abs())));
+            assert!(ink.0 <= g.g[d].hw && ink.1 <= 1.0, "{d}: {ink:?} {}", g.g[d].hw);
+        }
+        // 上に出る ↑ で全体を半分に縮め、─ の箱は枠の半分（0.5）でなく墨の端（0.6）
+        assert_eq!((g.g[0].hw, g.g[1].hw), (0.6, 0.5));
+        // フォントにない字（G だけ）は誤り
+        assert!(Glyphs::parse_chars("F 800 200\nG x\n", "F", 1, &['x'], false).unwrap_err().contains("ありません"));
+    }
+
+    /// 文の順（GDR-FIT-020）: 字の組は初めて出た順・空白は黙って飛ばす・置けない字は飛ばして数える・並びは文の順
+    #[test]
+    fn parses_text_order() {
+        assert_eq!(text_chars("がん ばれ\nがん\tば"), vec!['が', 'ん', 'ば', 'れ']);
+        assert_eq!(strip_inline_times("<00:01.20>がん<00:02.00>ばれ <a>"), "がんばれ <a>");
+        let sq = "M 0 0\nL 500 0\nL 500 500\nZ\n";
+        // 「が」は字形あり・「😀」はフォントにない・「ん」は送り幅 0
+        let out = format!("F 800 200\nG が\nA 1000\n{sq}G 😀\nG ん\nA 0\n{sq}");
+        let (g, seq, skipped) = Glyphs::parse_text(&out, "F", 1, "が😀ん が", &['が', '😀', 'ん']).unwrap();
+        assert_eq!(g.chars, vec!['が']);
+        assert_eq!(seq, vec![0, 0]);
+        assert_eq!(skipped, vec![('😀', 1), ('ん', 1)]);
+        assert!(Glyphs::parse_text("F 800 200\nG 😀\n", "F", 1, "😀", &['😀']).unwrap_err().contains("置ける字がありません"));
+        // 乱数の並びは種で決まる
+        let mut d = Digits::new(g.clone(), "random", 5).unwrap().with_set(vec![0]).unwrap();
+        d.randomize(5, 1);
+        assert_eq!(d.seq, vec![0; 5]);
+        let mut a = Digits::new(Glyphs { chars: ('0'..='9').collect(), ..g.clone() }, "random", 50).unwrap();
+        a.set = vec![0, 1];
+        let mut b = a.clone();
+        a.randomize(50, 7);
+        b.randomize(50, 7);
+        assert_eq!(a.seq, b.seq);
+        b.randomize(50, 8);
+        assert_ne!(a.seq, b.seq);
+        assert!(a.seq.contains(&0) && a.seq.contains(&1));
     }
 
     #[test]
@@ -645,8 +834,8 @@ mod tests {
         assert!(Glyphs::load("NoSuchFont-Zzz", 6).is_err());
         // 文字の格子: 作風 aa の字は HiraginoSans-W3 でどれも送り幅が同じ（全角）。空白は輪郭なし（GDR-FIT-019）
         let c: Vec<char> = "　／＼｜＿ー（）ノ丶ヽ〉〈⌒".chars().collect();
-        let g = Glyphs::load_chars("HiraginoSans-W3", 6, &c).unwrap();
+        let g = Glyphs::load_chars("HiraginoSans-W3", 6, &c, true).unwrap();
         assert!(g.wide && g.is_blank(0) && g.g[0].contours.is_empty() && g.g[1..].iter().all(|x| !x.contours.is_empty()));
-        assert!(Glyphs::load_chars("HiraginoSans-W3", 6, &['／', '∨']).unwrap_err().contains("送り幅"));
+        assert!(Glyphs::load_chars("HiraginoSans-W3", 6, &['／', '∨'], true).unwrap_err().contains("送り幅"));
     }
 }

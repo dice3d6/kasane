@@ -859,11 +859,38 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         }
         let ord = o.digit_set.str("order").to_string();
         let ord = ord.as_str();
-        if !(ord == "free" || ord == "pi" || !ord.is_empty() && ord.bytes().all(|b| b.is_ascii_digit())) {
-            return Err(format!("--digit-order は free・pi・数字の列（0〜9）です: {ord}"));
+        if !(ord == "free" || ord == "pi" || ord == "random" || !ord.is_empty() && ord.bytes().all(|b| b.is_ascii_digit())) {
+            return Err(format!("--digit-order は free・pi・random・数字の列（0〜9）です: {ord}"));
         }
-        // 文字の格子（GDR-FIT-019）: 効いている --digit-chars で決め、並びの縛り・使う数字・埋める文は付けたら誤り
         let ds = &o.digit_set;
+        let grid = ds.num("grid") > 0.0;
+        // random は探して置くときだけ（GDR-FIT-020）
+        if ord == "random" && grid {
+            return Err("--digit-order random は字を探して置くとき（--digit-grid なし）だけ使えます".into());
+        }
+        // 文の順（GDR-FIT-020）: 字の組は文から決まるので、ほかの並び・字の組のオプションとは使わない
+        let (ot, of) = (ds.is_given("order-text"), ds.is_given("order-file"));
+        if ot && of {
+            return Err("--digit-order-text と --digit-order-file は一緒に使えません".into());
+        }
+        if ot && ds.str("order-text").is_empty() || of && ds.str("order-file").is_empty() {
+            return Err("文の順の文が空です".into());
+        }
+        if ot || of {
+            let by = o.style.map_or(String::new(), |st| format!("（作風 {} が決めています）", st.name));
+            for k in ["order", "set", "chars", "message", "message-file", "message-offset"] {
+                if ds.is_given(k) {
+                    return Err(format!("--digit-{k} は文の順（--digit-order-text・--digit-order-file）と一緒に使えません"));
+                }
+            }
+            if !ds.str("chars").is_empty() || grid {
+                return Err(format!("文の順（--digit-order-text・--digit-order-file）は --digit-grid・--digit-chars と一緒に使えません{by}"));
+            }
+            if o.hype_set.str("meter-digits") == "on" {
+                return Err("--parts-hype-meter-digits on は文の順と一緒に使えません（メーターは数字だけ）".into());
+            }
+        }
+        // 文字の格子（GDR-FIT-019）・文字の図形（GDR-FIT-020）: 効いている --digit-chars で決め、使う数字・埋める文は付けたら誤り
         if ds.is_given("chars") && ds.str("chars").is_empty() {
             return Err("--digit-chars は 1 字以上です".into());
         }
@@ -871,16 +898,20 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         if chars_on {
             glyph::parse_chars(ds.str("chars"))?;
             let by = if ds.is_given("chars") { String::new() } else { format!("（作風 {} が --digit-chars を決めています）", o.style.map_or("", |st| st.name)) };
-            for k in ["order", "set", "message", "message-file", "message-offset"] {
+            let what = if grid { "文字の格子" } else { "文字の図形" };
+            for k in ["set", "message", "message-file", "message-offset"] {
                 if ds.is_given(k) {
-                    return Err(format!("--digit-{k} は文字の格子（--digit-chars）と一緒に使えません{by}"));
+                    return Err(format!("--digit-{k} は{what}（--digit-chars）と一緒に使えません{by}"));
                 }
             }
-            if ds.num("grid") == 0.0 {
-                return Err("--digit-chars は --digit-grid と一緒に使います（文字の格子）".into());
+            if grid && ds.is_given("order") {
+                return Err(format!("--digit-order は文字の格子（--digit-chars と --digit-grid）と一緒に使えません{by}"));
+            }
+            if !(ord == "free" || ord == "random") {
+                return Err("文字の図形（--digit-chars）の並び（--digit-order）は free・random です".into());
             }
             if o.hype_set.str("meter-digits") == "on" {
-                return Err("--parts-hype-meter-digits on は文字の格子（--digit-chars）と一緒に使えません".into());
+                return Err(format!("--parts-hype-meter-digits on は{what}（--digit-chars）と一緒に使えません（メーターは数字だけ）"));
             }
         }
         // テキストの書き出し（GDR-IO-026）
@@ -890,7 +921,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
                 return Err("--digit-text のファイルの名前が空です".into());
             }
             if ds.num("grid") == 0.0 {
-                return Err("--digit-text は --digit-grid と一緒に使います".into());
+                return Err("--digit-text は --digit-grid と一緒に使います（格子の字を書き出すファイル。文の順に置くのは --digit-order-text）".into());
             }
             // --video は最後のコマの格子を書く（GDR-IO-027）
             let same = |x: &str| std::path::Path::new(x) == std::path::Path::new(tp);
@@ -923,7 +954,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         }
         if !chars_on {
             let set = glyph::parse_set(o.digit_set.str("set"))?;
-            if ord != "free" {
+            if ord != "free" && ord != "random" {
                 glyph::check_order(ord, &set)?;
             }
         }
@@ -1341,6 +1372,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             ("格子・縁の線のある作風", st.is_some_and(|st| st.grid.is_some() || st.stroke.is_some())),
             ("--no-paper（動画は透明を持てない）", o.no_paper),
             ("--digit-order", o.digit_set.str("order") != "free" && o.kinds.only() == Some(Kind::Digit)),
+            ("文の順（--digit-order-text・--digit-order-file）", o.digit_set.is_given("order-text") || o.digit_set.is_given("order-file")),
             ("--layers", o.layers.is_some()),
             ("--region・--holes", o.region.is_some() || o.holes.is_some()),
             ("-e（途中の SVG）", o.every.is_some()),
@@ -1907,11 +1939,30 @@ fn run(o: &Opt) -> Result<(), String> {
         let ds = &o.digit_set;
         // 文字の格子（GDR-FIT-019）は --digit-chars の字・字の枠の位置のまま
         let chars = (!ds.str("chars").is_empty()).then(|| glyph::parse_chars(ds.str("chars"))).transpose()?;
-        let g = match &chars {
-            Some(c) => glyph::Glyphs::load_chars(ds.str("font"), ds.num("curve").round() as usize, c)?,
-            None => glyph::Glyphs::load(ds.str("font"), ds.num("curve").round() as usize)?,
+        let curve = ds.num("curve").round() as usize;
+        // 文の順（GDR-FIT-020）: 字の組と並びは文から
+        let otext = order_text(o)?;
+        let mut oseq = None;
+        let g = match (&otext, &chars) {
+            (Some(t), _) => {
+                let (g, seq, skipped) = glyph::Glyphs::load_text(ds.str("font"), curve, t)?;
+                if !skipped.is_empty() {
+                    let list: Vec<String> = skipped.iter().map(|(c, k)| format!("「{c}」{k}")).collect();
+                    say!("フォント {} で置けない字 {} 種（{}）は飛ばします", ds.str("font"), skipped.len(), list.join("・"));
+                }
+                oseq = Some(seq);
+                g
+            }
+            (None, Some(c)) => glyph::Glyphs::load_chars(ds.str("font"), curve, c, ds.num("grid") > 0.0)?,
+            (None, None) => glyph::Glyphs::load(ds.str("font"), curve)?,
         };
-        let set: Vec<u8> = if chars.is_some() { (0..g.g.len() as u8).collect() } else { glyph::parse_set(ds.str("set"))? };
+        // 格子でない文字の図形は空白を置かない
+        let set: Vec<u8> = match &chars {
+            _ if otext.is_some() => (0..g.g.len() as u8).collect(),
+            Some(c) if ds.num("grid") == 0.0 => (0..g.g.len() as u8).filter(|&i| !glyph::is_space(c[i as usize])).collect(),
+            Some(_) => (0..g.g.len() as u8).collect(),
+            None => glyph::parse_set(ds.str("set"))?,
+        };
         // 数字の格子なら、円周率の桁の数はマスの数（GDR-FIT-018）
         let n = if ds.num("grid") > 0.0 {
             let hw = set.iter().map(|&d| g.g[d as usize].hw).fold(0.0, f64::max);
@@ -1932,6 +1983,19 @@ fn run(o: &Opt) -> Result<(), String> {
             None => ds.str("order").to_string(),
         };
         let mut dg = glyph::Digits::new(g, &order, n)?.with_set(set)?;
+        if order == "random" {
+            dg.randomize(n, o.seed);
+        }
+        if let Some(seq) = oseq {
+            let len = seq.len();
+            if len > n {
+                say!("文の順の文 {len} 字のうち、図形の数の {n} 字まで置きます");
+            } else {
+                say!("文の順の文 {len} 字を {:.1} 回くり返して置きます", n as f64 / len as f64);
+            }
+            dg.text_len = len;
+            dg.seq = seq;
+        }
         if let Some(l) = lyrics {
             dg.msg_bytes = l.all().len();
             dg.lyrics = Some(l);
@@ -1948,7 +2012,8 @@ fn run(o: &Opt) -> Result<(), String> {
     };
     let batch = if digit.as_ref().is_some_and(|d| !d.seq.is_empty()) {
         if batch > 1 {
-            say!("--digit-order {} なので、1 ラウンドに 1 枚だけ探します（--batch 1）", o.digit_set.str("order"));
+            let ord = if digit.as_ref().is_some_and(|d| d.text_len > 0) { "text（文の順）" } else { o.digit_set.str("order") };
+            say!("--digit-order {ord} なので、1 ラウンドに 1 枚だけ探します（--batch 1）");
         }
         1
     } else {
@@ -2387,6 +2452,28 @@ fn message(o: &Opt) -> Result<Option<Msg>, String> {
     }))
 }
 
+/// 文の順の文（GDR-FIT-020）: --digit-order-text はそのまま、--digit-order-file は UTF-8 で読み、時刻付きの歌詞なら時刻の順の行をつなぐ。行の中の時刻は外す
+fn order_text(o: &Opt) -> Result<Option<String>, String> {
+    let ds = &o.digit_set;
+    if ds.is_given("order-text") {
+        return Ok(Some(ds.str("order-text").to_string()));
+    }
+    if !ds.is_given("order-file") {
+        return Ok(None);
+    }
+    let t = crate::bits::read_file(ds.str("order-file")).map_err(|e| if e.contains("埋める文が空") { "文の順の文が空です".into() } else { e })?;
+    let t = match crate::bits::Lyrics::parse(&t) {
+        Some(l) => {
+            if l.skipped > 0 {
+                say!("歌詞の時刻の印のない行 {} 行は読みません", l.skipped);
+            }
+            l.all()
+        }
+        None => t,
+    };
+    Ok(Some(glyph::strip_inline_times(&t)))
+}
+
 /// 見える字のマス（GDR-IO-026）: 空白でなく、SVG に書く色が地の色と違う
 fn visible_cells(painted: &[Option<Shape>], ground: [f64; 3]) -> Vec<bool> {
     painted.iter().map(|b| b.is_some_and(|b| rgb(b.color) != rgb(ground))).collect()
@@ -2613,6 +2700,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         }
         fit::Stats::default()
     } else {
+        let gid = cm.digit.as_ref().map_or("kd", |dg| dg.glyphs.id());
         t.run(&mut cur, &plan, |n, best, now| {
         if let Some(m) = mv.as_mut() {
             m.step(n, now).map_err(|e| format!("動画: {e}"))?;
@@ -2623,7 +2711,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             placed.push(*b);
         }
         if let Some(b) = best {
-            d.shapes.push_str(&shape_svg(b));
+            d.shapes.push_str(&shape_svg_id(b, gid));
             d.count += 1;
             d.by_kind[match b.e.kind() {
                 Kind::Ellipse => 0,
@@ -3315,12 +3403,7 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
     Ok(())
 }
 
-/// 図形を SVG の要素にする。楕円は <ellipse>、三角形と長方形は <polygon>（GDR-FIT-006）
-fn shape_svg(b: &Shape) -> String {
-    shape_svg_id(b, "kd")
-}
-
-/// 図形 1 つの SVG（数字の字形の id の頭を与える。数字は kd・文字の格子は kc。GDR-FIT-019）
+/// 図形 1 つの SVG。楕円は <ellipse>、三角形と長方形は <polygon>（GDR-FIT-006）（数字の字形の id の頭を与える。数字は kd・文字の格子は kc。GDR-FIT-019）
 fn shape_svg_id(b: &Shape, id: &str) -> String {
     let poly = |p: &[(f64, f64)]| {
         let pts: Vec<String> = p.iter().map(|(x, y)| format!("{},{}", num1(*x), num1(*y))).collect();
@@ -3383,7 +3466,15 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
                 let ds = &o.digit_set;
                 match &cm.digit {
                     // 文字の格子（GDR-FIT-019）: 並びの縛り・傾き・使う数字は書かない
-                    Some(dg) if dg.glyphs.cell => write!(m, " digit-font={} digit-min={} digit-curve={} digit-chars={}", ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), glyph::chars_label(&dg.glyphs.chars)).unwrap(),
+                    Some(dg) if dg.glyphs.cell && ds.num("grid") > 0.0 => write!(m, " digit-font={} digit-min={} digit-curve={} digit-chars={}", ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), glyph::chars_label(&dg.glyphs.chars)).unwrap(),
+                    // 文字の図形・文の順（GDR-FIT-020）: 使う数字は書かない。文の順は文そのものは書かず字の数だけ
+                    Some(dg) if dg.glyphs.cell => {
+                        let ord = if dg.text_len > 0 { "text" } else { ds.str("order") };
+                        write!(m, " digit-order={ord} digit-font={} digit-min={} digit-curve={} digit-tilt={} digit-chars={}", ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), ds.num("tilt"), glyph::chars_label(&dg.glyphs.chars)).unwrap();
+                        if dg.text_len > 0 {
+                            write!(m, " digit-order-text={}chars", dg.text_len).unwrap();
+                        }
+                    }
                     _ => write!(m, " digit-order={} digit-font={} digit-min={} digit-curve={} digit-tilt={} digit-set={}", ds.str("order"), ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), ds.num("tilt"), ds.str("set")).unwrap(),
                 }
                 if ds.num("grid") > 0.0 {
@@ -3597,10 +3688,32 @@ mod tests {
         err("a.png b.svg --style aa --digit-message a", "文字の格子");
         let e = parse_args(["a.png", "b.svg", "--style", "aa", "--digit-chars", ""].map(String::from).into_iter()).unwrap_err();
         assert!(e.contains("1 字以上"), "{e}");
-        err("a.png b.svg --shape digit --digit-chars ／＼", "--digit-grid と一緒");
+        // 文字の図形・random・文の順（GDR-FIT-020）
+        assert!(args("a.png b.svg --shape digit --digit-chars ／＼").is_ok());
+        assert!(args("a.png b.svg --shape digit --digit-chars ／＼ --digit-order random -n 1500 --parts p.mp4 --parts-ui stream").is_ok());
+        assert!(args("a.png b.svg --shape digit --digit-order random --digit-set 01").is_ok());
+        assert!(args("a.png b.svg --shape digit --digit-order-text がんばれ -n 1500 --parts p.mp4").is_ok());
+        assert!(args("a.png b.svg --shape digit --digit-order-file l.lrc").is_ok());
+        err("a.png b.svg --shape digit --digit-chars ／＼ --digit-order pi", "free・random");
+        err("a.png b.svg --shape digit --digit-chars ／＼ --digit-set 01", "文字の図形");
+        err("a.png b.svg --shape digit --digit-grid 24 --digit-order random", "--digit-grid なし");
+        err("a.png b.svg --style binary --digit-order random", "--digit-grid なし");
+        err("a.png b.svg --shape digit --digit-order-text a --digit-order-file l.txt", "一緒に使えません");
+        let e = parse_args(["a.png", "b.svg", "--shape", "digit", "--digit-order-text", ""].map(String::from).into_iter()).unwrap_err();
+        assert!(e.contains("文が空"), "{e}");
+        for a in ["--digit-order free", "--digit-set 01", "--digit-chars ab", "--digit-message x"] {
+            err(&format!("a.png b.svg --shape digit --digit-order-text がんばれ {a}"), "文の順");
+        }
+        err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-grid 24", "--digit-grid・--digit-chars");
+        err("a.png b.svg --style aa --digit-order-text がんばれ", "作風 aa");
+        err("a.png b.svg --shape digit --digit-order-text がんばれ -n 1500 --parts p.mp4 --parts-hype --parts-hype-meter-digits on", "文の順");
+        err("a.png b.svg --shape digit --digit-chars ab -n 1500 --parts p.mp4 --parts-hype --parts-hype-meter-digits on", "文字の図形");
+        err("a.mp4 b.svg --video c.mp4 --shape digit --digit-order-text がんばれ", "文の順");
+        err("a.mp4 b.svg --video c.mp4 --shape digit --digit-chars ab --digit-order random", "--digit-order");
         err("a.png b.svg --style aa --digit-chars ／／", "重なって");
         err("a.png b.svg --style aa --parts p.mp4 --parts-hype-meter-digits on", "文字の格子");
         err("a.png b.svg --shape digit --digit-text t.txt", "--digit-grid と一緒");
+        err("a.png b.svg --shape digit --digit-text がんばれ", "--digit-order-text");
         assert!(args("a.mp4 b.svg --video c.mp4 --style aa --digit-text t.txt").is_ok());
         err("a.mp4 b.svg --video c.mp4 --style aa --digit-text c.mp4", "同じ名前");
         err("a.png b.svg --style aa --digit-text b.svg", "同じ名前");
@@ -3668,9 +3781,9 @@ mod tests {
         assert_eq!(num1(-7.56), "-7.6");
         assert_eq!(num1(437.0), "437");
         let s = Shape { e: Geom::Ellipse(fit::Ellipse { x: 129.2, y: 75.8, rx: 104.9, ry: 437.0, a: 97.9f64.to_radians() }), color: [225.0, 195.0, 176.0], delta: 0.0 };
-        assert_eq!(shape_svg(&s), r##"<ellipse rx="104.9" ry="437" transform="translate(129.2 75.8) rotate(97.9)" fill="#e1c3b0"/>"##);
+        assert_eq!(shape_svg_id(&s, "kd"), r##"<ellipse rx="104.9" ry="437" transform="translate(129.2 75.8) rotate(97.9)" fill="#e1c3b0"/>"##);
         let p = Shape { e: Geom::Tri([(1.0, 2.5), (3.0, 4.0), (5.0, 6.0)]), color: [17.0, 34.0, 51.0], delta: 0.0 };
-        assert_eq!(shape_svg(&p), r##"<polygon points="1,2.5 3,4 5,6" fill="#123"/>"##);
+        assert_eq!(shape_svg_id(&p, "kd"), r##"<polygon points="1,2.5 3,4 5,6" fill="#123"/>"##);
     }
 
     #[test]

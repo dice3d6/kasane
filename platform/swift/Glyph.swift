@@ -3,8 +3,8 @@
 //
 // 返す列（1 行に 1 つ。数は空白で区切る。フォントの大きさ 1000 の単位で、y は上向き = フォントの座標のまま）:
 //   F 上の高さ 下の深さ … フォントの字の枠（CTFontGetAscent・CTFontGetDescent。行間は入れない。列の頭に 1 回。GDR-FIT-019）
-//   G 文字          … 次の字の始まり（文字は 1 つ）
-//   A 送り幅        … その字の送り幅（G の次。GDR-FIT-019）
+//   G 文字          … 次の字の始まり（文字は Unicode のスカラー値 1 つ。隣の字と結合させない。GDR-FIT-020）
+//   A 送り幅        … その字の送り幅（G の次。GDR-FIT-019）。フォントに字形のない字は G だけ（A も輪郭もなし。誤りにするかは Rust。GDR-FIT-020）
 //   M x y           … 輪郭の始まり
 //   L x y           … 線
 //   Q cx cy x y     … 2 次の曲線
@@ -29,10 +29,13 @@ public func kp_glyph_outline(_ name: UnsafePointer<CChar>, _ chars: UnsafePointe
     // 無い名前は別のフォントで代わるので、名前を照らす
     guard CTFontCopyPostScriptName(font) as String == fname else { return fail("フォント \(fname) がありません") }
     var s = "F \(CTFontGetAscent(font)) \(CTFontGetDescent(font))\n"
-    for ch in String(cString: chars) {
+    for ch in String(cString: chars).unicodeScalars {
         var u = Array(String(ch).utf16)
         var g = [CGGlyph](repeating: 0, count: u.count)
-        guard CTFontGetGlyphsForCharacters(font, &u, &g, u.count), g[0] != 0 else { return fail("フォント \(fname) に字「\(ch)」がありません") }
+        guard CTFontGetGlyphsForCharacters(font, &u, &g, u.count), g[0] != 0 else {
+            s += "G \(ch)\n"
+            continue
+        }
         var adv = CGSize.zero
         CTFontGetAdvancesForGlyphs(font, .horizontal, &g, &adv, 1)
         s += "G \(ch)\nA \(adv.width)\n"

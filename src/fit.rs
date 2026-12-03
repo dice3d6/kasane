@@ -53,7 +53,8 @@ impl Rng {
         let v = self.f();
         (-2.0 * u.ln()).sqrt() * (2.0 * PI * v).cos()
     }
-    fn n(&mut self, k: u64) -> u64 {
+    /// 0..k の整数
+    pub fn n(&mut self, k: u64) -> u64 {
         self.next() % k
     }
 }
