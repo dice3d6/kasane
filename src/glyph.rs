@@ -24,7 +24,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "message", ty: Ty::Text(""), help: "0/1 の並びに埋める文（UTF-8 のビット。GDR-IO-025）" },
     Spec { name: "message-file", ty: Ty::Text(""), help: "埋める文のファイル（UTF-8。時刻付きの歌詞 LRC なら動画のその時刻の行）" },
     Spec { name: "chars", ty: Ty::Text(""), help: "数字の代わりに置く字（1〜64 字。半角・全角の空白は何も置かない候補。--digit-grid と一緒に。文字の格子。GDR-FIT-019）" },
-    Spec { name: "text", ty: Ty::Text(""), help: "数字の格子の字を行ごとのテキストに書き出すファイル（GDR-IO-026）" },
+    Spec { name: "text", ty: Ty::Text(""), help: "数字の格子の字を行ごとのテキストに書き出すファイル（--video は最後のコマ。GDR-IO-026・GDR-IO-027）" },
     Spec { name: "message-offset", ty: Ty::Num(-600.0, 600.0, 0.0), help: "時刻付きの文を動画に合わせるずれ（秒。正の値で早く出る）" },
 ];
 

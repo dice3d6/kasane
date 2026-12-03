@@ -892,11 +892,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             if ds.num("grid") == 0.0 {
                 return Err("--digit-text は --digit-grid と一緒に使います".into());
             }
-            if o.video_out.is_some() {
-                return Err("--digit-text は --video と一緒に使えません".into());
-            }
+            // --video は最後のコマの格子を書く（GDR-IO-027）
             let same = |x: &str| std::path::Path::new(x) == std::path::Path::new(tp);
-            if pos.iter().any(|x| same(x)) || o.parts.as_deref().is_some_and(same) {
+            if pos.iter().any(|x| same(x)) || o.parts.as_deref().is_some_and(same) || o.video_out.as_deref().is_some_and(same) {
                 return Err(format!("--digit-text が入力・出力と同じ名前です: {tp}"));
             }
         }
@@ -2175,6 +2173,9 @@ fn run_grain(cm: &Common, work: &Work, mp4: &str, n: usize) -> Result<(), String
     let (mut avg_prev, hold) = ([0.0; 3], gs.num("ground-hold"));
     let mut t_draw = 0.0;
     let mut last_shapes: Vec<Shape> = Vec::new();
+    if gridv.is_some() && o.digit_set.is_given("text") && curve.at((frames.max(1) - 1) as f64 / grain::FPS) <= 0.0 {
+        say!("最後のコマの粒度が 0 で字がないので、--digit-text は空のテキストになります");
+    }
     for f in 0..frames {
         let tt = f as f64 / grain::FPS;
         avg = grain::set_target(&mut t, src.at(start + tt)?);
@@ -2234,8 +2235,12 @@ fn run_grain(cm: &Common, work: &Work, mp4: &str, n: usize) -> Result<(), String
         }
     }
     movie::Sink::finish(sink).map_err(|e| format!("動画: {e}"))?;
-    if gridv.is_some() {
+    if let Some(gd) = &gridv {
         say!("→ {mp4}（{frames} コマ・{:.1} 秒）", started.elapsed().as_secs_f64());
+        // 最後のコマの格子をテキストに（GDR-IO-027）
+        if o.digit_set.is_given("text") {
+            write_grid_text(o.digit_set.str("text"), gd.last.as_ref().map(|(lay, vis)| (lay, gd.prev.as_slice(), vis.as_slice())), &gd.dg)?;
+        }
         follow.list = last_shapes.iter().enumerate().map(|(i, s)| fit::Kept { n: i + 1, s: *s, rate: 0.0 }).collect();
     } else {
         say!("→ {mp4}（{frames} コマ・{:.1} 秒。粒度で捨てた {}・合わせ直しで捨てた {}・探した {}・置いた {}）", started.elapsed().as_secs_f64(), sum.cut, sum.dropped, sum.searched, sum.placed);
@@ -2279,6 +2284,8 @@ struct GridVideo {
     prev: Vec<u8>,
     base: Vec<f64>,
     changed: usize,
+    /// 今のコマの割り付けと見える字のマス（--digit-text は最後のコマを書く。列が 0 のコマは None。GDR-IO-027）
+    last: Option<(dgrid::Layout, Vec<bool>)>,
 }
 
 impl GridVideo {
@@ -2308,6 +2315,7 @@ impl GridVideo {
             prev: Vec::new(),
             base: Vec::new(),
             changed: 0,
+            last: None,
         })
     }
 
@@ -2317,6 +2325,7 @@ impl GridVideo {
         if cols == 0 {
             self.cols = 0;
             self.changed = 0;
+            self.last = None;
             return Ok(Vec::new());
         }
         let lay = grid_layout(cm, &self.dg, t.w, t.h, cols)?;
@@ -2342,7 +2351,9 @@ impl GridVideo {
         self.cols = cols;
         self.rows = lay.rows;
         self.prev = ds.clone();
-        Ok(dgrid::paint(t, &cur, &lay, &ds, cm.o.threads).into_iter().flatten().collect())
+        let painted = dgrid::paint(t, &cur, &lay, &ds, cm.o.threads);
+        self.last = Some((lay, visible_cells(&painted, avg)));
+        Ok(painted.into_iter().flatten().collect())
     }
 }
 
@@ -2374,6 +2385,22 @@ fn message(o: &Opt) -> Result<Option<Msg>, String> {
         }
         None => Msg::Text(t),
     }))
+}
+
+/// 見える字のマス（GDR-IO-026）: 空白でなく、SVG に書く色が地の色と違う
+fn visible_cells(painted: &[Option<Shape>], ground: [f64; 3]) -> Vec<bool> {
+    painted.iter().map(|b| b.is_some_and(|b| rgb(b.color) != rgb(ground))).collect()
+}
+
+/// 格子の字をテキストに書く（GDR-IO-026）。格子がない（--video の最後のコマの粒度が 0。GDR-IO-027）なら空のテキスト
+fn write_grid_text(path: &str, grid: Option<(&dgrid::Layout, &[u8], &[bool])>, dg: &glyph::Digits) -> Result<(), String> {
+    let (txt, rows) = match grid {
+        Some((lay, ds, vis)) => (dgrid::text(lay, ds, &dg.glyphs.chars, vis, dg.glyphs.wide), lay.rows),
+        None => (String::new(), 0),
+    };
+    std::fs::write(path, txt).map_err(|e| format!("{path}: {e}"))?;
+    say!("テキスト → {path}（{rows} 行）");
+    Ok(())
 }
 
 /// 数字の格子の字の選び方: auto は、文字の格子なら合う字（delta。GDR-FIT-019）、ほかは 1 枚の絵は誤差拡散・動画は表のディザ
@@ -2575,12 +2602,9 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             d.shapes.push_str(&shape_svg_id(b, id));
             d.count += 1;
         }
-        // テキストに書き出す（GDR-IO-026）: 見えない字（SVG に書く色が地の色と同じ）は空白
+        // テキストに書き出す（GDR-IO-026）
         if ds.is_given("text") {
-            let visible: Vec<bool> = painted.iter().map(|b| b.is_some_and(|b| rgb(b.color) != rgb(avg))).collect();
-            let txt = dgrid::text(&lay, &digits, &dg.glyphs.chars, &visible, dg.glyphs.wide);
-            std::fs::write(ds.str("text"), txt).map_err(|e| format!("{}: {e}", ds.str("text")))?;
-            say!("テキスト → {}（{} 行）", ds.str("text"), lay.rows);
+            write_grid_text(ds.str("text"), Some((&lay, &digits, &visible_cells(&painted, avg))), dg)?;
         }
         if dg.glyphs.cell {
             say!("文字の格子: {} 列 × {} 行（{} マス・置いた字 {n_put}・字の大きさ {}）", lay.cols, lay.rows, lay.len(), lay.s);
@@ -3577,7 +3601,8 @@ mod tests {
         err("a.png b.svg --style aa --digit-chars ／／", "重なって");
         err("a.png b.svg --style aa --parts p.mp4 --parts-hype-meter-digits on", "文字の格子");
         err("a.png b.svg --shape digit --digit-text t.txt", "--digit-grid と一緒");
-        err("a.mp4 b.svg --video c.mp4 --style aa --digit-text t.txt", "--video と一緒に使えません");
+        assert!(args("a.mp4 b.svg --video c.mp4 --style aa --digit-text t.txt").is_ok());
+        err("a.mp4 b.svg --video c.mp4 --style aa --digit-text c.mp4", "同じ名前");
         err("a.png b.svg --style aa --digit-text b.svg", "同じ名前");
         err("a.png b.svg --digit-chars ／", "--shape digit と一緒");
         // 部品箱の動画（GDR-ANIM-039）: 数字の格子は -n の上限で止めない（マスの数は割り付けの後で確かめる）
