@@ -1,7 +1,7 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
 
 use crate::effect::Fx as _;
-use crate::{anim, audio, bmp, camera, dgrid, digit, effect, finale, fit, glyph, order, grain, hype, iocheck, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, scenario, synth, textsrc};
+use crate::{anim, audio, bmp, camera, dgrid, digit, effect, finale, fit, glyph, order, grain, hype, iocheck, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, scenario, silhouette, synth, textsrc};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -1968,7 +1968,9 @@ fn run(o: &Opt) -> Result<(), String> {
     };
     // 読むファイル・書き出すファイルを描く前に確かめる（GDR-CLI-007）
     let named: Vec<Layer> = ls.iter().filter(|l| o.layers.is_some() && !l.name.is_empty()).cloned().collect();
-    iocheck::files(&inputs(o, &named), &outputs(o, &named))?;
+    let mut ins = inputs(o, &named);
+    ins.extend(src_images(o));
+    iocheck::files(&ins, &outputs(o, &named))?;
     // 図形の数: 層の設定の n にも上限・精度の段階で 0 枚になって 1 枚に繰り上げるときは知らせる（GDR-CLI-009）
     {
         let lv = &LEVELS[o.quality];
@@ -2578,9 +2580,20 @@ fn check_digit(o: &mut Opt) -> Result<(), String> {
             if ds.str("order-fill") == "kaomoji" {
                 return Err(format!("--digit-order-fill kaomoji は --digit-order-unit {unit} と一緒に使えません（繰り返し・図形で補うは使えます）"));
             }
-            if unit == "image" {
-                return Err("画像の部品（--digit-order-unit image）はまだ使えません".into());
+        }
+        // 画像の部品（GDR-FIT-024）: --digit-image-* は image・mixed のときだけ。image はフォントを使わない
+        if let Some(k) = ["image-threshold", "image-invert", "image-size", "image-simplify"].iter().find(|k| ds.is_given(k))
+            && !["image", "mixed"].contains(&unit)
+        {
+            return Err(format!("--digit-{k} は --digit-order-unit image・mixed と一緒に使います"));
+        }
+        if unit == "image" {
+            if let Some(k) = ["font", "curve"].iter().find(|k| ds.is_given(k)) {
+                return Err(format!("--digit-{k} は --digit-order-unit image と一緒に使えません（画像の部品はフォントを使わない）"));
             }
+        }
+        if unit == "image" && !platform::AVAILABLE {
+            return Err("画像の部品はこの OS では使えません".into());
         }
         if ot || of {
             let by = o.style.map_or(String::new(), |st| format!("（作風 {} が決めています）", st.name));
@@ -2714,18 +2727,33 @@ fn order_units(o: &Opt, n: usize, curve: usize) -> Result<glyph::TextOrder, Stri
         say!("置く字が {max} 字を超える塊 {cut} 個は、頭から {max} 字で切ります（--digit-order-unit-max）");
     }
     let mut pieces = Vec::new();
+    let mut shapes: std::collections::HashMap<String, glyph::Piece> = std::collections::HashMap::new();
     for p in parts {
         match p {
             textsrc::Part::Chars(s) => pieces.extend(s.chars().map(glyph::Piece::Char)),
             textsrc::Part::Whole(w) => pieces.push(glyph::Piece::Whole(w)),
             textsrc::Part::Image(path, line) => {
-                return Err(format!("{line} 行目の画像の行（{}{path}）: 画像の部品はまだ使えません（行の頭の {} を字として置くなら {}{} と書きます）", pre.image, pre.image, pre.escape, pre.image));
+                let full = image_path(o, &path)?;
+                if !shapes.contains_key(&full) {
+                    let at = if unit == "mixed" { format!("{line} 行目の画像の行（{}{path}）", pre.image) } else { format!("{line} 行目の画像（{path}）") };
+                    let hint = if unit == "mixed" { format!("（行の頭の {} を字として置くなら {}{} と書きます）", pre.image, pre.escape, pre.image) } else { String::new() };
+                    let (contours, hw) = image_shape(ds, &full).map_err(|e| format!("{at}: {e}{hint}"))?;
+                    let label: String = path.chars().filter(|&c| glyph::is_text_char(c)).collect();
+                    shapes.insert(full.clone(), glyph::Piece::Image { key: full.clone(), label, contours, hw });
+                }
+                pieces.push(shapes[&full].clone());
             }
         }
     }
     if pieces.is_empty() {
         return Err("文の順の文が空です（置く部品がありません）".into());
     }
+    if !shapes.is_empty() {
+        let edges: usize = shapes.values().map(|p| if let glyph::Piece::Image { contours, .. } = p { contours.iter().map(Vec::len).sum() } else { 0 }).sum();
+        say!("画像の部品 {} 種（輪郭の辺 {edges}）", shapes.len());
+    }
+    // 画像だけの src（unit image）はフォントを使わない（GDR-FIT-024）
+    let font = if unit == "image" { "" } else { font };
     let mut to = glyph::Glyphs::load_pieces(font, curve, &pieces)?;
     if to.cut {
         say!("文の順の部品が 255 種を超えたので、256 種目の部品の手前で切ります（{} 部品）", to.seq.len());
@@ -2737,6 +2765,58 @@ fn order_units(o: &Opt, n: usize, curve: usize) -> Result<glyph::TextOrder, Stri
     }
     to.seq.truncate(n);
     Ok(to)
+}
+
+/// 画像の部品のパス（GDR-FIT-024）: src のファイルからの相対（--digit-order-text なら作業の場所から）。`~/` は HOME から
+fn image_path(o: &Opt, path: &str) -> Result<String, String> {
+    let ds = &o.digit_set;
+    if let Some(rest) = path.strip_prefix("~/") {
+        let home = std::env::var("HOME").map_err(|_| format!("~/ を開く HOME がありません: {path}"))?;
+        return Ok(format!("{}/{rest}", home.trim_end_matches('/')));
+    }
+    let p = std::path::Path::new(path);
+    if p.is_absolute() || !ds.is_given("order-file") {
+        return Ok(path.to_string());
+    }
+    let base = std::path::Path::new(ds.str("order-file")).parent().unwrap_or(std::path::Path::new(""));
+    Ok(base.join(p).to_string_lossy().into_owned())
+}
+
+/// 画像を読んで部品の形にする（GDR-FIT-024）: 白黒にし、輪郭を取り、外接の箱の真ん中を原点に高さ 2 に
+fn image_shape(ds: &opts::Set, path: &str) -> Result<(Vec<Vec<(f64, f64)>>, f64), String> {
+    if !platform::AVAILABLE {
+        return Err("画像の部品はこの OS では使えません".into());
+    }
+    let b = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let (w, h, px) = platform::image_load(&b).ok_or_else(|| format!("{path} を画像として読めません"))?;
+    let cfg = silhouette::Cfg { size: ds.num("image-size").round() as usize, threshold: ds.num("image-threshold"), invert: ds.str("image-invert") == "on", simplify: ds.num("image-simplify") };
+    let (m, mw, mh) = silhouette::mask(&px, w, h, &cfg);
+    let cs = silhouette::trace(&m, mw, mh, cfg.simplify);
+    silhouette::normalize(&cs).ok_or_else(|| format!("{path} の形が空です（--digit-image-threshold・--digit-image-invert で形にする所を変えます）"))
+}
+
+/// src の画像の部品（読むファイルの確かめに足す。GDR-CLI-007）: 行の番号付きの名前とパス。src を読めなければ空（誤りは読む所で出す）
+fn src_images(o: &Opt) -> Vec<iocheck::File> {
+    let ds = &o.digit_set;
+    let unit = ds.str("order-unit");
+    if o.kinds.only() != Some(Kind::Digit) || !["image", "mixed"].contains(&unit) {
+        return Vec::new();
+    }
+    let text = if ds.is_given("order-text") {
+        ds.str("order-text").to_string()
+    } else {
+        let mib = ds.num("order-file-max");
+        match textsrc::read_text(ds.str("order-file"), (mib * 1048576.0) as usize, mib) {
+            Ok((t, _)) => t,
+            Err(_) => return Vec::new(),
+        }
+    };
+    let Ok(pre) = prefixes(ds) else { return Vec::new() };
+    let (parts, _) = textsrc::split_units(&text, unit, 64, pre);
+    parts
+        .into_iter()
+        .filter_map(|p| if let textsrc::Part::Image(path, line) = p { image_path(o, &path).ok().map(|f| iocheck::File::new(format!("src の {line} 行目の画像"), f)) } else { None })
+        .collect()
 }
 
 /// 数字の列のファイル（`--digit-order-file-as digits`。GDR-ANIM-040）: 読んだ列を --digit-order の数字の列に移し、
@@ -3988,9 +4068,14 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
                     // 文字の図形・文の順（GDR-FIT-020）: 使う数字は書かない。文の順は文そのものは書かず字の数だけ
                     Some(dg) if dg.glyphs.cell => {
                         let ord = dg.order.meta_order(ds.str("order"));
-                        write!(m, " digit-order={ord} digit-font={} digit-min={} digit-curve={} digit-tilt={}", ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), ds.num("tilt")).unwrap();
-                        // src の区切り（GDR-FIT-023）: 1 字の字形が無い区切り（line・word・image）は digit-chars を書かない
+                        // src の区切り（GDR-FIT-023）: 1 字の字形が無い区切り（line・word・image）は digit-chars を書かない。
+                        // 画像だけ（image）はフォントを使わないので digit-font・digit-curve も書かない（GDR-FIT-024）
                         let unit = ds.str("order-unit");
+                        if unit == "image" {
+                            write!(m, " digit-order={ord} digit-min={} digit-tilt={}", (ds.num("min") * 10.0).ceil() / 10.0, ds.num("tilt")).unwrap();
+                        } else {
+                            write!(m, " digit-order={ord} digit-font={} digit-min={} digit-curve={} digit-tilt={}", ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), ds.num("tilt")).unwrap();
+                        }
                         if !["line", "word", "image"].contains(&unit) {
                             write!(m, " digit-chars={}", glyph::chars_label(&dg.glyphs.chars)).unwrap();
                         }
@@ -4006,6 +4091,9 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
                                     if unit == "mixed" && ds.is_given(k) {
                                         write!(m, " digit-{k}={}", ds.str(k)).unwrap();
                                     }
+                                }
+                                if ["image", "mixed"].contains(&unit) {
+                                    write!(m, " digit-image-threshold={} digit-image-invert={} digit-image-size={} digit-image-simplify={}", ds.num("image-threshold"), ds.str("image-invert"), ds.num("image-size").round(), ds.num("image-simplify")).unwrap();
                                 }
                             }
                             if ds.is_given("order-file") {
@@ -4195,6 +4283,51 @@ mod tests {
         err(&format!("{d} --digit-order-text abc --digit-order-unit mixed --digit-order-prefix-image ab"), "1 字です");
         err(&format!("{d} --digit-order-file s.bin --digit-order-file-as bytes --digit-order-unit word"), "--digit-order-file-as text");
         err(&format!("{d} --digit-order-text abc --digit-order-unit line --digit-order-fill kaomoji"), "一緒に使えません");
+        // 画像の部品（GDR-FIT-024）
+        assert!(args(&format!("{d} --digit-order-file s.txt --digit-order-unit image --digit-image-threshold 0.3 --digit-image-invert on")).is_ok());
+        err(&format!("{d} --digit-order-text abc --digit-order-unit line --digit-image-size 64"), "image・mixed と一緒");
+        err(&format!("{d} --digit-order-file s.txt --digit-order-unit image --digit-font Menlo"), "フォントを使わない");
+        err(&format!("{d} --digit-order-file s.txt --digit-order-unit image --digit-order-unit-max 4"), "line・word・mixed");
+    }
+
+    /// 画像の部品を通しで描く（GDR-FIT-024）: src のファイルからの相対のパス・同じ画像は 1 種・読めない画像は行の番号付きの誤り
+    #[test]
+    fn image_parts_run() {
+        let d = std::env::temp_dir().join(format!("kasane_img_{}", std::process::id()));
+        std::fs::create_dir_all(d.join("icons")).unwrap();
+        // 8×8 の白地に黒い四角（BMP・24 ビット・下の行から）
+        let mut px = Vec::new();
+        for y in (0..8).rev() {
+            for x in 0..8 {
+                let on = (2..6).contains(&x) && (2..6).contains(&y);
+                px.extend(if on { [0u8; 3] } else { [255u8; 3] });
+            }
+        }
+        let mut bmp = b"BM".to_vec();
+        for v in [54 + px.len() as u32, 0, 54, 40, 8, 8] {
+            bmp.extend(v.to_le_bytes());
+        }
+        bmp.extend(1u16.to_le_bytes());
+        bmp.extend(24u16.to_le_bytes());
+        for v in [0u32, px.len() as u32, 2835, 2835, 0, 0] {
+            bmp.extend(v.to_le_bytes());
+        }
+        bmp.extend(&px);
+        std::fs::write(d.join("icons/sq.bmp"), &bmp).unwrap();
+        std::fs::write(d.join("in.bmp"), &bmp).unwrap();
+        std::fs::write(d.join("src.txt"), "あ\n@icons/sq.bmp\n@icons/sq.bmp\n").unwrap();
+        std::fs::write(d.join("bad.txt"), "あ\n@icons/nai.bmp\n").unwrap();
+        let p = |s: &str| d.join(s).to_string_lossy().into_owned();
+        let run = |src: &str, out: &str| run_args(format!("{} {} --shape digit -s 64 -n 6 --digit-order-file {} --digit-order-unit mixed --digit-order-fill repeat", p("in.bmp"), p(out), p(src)).split_whitespace().map(String::from));
+        let (code, e) = run("src.txt", "a.svg");
+        assert_eq!(code, 0, "{e}");
+        let svg = std::fs::read_to_string(p("a.svg")).unwrap();
+        assert!(svg.contains("digit-order-text=3parts") && svg.contains("digit-order-unit=mixed") && svg.contains("digit-image-size=128"), "{svg}");
+        // 表は あ と四角の 2 種
+        assert_eq!(svg.matches("<path id=").count(), 2);
+        let (code, e) = run("bad.txt", "b.svg");
+        assert!(code == 1 && e.contains("src の 2 行目の画像のファイルがありません"), "{e}");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// 2 回書いたら誤り・数の上限・値が無いときの文（GDR-CLI-009）

@@ -85,11 +85,13 @@ pub struct Glyphs {
     pub wide: bool,
 }
 
-/// src の区切りの部品（GDR-FIT-023）: 1 字ずつの字か、丸ごと 1 つの字形にする塊
+/// src の区切りの部品（GDR-FIT-023）: 1 字ずつの字か、丸ごと 1 つの字形にする塊か、画像の形（GDR-FIT-024。
+/// key は同じ画像を 1 種にする鍵、label は台本のラベル、輪郭は外接の箱の真ん中が原点・高さ 2 に整えたもの）
 #[derive(Clone, Debug, PartialEq)]
 pub enum Piece {
     Char(char),
     Whole(String),
+    Image { key: String, label: String, contours: Vec<Vec<(f64, f64)>>, hw: f64 },
 }
 
 /// 文の順の字形と並び（GDR-FIT-020・GDR-FIT-021）
@@ -242,13 +244,22 @@ impl Glyphs {
                         add(' ');
                     }
                 }
+                Piece::Image { .. } => {}
             }
         }
-        if uniq.iter().all(|&c| !is_text_char(c)) {
+        let images = pieces.iter().any(|p| matches!(p, Piece::Image { .. }));
+        if !images && uniq.iter().all(|&c| !is_text_char(c)) {
             return Err("文の順の文に置く字がありません（空白と改行だけ）".into());
         }
-        let s: String = uniq.iter().collect();
-        let out = crate::platform::glyph_outline(font, &s)?;
+        // 字が無ければフォントを読まない（画像だけ。font が空ならフォントを使わない。GDR-FIT-024）
+        let out = if uniq.is_empty() {
+            if !font.is_empty() {
+                crate::platform::glyph_outline(font, "0")?;
+            }
+            String::new()
+        } else {
+            crate::platform::glyph_outline(font, &uniq.iter().collect::<String>())?
+        };
         Glyphs::parse_pieces(&out, font, curve, &uniq, pieces)
     }
 
@@ -303,8 +314,14 @@ impl Glyphs {
                     }
                     (Piece::Whole(body.trim().to_string()), RawGlyph { adv: Some(x), ..g })
                 }
+                // 画像の形はもう高さ 2 に整えてある（字の枠を通さない）。表の上では輪郭なしの仮の字で場所を取る
+                Piece::Image { key, label, contours, hw } => (Piece::Image { key: key.clone(), label: label.clone(), contours: contours.clone(), hw: *hw }, RawGlyph { adv: None, contours: Vec::new() }),
             };
-            let k = match kinds.iter().position(|q| *q == key) {
+            let same = |q: &Piece| match (q, &key) {
+                (Piece::Image { key: a, .. }, Piece::Image { key: b, .. }) => a == b,
+                _ => *q == key,
+            };
+            let k = match kinds.iter().position(same) {
                 Some(k) => k,
                 None if kinds.len() == 255 => {
                     cut = true;
@@ -321,19 +338,37 @@ impl Glyphs {
         if kinds.is_empty() {
             return Err(format!("文の順の文に、フォント {font} で置ける字がありません"));
         }
+        // 印の字: 塊と画像は私用領域の字（ラベルは wholes の順）
         let mut wholes = Vec::new();
         let kc: Vec<char> = kinds
             .iter()
             .map(|k| match k {
                 Piece::Char(c) => *c,
-                Piece::Whole(w) => {
+                Piece::Whole(w) | Piece::Image { label: w, .. } => {
                     wholes.push(w.clone());
                     char::from_u32(0xF0000 + wholes.len() as u32 - 1).unwrap()
                 }
             })
             .collect();
-        let g = Glyphs::from_raw(frame, kr, font, n, &kc, false)?;
-        let whole = (0..wholes.len()).map(|i| kc.iter().position(|&c| c as u32 == 0xF0000 + i as u32).map(|p| p as u8)).collect();
+        // 字と塊はフォントの枠で整え、画像は整えた形をそのまま、表の順に並べる
+        let text_at: Vec<usize> = (0..kinds.len()).filter(|&i| !matches!(kinds[i], Piece::Image { .. })).collect();
+        let mut g = if text_at.is_empty() {
+            Glyphs { g: Vec::new(), font: font.to_string(), curve: n, chars: Vec::new(), cell: true, wide: false }
+        } else {
+            let kr: Vec<RawGlyph> = text_at.iter().map(|&i| kr[i].clone()).collect();
+            let kc: Vec<char> = text_at.iter().map(|&i| kc[i]).collect();
+            Glyphs::from_raw(frame, kr, font, n, &kc, false)?
+        };
+        let mut text_g = std::mem::take(&mut g.g).into_iter();
+        g.g = kinds
+            .iter()
+            .map(|k| match k {
+                Piece::Image { contours, hw, .. } => Glyph { contours: contours.clone(), hw: *hw },
+                _ => text_g.next().expect("字の字形の数"),
+            })
+            .collect();
+        g.chars = kc;
+        let whole = (0..wholes.len()).map(|i| g.chars.iter().position(|&c| c as u32 == 0xF0000 + i as u32).map(|p| p as u8)).collect();
         Ok(TextOrder { glyphs: g, seq, skipped: bad, cut, whole, wholes })
     }
 
