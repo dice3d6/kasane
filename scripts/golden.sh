@@ -1,0 +1,110 @@
+#!/bin/bash
+# 前後比べの道具（GDR-DEV-006）: 振る舞いを変えない整理の前後で、同じ入力に同じ出力を返すかを比べる。正解のファイルは持たない。
+# 字形は OS のフォントから取るので、基準は機器に依る。基準はコミットせず、整理の前のコミットで save、段ごとに check する。macOS 専用の開発の道具
+# 使い方: scripts/golden.sh save|check [基準の置き場所（既定 tmp/golden）]
+# 比べるもの: SVG・知らせの文（経過の秒と出力の場所を消す）・--digit-text のテキスト・部品箱の区切りの表・動画（KASANE_RAW_MOV=1 の .raw.mov）・誤りの文
+set -u
+mode=${1:?save か check}
+root=$(cd "$(dirname "$0")/.." && pwd)
+base=${2:-$root/tmp/golden}
+k=$root/target/release/kasane
+img=$root/examples/in_00.jpg
+mov=$root/examples/in_00/effect_aurora.mp4
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+out=$work/out; mkdir -p "$out"
+sums=$work/sums.txt; : > "$sums"
+lrc=$work/l.lrc
+printf '[ti:x]\n[00:00.50]かさね<00:01.00>は\n[00:01.50][00:02.50]重ね\nnote\n' > "$lrc"
+bin=$work/bin.dat
+head -c 4096 "$img" > "$bin"
+
+# 1 組: 名前・引数（出力は $out/名前.*）。知らせの文は秒とパスを消して比べる
+case_() {
+  local name=$1; shift
+  rm -rf "$out"; mkdir -p "$out"
+  ( cd "$out" && KASANE_RAW_MOV=1 "$k" "$@" ) > "$out/log.txt" 2>&1
+  echo "status $?" >> "$out/log.txt"
+  sed -E -e 's/[0-9]+\.[0-9]+ 秒/N 秒/g' -e 's/（[0-9.]+ 秒）/（N 秒）/g' -e "s|$out/||g" -e "s|$work/||g" -e "s|$root/||g" "$out/log.txt" > "$out/log.norm"
+  rm "$out/log.txt"
+  for f in $(cd "$out" && ls | sort); do
+    case $f in *.mp4) continue ;; esac   # MP4 は入れ物に書いた時刻が毎回変わる。.raw.mov で比べる
+    echo "$name/$f $(shasum -a 256 "$out/$f" | cut -d' ' -f1)" >> "$sums"
+  done
+}
+
+c=(--shape digit -s 400)
+# 数字の図形（自由・円周率・数字の列・使う数字）
+case_ digit_free "$img" a.svg "${c[@]}" -n 80
+case_ digit_pi "$img" a.svg "${c[@]}" -n 60 --digit-order pi
+case_ digit_list "$img" a.svg "${c[@]}" -n 60 --digit-order 31415 --digit-set 1345
+case_ digit_set "$img" a.svg "${c[@]}" -n 60 --digit-set 01 --batch 4
+# 数字の格子（binary・円周率・文のビット・時刻付きの歌詞）
+case_ grid_binary "$img" a.svg --style binary --digit-grid 24 --digit-text t.txt
+case_ grid_pi "$img" a.svg --shape digit --digit-grid 20 --digit-order pi -a 1 -s 600
+case_ grid_msg "$img" a.svg --style binary --digit-grid 24 --digit-message かさねは重ね
+case_ grid_lrc "$img" a.svg --style binary --digit-grid 24 --digit-message-file "$lrc"
+# 文字の格子（aa）
+case_ grid_aa "$img" a.svg --style aa --digit-grid 24 --digit-text t.txt
+# 文字の図形（自由・乱数）
+case_ chars_free "$img" a.svg "${c[@]}" -n 60 --digit-chars あいう! --batch 4
+case_ chars_random "$img" a.svg "${c[@]}" -n 60 --digit-chars あいう! --digit-order random --seed 3
+# 文の順（読み方・尾・文が図形の数以上・--batch）
+case_ text_fill "$img" a.svg "${c[@]}" -n 60 --digit-order-text がんばれ！
+case_ text_fill_batch "$img" a.svg "${c[@]}" -n 60 --digit-order-text がんばれ！ --digit-order-fill ellipse,rect,triangle --batch 4
+case_ text_repeat "$img" a.svg "${c[@]}" -n 40 --digit-order-text がんばれ！ --digit-order-fill repeat --batch 4
+case_ text_long "$img" a.svg "${c[@]}" -n 8 --digit-order-text がんばれ！ありがとう --batch 4
+case_ text_kaomoji "$img" a.svg "${c[@]}" -n 60 --digit-order-text がんばれ --digit-order-fill kaomoji --digit-order-fill-kaomoji-whole 5
+case_ text_kaomoji_custom "$img" a.svg "${c[@]}" -n 40 --digit-order-text が --digit-order-fill kaomoji --digit-order-fill-kaomoji "(・∀・) (´∀｀)"
+case_ file_text "$img" a.svg "${c[@]}" -n 40 --digit-order-file "$lrc"
+case_ file_lossy "$img" a.svg "${c[@]}" -n 40 --digit-order-file "$bin" --digit-order-file-as lossy
+case_ file_bytes "$img" a.svg "${c[@]}" -n 40 --digit-order-file "$bin" --digit-order-file-as bytes
+case_ file_hex "$img" a.svg "${c[@]}" -n 40 --digit-order-file "$bin" --digit-order-file-as hex
+# 動画の数字の格子（文のビット・時刻付きの歌詞）
+case_ video_grid "$mov" a.svg --video v.mp4 --style binary --video-len 1 --video-size 240 --digit-text t.txt
+case_ video_lrc "$mov" a.svg --video v.mp4 --style binary --video-len 2 --video-size 240 --digit-message-file "$lrc" --digit-message-offset 0.5
+# 部品箱（箱 UI のメーター: 円周率と自由・ストリーム UI）
+case_ parts_pi "$img" a.svg "${c[@]}" -n 30 --digit-order pi --parts p.mp4 --parts-hype --parts-len 3
+case_ parts_free "$img" a.svg "${c[@]}" -n 30 --parts p.mp4 --parts-hype --parts-len 3
+case_ parts_stream "$img" a.svg "${c[@]}" -n 30 --digit-order-text がんばれ --digit-order-fill kaomoji --digit-order-fill-kaomoji-whole 3 --parts p.mp4 --parts-ui stream
+# 読み戻し
+"$k" "$img" "$work/m.svg" --style binary --digit-grid 24 --digit-message かさね > /dev/null 2>&1
+echo "read_back $("$k" --digit-read "$work/m.svg" 2>&1 | shasum -a 256 | cut -d' ' -f1)" >> "$sums"
+# 誤りの文（全文で）
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  msg=$(eval "\"$k\" \"$img\" \"$work/e.svg\" $line" 2>&1 | head -1)
+  echo "err [$line] $msg" >> "$sums"
+done <<'EOF'
+--shape digit --digit-chars ／＼ --digit-order pi
+--shape digit --digit-chars ／＼ --digit-set 01
+--shape digit --digit-grid 24 --digit-order random
+--shape digit --digit-order-text a --digit-order-file l.txt
+--shape digit --digit-order-text がんばれ --digit-order free
+--shape digit --digit-order-text がんばれ --digit-grid 24
+--style aa --digit-order-text がんばれ
+--shape digit --digit-order-text がんばれ --digit-order-file-as hex
+--shape digit --digit-order-text がんばれ --digit-order-fill digit
+--shape digit --digit-order-text がんばれ --digit-order-fill-kaomoji '(・∀・)'
+--shape digit --digit-order pi --digit-order-fill ellipse
+--shape digit --digit-text がんばれ
+--shape digit --digit-set 01 --digit-order 012
+--style binary --digit-tilt 0
+--shape digit --digit-message a --digit-order pi
+--shape digit --digit-chars ab -n 1500 --parts p.mp4 --parts-hype --parts-hype-meter-digits on
+EOF
+
+mkdir -p "$base"
+case $mode in
+  save)
+    cp "$sums" "$base/sums.txt"
+    echo "基準を取りました: $base/sums.txt（$(wc -l < "$sums" | tr -d ' ') 行）"
+    ;;
+  check)
+    if diff "$base/sums.txt" "$sums" > "$work/diff.txt"; then
+      echo "同じです（$(wc -l < "$sums" | tr -d ' ') 行）"
+    else
+      echo "違いがあります:"; cat "$work/diff.txt"; exit 1
+    fi
+    ;;
+  *) echo "save か check"; exit 2 ;;
+esac
