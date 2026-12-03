@@ -102,7 +102,7 @@ mod tests {
         assert_eq!(d.order.fixed(1), crate::order::Fixed::Glyph(0));
         assert_eq!(d.order.fixed(2), crate::order::Fixed::Glyph(0));
         let k = crate::geom::Kinds::parse("ellipse,rect").unwrap();
-        d.order.fill = Some(k);
+        d.order.rule = crate::order::Rule::Text { len: 2, tail: crate::order::Tail::Shapes(k) };
         assert_eq!(d.order.fixed(2), crate::order::Fixed::Fill(k));
         // 乱数の並びは種で決まる
         let mut d = Digits::new(g.clone(), "random", 5).unwrap().with_set(vec![0]).unwrap();

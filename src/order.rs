@@ -25,6 +25,30 @@ pub enum Rule {
     Random,
     /// 埋めた文のビット（GDR-IO-025）: 文のバイトの数と、時刻付きの歌詞（--video ではコマの時刻の行を埋め、並びには入れない）
     Bits { bytes: usize, lyrics: Option<crate::bits::Lyrics> },
+    /// 文の順（GDR-FIT-020）: 文の字の数と、頼んだ尾（文が図形の数より短いときの残り。効くかは `len` と図形の数で決まる）
+    Text { len: usize, tail: Tail },
+}
+
+/// 文の順の尾（`--digit-order-fill`。GDR-FIT-021・022）: 文が尽きた後に置くもの
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tail {
+    /// 文を頭から繰り返す（`repeat`）
+    Repeat,
+    /// 図形で補う（`--shape` と同じ書き方）
+    Shapes(Kinds),
+    /// 顔文字で補う（頭の whole 枚は丸ごと・custom は `--digit-order-fill-kaomoji` の一覧か）。並びは顔文字の分まで延びている
+    Kaomoji { whole: usize, custom: bool },
+}
+
+impl Tail {
+    /// metadata の `digit-order-fill` の値
+    fn label(&self) -> String {
+        match self {
+            Tail::Repeat => "repeat".to_string(),
+            Tail::Shapes(k) => k.label(),
+            Tail::Kaomoji { whole, custom } => format!("kaomoji digit-order-fill-kaomoji-whole={whole} digit-order-fill-kaomoji={}", if *custom { "custom" } else { "builtin" }),
+        }
+    }
 }
 
 /// メーター・流れる列の数字の書き方（GDR-FIT-016）
@@ -47,10 +71,6 @@ pub struct Order {
     pub seq: Vec<u8>,
     /// 図形の数（円周率の桁の数・格子ならマスの数）
     pub n: usize,
-    /// 文の順の文の字の数（文の順でなければ 0。GDR-FIT-020）
-    pub text_len: usize,
-    /// 並びを置き終えたら埋める図形の種類（None なら並びを繰り返す。GDR-FIT-021）
-    pub fill: Option<Kinds>,
 }
 
 impl Order {
@@ -63,12 +83,38 @@ impl Order {
             s if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => (Rule::List, s.bytes().map(|b| b - b'0').collect()),
             s => return Err(format!("--digit-order は free・pi・数字の列（0〜9）です: {s}")),
         };
-        Ok(Order { rule, seq, n, text_len: 0, fill: None })
+        Ok(Order { rule, seq, n })
     }
 
     /// 自由か（並びの縛りがなく、字も探す）
     pub fn is_free(&self) -> bool {
         self.seq.is_empty()
+    }
+
+    /// 文の順か（GDR-FIT-020）
+    pub fn is_text(&self) -> bool {
+        matches!(self.rule, Rule::Text { .. })
+    }
+
+    /// 並びを置き終えたら埋める図形の種類（文の順で、図形で補うと頼み、文が図形の数より短いときだけ。GDR-FIT-021）
+    pub fn fill(&self) -> Option<Kinds> {
+        match &self.rule {
+            Rule::Text { len, tail: Tail::Shapes(k) } if *len < self.n => Some(*k),
+            _ => None,
+        }
+    }
+
+    /// metadata の頭の `digit-order` の値（文の順は text。ほかは付けた値 given）
+    pub fn meta_order<'a>(&self, given: &'a str) -> &'a str {
+        if self.is_text() { "text" } else { given }
+    }
+
+    /// metadata の文の順の鍵（文そのものは書かず字の数と尾だけ）
+    pub fn meta_text(&self) -> Option<String> {
+        match &self.rule {
+            Rule::Text { len, tail } => Some(format!(" digit-order-text={len}chars digit-order-fill={}", tail.label())),
+            _ => None,
+        }
     }
 
     /// 時刻付きの歌詞（埋めた文が歌詞で、--video でコマごとに引くとき）
@@ -103,7 +149,7 @@ impl Order {
 
     /// 置いた数 placed の次の縛り: 並びがなければ Free・並びの中なら Glyph・埋める種類があり並びを置き終えたら Kind（GDR-FIT-021）
     pub fn fixed(&self, placed: usize) -> Fixed {
-        match (self.seq.is_empty(), self.fill) {
+        match (self.seq.is_empty(), self.fill()) {
             (true, _) => Fixed::Free,
             (false, Some(k)) if placed >= self.seq.len() => Fixed::Fill(k),
             _ => Fixed::Glyph(self.seq[placed % self.seq.len()]),
@@ -200,6 +246,45 @@ pub fn pi_digits(n: usize) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 決まりと尾の組ごとの問いの答え（GDR-DEV-006）: 自由か・頭と文の終わりの縛り・補う図形・文の順か・メーター・歌詞・metadata の 3 つの差し込み口
+    #[test]
+    fn answers_by_rule_and_tail() {
+        let k = Kinds::parse("ellipse,rect").unwrap();
+        let lrc = crate::bits::Lyrics::parse("[00:01.00]a\n").unwrap();
+        let o = |rule: Rule, seq: &[u8]| Order { rule, seq: seq.to_vec(), n: 5 };
+        let text = |len: usize, tail: Tail| Order { rule: Rule::Text { len, tail }, seq: vec![0; len.min(5)], n: 5 };
+        let pi = Meter { point: true, lead: true, mark: vec![(762, 767)] };
+        let none = Meter::default();
+        #[rustfmt::skip]
+        let rows: Vec<(&str, Order, bool, Fixed, Fixed, Option<Kinds>, bool, Meter, bool, &str, Option<&str>, Option<&str>)> = vec![
+            // 名前・並び・自由か・fixed(0)・fixed(2)・補う図形・文の順か・メーター・歌詞・meta_order・meta_text・meta_message
+            ("free", o(Rule::Free, &[]), true, Fixed::Free, Fixed::Free, None, false, none.clone(), false, "free", None, None),
+            ("pi", o(Rule::Pi, &[3, 1, 4]), false, Fixed::Glyph(3), Fixed::Glyph(4), None, false, pi, false, "free", None, None),
+            ("list", o(Rule::List, &[1, 2]), false, Fixed::Glyph(1), Fixed::Glyph(1), None, false, none.clone(), false, "free", None, None),
+            ("random", o(Rule::Random, &[7, 8, 9]), false, Fixed::Glyph(7), Fixed::Glyph(9), None, false, none.clone(), false, "free", None, None),
+            ("bits", o(Rule::Bits { bytes: 3, lyrics: None }, &[0, 1]), false, Fixed::Glyph(0), Fixed::Glyph(0), None, false, none.clone(), false, "free", None, Some(" digit-message=3bytes")),
+            ("bits 0 バイト", o(Rule::Bits { bytes: 0, lyrics: None }, &[0]), false, Fixed::Glyph(0), Fixed::Glyph(0), None, false, none.clone(), false, "free", None, None),
+            ("lyrics", o(Rule::Bits { bytes: 1, lyrics: Some(lrc) }, &[]), true, Fixed::Free, Fixed::Free, None, false, none.clone(), true, "free", None, Some(" digit-message=1bytes")),
+            ("text repeat", text(2, Tail::Repeat), false, Fixed::Glyph(0), Fixed::Glyph(0), None, true, none.clone(), false, "text", Some(" digit-order-text=2chars digit-order-fill=repeat"), None),
+            ("text shapes 短い", text(2, Tail::Shapes(k)), false, Fixed::Glyph(0), Fixed::Fill(k), Some(k), true, none.clone(), false, "text", Some(" digit-order-text=2chars digit-order-fill=ellipse,rect"), None),
+            ("text shapes 長い", text(5, Tail::Shapes(k)), false, Fixed::Glyph(0), Fixed::Glyph(0), None, true, none.clone(), false, "text", Some(" digit-order-text=5chars digit-order-fill=ellipse,rect"), None),
+            ("text kaomoji", text(2, Tail::Kaomoji { whole: 40, custom: false }), false, Fixed::Glyph(0), Fixed::Glyph(0), None, true, none.clone(), false, "text", Some(" digit-order-text=2chars digit-order-fill=kaomoji digit-order-fill-kaomoji-whole=40 digit-order-fill-kaomoji=builtin"), None),
+            ("text kaomoji custom", text(2, Tail::Kaomoji { whole: 3, custom: true }), false, Fixed::Glyph(0), Fixed::Glyph(0), None, true, none.clone(), false, "text", Some(" digit-order-text=2chars digit-order-fill=kaomoji digit-order-fill-kaomoji-whole=3 digit-order-fill-kaomoji=custom"), None),
+        ];
+        for (name, od, free, f0, f2, fill, is_text, meter, lyr, mo, mt, mm) in rows {
+            assert_eq!(od.is_free(), free, "{name}");
+            assert_eq!(od.fixed(0), f0, "{name}");
+            assert_eq!(od.fixed(2), f2, "{name}");
+            assert_eq!(od.fill(), fill, "{name}");
+            assert_eq!(od.is_text(), is_text, "{name}");
+            assert_eq!(od.meter(), meter, "{name}");
+            assert_eq!(od.lyrics().is_some(), lyr, "{name}");
+            assert_eq!(od.meta_order("free"), mo, "{name}");
+            assert_eq!(od.meta_text().as_deref(), mt, "{name}");
+            assert_eq!(od.meta_message().as_deref(), mm, "{name}");
+        }
+    }
 
     #[test]
     fn pi_matches_known_digits() {

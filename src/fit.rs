@@ -1602,7 +1602,7 @@ mod tests {
             t.params.kinds = Kinds::parse("digit").unwrap();
             t.params.digit_min = 2.0;
             let mut d = (*odd_digits("314")).clone();
-            d.order.fill = Some(Kinds::parse("rect,triangle").unwrap());
+            d.order.rule = crate::order::Rule::Text { len: 3, tail: crate::order::Tail::Shapes(Kinds::parse("rect,triangle").unwrap()) };
             t.digit = Some(std::sync::Arc::new(d));
             let mut out = Vec::new();
             let mut cur = vec![128.0; 48 * 32 * 3];

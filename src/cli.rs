@@ -1824,7 +1824,7 @@ fn run(o: &Opt) -> Result<(), String> {
     let digit = digit_setup(o, lv, &work)?;
     // 並びの縛りがあれば 1 ラウンドに 1 枚。図形で補うときは、文の字の間だけ 1 枚ずつ（GDR-FIT-021）
     let batch = match digit.as_deref() {
-        Some(d) if !d.order.is_free() && d.order.fill.is_some() => {
+        Some(d) if !d.order.is_free() && d.order.fill().is_some() => {
             if batch > 1 {
                 say!("文の順の字の間は 1 ラウンドに 1 枚ずつ、補う図形は {batch} 枚ずつ探します");
             }
@@ -1832,7 +1832,7 @@ fn run(o: &Opt) -> Result<(), String> {
         }
         Some(d) if !d.order.is_free() => {
             if batch > 1 {
-                let ord = if d.order.text_len > 0 { "text（文の順）".to_string() } else { order_label(o.digit_set.str("order")) };
+                let ord = if d.order.is_text() { "text（文の順）".to_string() } else { order_label(o.digit_set.str("order")) };
                 say!("--digit-order {ord} なので、1 ラウンドに 1 枚だけ探します（--batch 1）");
             }
             1
@@ -1877,7 +1877,7 @@ fn run(o: &Opt) -> Result<(), String> {
         let ly = Layer { n: scale(ly.n), ..ly.clone() };
         let d = draw(&cm, &work, &ly, started)?;
         let label = if d.name.is_empty() { String::new() } else { format!("層 {}: ", d.name) };
-        let mix = if cm.digit.as_ref().is_some_and(|d| d.order.fill.is_some()) {
+        let mix = if cm.digit.as_ref().is_some_and(|d| d.order.fill().is_some()) {
             format!("。字 {}・楕円 {}・三角形 {}・長方形 {}", d.by_kind[3], d.by_kind[0], d.by_kind[1], d.by_kind[2])
         } else if ly.kinds.only().is_some() {
             String::new()
@@ -2483,20 +2483,23 @@ fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std::sync::Arc
         }
         if let Some(seq) = oseq {
             let len = kao.unwrap_or(seq.len());
-            let fill = ds.str("order-fill");
-            if let Some(m) = kao {
-                let whole = (ds.num("order-fill-kaomoji-whole").round() as usize).min(n - m);
-                say!("文の順の文 {m} 字を置いた後、残りの {} 枚は顔文字で補います（頭の {whole} 枚は顔文字を丸ごと、その後は 1 字ずつ）", n - m);
-            } else if len >= n {
-                say!("文の順の文の頭から、図形の数の {n} 字を置きます");
-            } else if fill == "repeat" {
-                say!("文の順の文 {len} 字を {:.1} 回くり返して置きます", n as f64 / len as f64);
-            } else {
-                let k = fill_kinds(fill)?;
-                dg.order.fill = Some(k);
-                say!("文の順の文 {len} 字を置いた後、残りの {} 枚は {} で補います", n - len, k.label());
+            let tail = match ds.str("order-fill") {
+                "repeat" => order::Tail::Repeat,
+                "kaomoji" => order::Tail::Kaomoji { whole: ds.num("order-fill-kaomoji-whole").round() as usize, custom: !ds.str("order-fill-kaomoji").is_empty() },
+                f => order::Tail::Shapes(fill_kinds(f)?),
+            };
+            match (&tail, kao) {
+                (_, Some(m)) => {
+                    let whole = (ds.num("order-fill-kaomoji-whole").round() as usize).min(n - m);
+                    say!("文の順の文 {m} 字を置いた後、残りの {} 枚は顔文字で補います（頭の {whole} 枚は顔文字を丸ごと、その後は 1 字ずつ）", n - m);
+                }
+                _ if len >= n => say!("文の順の文の頭から、図形の数の {n} 字を置きます"),
+                (order::Tail::Repeat, None) => say!("文の順の文 {len} 字を {:.1} 回くり返して置きます", n as f64 / len as f64),
+                (order::Tail::Shapes(k), None) => say!("文の順の文 {len} 字を置いた後、残りの {} 枚は {} で補います", n - len, k.label()),
+                // 顔文字で補い文が短ければ、並びは顔文字の分まで延びている（kao がある）
+                (order::Tail::Kaomoji { .. }, None) => unreachable!("顔文字で補う並びは延ばしてある"),
             }
-            dg.order.text_len = len;
+            dg.order.rule = order::Rule::Text { len, tail };
             dg.order.seq = seq;
         }
         if let Some(l) = lyrics {
@@ -3633,15 +3636,10 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
                     Some(dg) if dg.glyphs.cell && ds.num("grid") > 0.0 => write!(m, " digit-font={} digit-min={} digit-curve={} digit-chars={}", ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), glyph::chars_label(&dg.glyphs.chars)).unwrap(),
                     // 文字の図形・文の順（GDR-FIT-020）: 使う数字は書かない。文の順は文そのものは書かず字の数だけ
                     Some(dg) if dg.glyphs.cell => {
-                        let ord = if dg.order.text_len > 0 { "text" } else { ds.str("order") };
+                        let ord = dg.order.meta_order(ds.str("order"));
                         write!(m, " digit-order={ord} digit-font={} digit-min={} digit-curve={} digit-tilt={} digit-chars={}", ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), ds.num("tilt"), glyph::chars_label(&dg.glyphs.chars)).unwrap();
-                        if dg.order.text_len > 0 {
-                            let fill = match ds.str("order-fill") {
-                                "repeat" => "repeat".to_string(),
-                                "kaomoji" => format!("kaomoji digit-order-fill-kaomoji-whole={} digit-order-fill-kaomoji={}", ds.num("order-fill-kaomoji-whole").round(), if ds.str("order-fill-kaomoji").is_empty() { "builtin" } else { "custom" }),
-                                f => fill_kinds(f).map(|k| k.label()).unwrap_or_default(),
-                            };
-                            write!(m, " digit-order-text={}chars digit-order-fill={fill}", dg.order.text_len).unwrap();
+                        if let Some(t) = dg.order.meta_text() {
+                            m.push_str(&t);
                             if ds.is_given("order-file") {
                                 write!(m, " digit-order-file-as={}", ds.str("order-file-as")).unwrap();
                             }
