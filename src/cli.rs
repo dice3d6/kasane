@@ -1,7 +1,7 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
 
 use crate::effect::Fx as _;
-use crate::{anim, audio, bmp, camera, dgrid, digit, effect, finale, fit, glyph, order, grain, hype, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, scenario, synth, textsrc};
+use crate::{anim, audio, bmp, camera, dgrid, digit, effect, finale, fit, glyph, order, grain, hype, iocheck, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, scenario, synth, textsrc};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -247,6 +247,8 @@ struct Opt {
     preview: Option<String>,
     /// 層ごとのオプション（-n・--region・--holes・--fill・--grow・--shape）を指定したか
     per_layer: bool,
+    /// `--args` で読んだファイル（`run_args` が入れる。書き出しで上書きしないか確かめる。GDR-CLI-007）
+    args_files: Vec<String>,
 }
 
 /// 明示したオプション（スタイルの値より優先する）
@@ -474,6 +476,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         layers: None,
         preview: None,
         per_layer: false,
+        args_files: Vec::new(),
     };
     let mut it = args;
     while let Some(a) = it.next() {
@@ -799,9 +802,6 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         if o.layers.is_none() {
             return Err("--camera は --layers と一緒に使います".into());
         }
-        if pos.last().is_some_and(|out| out == c) || o.preview.as_ref() == Some(c) {
-            return Err("--camera と出力の SVG・--preview が同じ名前です".into());
-        }
     }
     if let Some(c) = &o.anim {
         if !c.to_ascii_lowercase().ends_with(".mp4") {
@@ -809,9 +809,6 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         }
         if o.layers.is_none() {
             return Err("--anim は --layers と一緒に使います".into());
-        }
-        if pos.last().is_some_and(|out| out == c) || o.preview.as_ref() == Some(c) || o.camera.as_ref() == Some(c) {
-            return Err("--anim と出力の SVG・--preview・--camera が同じ名前です".into());
         }
     }
     if o.morph.is_some() != o.to.is_some() {
@@ -826,9 +823,6 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         }
         if o.kinds.only().is_none() {
             return Err("--morph は図形の種類が 1 つのときだけ使えます（--shape で 1 つにする）".into());
-        }
-        if pos.last().is_some_and(|out| out == c) {
-            return Err("--morph と出力の SVG が同じ名前です".into());
         }
     }
     if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() && o.anim.is_none() && o.morph.is_none() && o.parts.is_none() && o.effect.is_none() {
@@ -849,7 +843,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         return Err(format!("--parts の --aspect は 9:16（縦長 720×1280。既定）か 16:9（横長 1280×720）です: {}:{}", a.0, a.1));
     }
     // 数字の図形（GDR-FIT-016）
-    check_digit(&mut o, &pos)?;
+    check_digit(&mut o)?;
     hype::mark_ranges(o.hype_set.str("meter-digits-mark"))?;
     // ストリーム UI（--parts-ui stream。GDR-FIT-016 の追記）
     if let Some(k) = o.stream_set.given()
@@ -919,9 +913,6 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         }
         if o.layers.is_some() || o.morph.is_some() {
             return Err("--effect は --layers・--morph と一緒に使えません".into());
-        }
-        if pos.last().is_some_and(|out| out == c) || [&o.movie, &o.quiz, &o.parts].iter().any(|v| v.as_ref() == Some(c)) {
-            return Err("--effect と出力の SVG・--movie・--quiz・--parts が同じ名前です".into());
         }
         let name = o.effect_type.as_deref().unwrap_or("sakura");
         let Some(inf) = effect::info(name) else {
@@ -1021,9 +1012,6 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         }
         if o.layers.is_some() || o.morph.is_some() {
             return Err("--parts は --layers・--morph と一緒に使えません".into());
-        }
-        if pos.last().is_some_and(|out| out == c) || o.movie.as_ref() == Some(c) || o.quiz.as_ref() == Some(c) {
-            return Err("--parts と出力の SVG・--movie・--quiz が同じ名前です".into());
         }
         let lv = &LEVELS[o.quality];
         let n = (o.shapes * lv.num / lv.den).max(1);
@@ -1227,9 +1215,6 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         if o.layers.is_some() {
             return Err("--quiz は 1 枚で描くときだけ使えます（--layers と一緒には使えません）".into());
         }
-        if pos.last().is_some_and(|out| out == q) || o.movie.as_ref() == Some(q) {
-            return Err("--quiz と出力の SVG・--movie が同じ名前です".into());
-        }
     }
     if let Some(m) = &o.movie {
         if !m.to_ascii_lowercase().ends_with(".mp4") {
@@ -1237,9 +1222,6 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         }
         if o.layers.is_some() {
             return Err("--movie は 1 枚で描くときだけ使えます（--layers と一緒には使えません）".into());
-        }
-        if pos.last().is_some_and(|out| out == m) {
-            return Err("--movie と出力の SVG が同じ名前です".into());
         }
     }
     o.output = pos.pop().unwrap();
@@ -1309,7 +1291,100 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             return Err(format!("--effect-video-audio の層 {k} がありません（層 0 が入力・層 1〜{} が --effect-under）", o.effect_under.len()));
         }
     }
+    // 書き出しの拡張子と、名前の字面の重なり（ファイルシステムに触る確かめは run の頭。GDR-CLI-007）
+    if !iocheck::ext_is(&o.output, &[".svg"]) {
+        return Err(format!("出力は .svg のファイルです: {}", o.output));
+    }
+    if let Some(v) = &o.video_out
+        && !iocheck::ext_is(v, &[".mp4"])
+    {
+        return Err(format!("--video は .mp4 のファイルです: {v}"));
+    }
+    if let Some(v) = &o.preview
+        && !iocheck::ext_is(v, &[".html", ".htm"])
+    {
+        return Err(format!("--preview は .html のファイルです: {v}"));
+    }
+    iocheck::names(&inputs(&o, &[]), &outputs(&o, &[]))?;
     Ok(o)
+}
+
+/// 読むファイルの一覧（GDR-CLI-007）。組み込みの名前（台本の pi-feynman・音の synth など）は入れない。layers は読んだ層の設定
+fn inputs(o: &Opt, layers: &[Layer]) -> Vec<iocheck::File> {
+    use iocheck::File;
+    let mut v = vec![File::new("入力", &o.input)];
+    let one = |v: &mut Vec<File>, k: &str, p: &Option<String>| {
+        if let Some(p) = p {
+            v.push(File::new(k, p));
+        }
+    };
+    one(&mut v, "--to", &o.to);
+    one(&mut v, "--region", &o.region);
+    one(&mut v, "--holes", &o.holes);
+    one(&mut v, "--effect-region", &o.effect_region);
+    one(&mut v, "--layers", &o.layers);
+    one(&mut v, "--parts-music", &o.music);
+    for u in &o.effect_under {
+        v.push(File::new("--effect-under", u));
+    }
+    for l in layers {
+        one(&mut v, &format!("--layers の層 {} の region", l.name), &l.region);
+        one(&mut v, &format!("--layers の層 {} の holes", l.name), &l.holes);
+    }
+    let sound = |f: &str| f != audio::SYNTH && f != audio::NONE;
+    for f in o.se.iter().flatten().flatten().filter(|f| sound(&f.path)) {
+        v.push(File::new("--parts-se", &f.path));
+    }
+    for f in o.jingle.iter().flatten().flatten().filter(|f| sound(&f.path)) {
+        v.push(File::new("--parts-jingle", &f.path));
+    }
+    for f in effect::fire_sound::parse_se(o.fire_set.str("se")).unwrap_or_default() {
+        v.push(File::new("--effect-fire-se", f.path));
+    }
+    for k in ["order-file", "message-file"] {
+        if o.digit_set.is_given(k) {
+            v.push(File::new(format!("--digit-{k}"), o.digit_set.str(k)));
+        }
+    }
+    for s in o.parts_script.iter().filter(|s| !scenario::is_builtin(s)) {
+        v.push(File::new("--parts-script", s));
+    }
+    for a in &o.args_files {
+        v.push(File::new("--args", a));
+    }
+    v
+}
+
+/// 書き出すファイルの一覧（GDR-CLI-007）。kasane が名前を作って書くもの（部品箱の区切りの表・合図の表・層ごとの SVG）も入れる。
+/// -e の途中の SVG（出力_N.svg）は出力と同じフォルダ・同じ拡張子なので入れない（出力の確かめで足りる）
+fn outputs(o: &Opt, layers: &[Layer]) -> Vec<iocheck::File> {
+    use iocheck::File;
+    let mut v = vec![File::new("出力", &o.output)];
+    for (k, p) in [("--movie", &o.movie), ("--quiz", &o.quiz), ("--camera", &o.camera), ("--anim", &o.anim), ("--morph", &o.morph), ("--parts", &o.parts), ("--effect", &o.effect), ("--video", &o.video_out), ("--preview", &o.preview)] {
+        if let Some(p) = p {
+            v.push(File::new(k, p));
+        }
+    }
+    if o.digit_set.is_given("text") {
+        v.push(File::new("--digit-text", o.digit_set.str("text")));
+    }
+    if let Some(mp4) = &o.parts {
+        v.push(File::new("--parts の区切りの表", iocheck::sidecar(mp4, ".txt")));
+        // 合図の表は箱 UI だけ（逆向きの型・書かないときは無い。GDR-ANIM-029）
+        if !o.parts_stream && !o.parts_shot && !o.parts_reverse && !o.no_cues {
+            v.push(File::new("--parts の合図の表", o.cues.clone().unwrap_or_else(|| iocheck::sidecar(mp4, ".cues.txt"))));
+        }
+    }
+    if let Some(mp4) = &o.effect
+        && o.effect_type.as_deref().is_some_and(|t| t.starts_with("wildfire"))
+        && o.fire_set.str("cues") == "on"
+    {
+        v.push(File::new("--effect-fire-cues の合図の表", iocheck::sidecar(mp4, ".cues.txt")));
+    }
+    for l in layers {
+        v.push(File::new(format!("--layers の層 {}", l.name), layer_name(&o.output, &l.name)));
+    }
+    v
 }
 
 /// クイズの演出で、自分の文言の 7 つ目（完成形の席）が空でなく、出さないことになるか（GDR-ANIM-016）
@@ -1356,12 +1431,13 @@ pub fn run_args(args: impl Iterator<Item = String>) -> (i32, String) {
         Ok(v) => v,
         Err(e) => return (2, format!("{e}\n\n{}", usage())),
     };
-    let o = match parse_args(args.into_iter()) {
+    let mut o = match parse_args(args.into_iter()) {
         Ok(o) => o,
         Err(e) if e.is_empty() => return (0, usage()),
         Err(e) if !files.is_empty() => return (2, format!("{e}（--args で読んだ {} の中身を含みます）\n\n{}", files.join("・"), usage())),
         Err(e) => return (2, format!("{e}\n\n{}", usage())),
     };
+    o.args_files = files;
     match run(&o) {
         Ok(()) => (0, String::new()),
         Err(e) => (1, e),
@@ -1795,6 +1871,36 @@ fn audio_fn<'a>(o: &'a Opt, q: &'a [parts::Cue], shapes: &'a [Shape], w: usize, 
 }
 
 fn run(o: &Opt) -> Result<(), String> {
+    // 層の設定（描く前に読む。層の名前と、層の中の範囲・穴のファイルを確かめに使う）
+    let ls: Vec<Layer> = match &o.layers {
+        None => vec![Layer {
+            name: String::new(),
+            n: o.shapes,
+            region: o.region.clone(),
+            holes: o.holes.clone(),
+            fill: o.fill,
+            grow: o.grow,
+            depth: 0.0,
+            kinds: o.kinds,
+            colors: o.colors,
+            palette: o.palette.clone(),
+            mv: Default::default(),
+            angle: 6.0,
+            line: String::new(),
+        }],
+        Some(f) => {
+            let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+            let base = std::path::Path::new(f).parent().unwrap_or(std::path::Path::new("."));
+            let ls = layers::parse(&text, base, o.shapes, o.grow).map_err(|e| format!("{f}: {e}"))?;
+            if ls.iter().any(|l| l.kinds.as_slice().contains(&Kind::Digit)) {
+                return Err(format!("{f}: 数字の図形（shape = digit）は層の設定では使えません"));
+            }
+            ls
+        }
+    };
+    // 読むファイル・書き出すファイルを描く前に確かめる（GDR-CLI-007）
+    let named: Vec<Layer> = ls.iter().filter(|l| o.layers.is_some() && !l.name.is_empty()).cloned().collect();
+    iocheck::files(&inputs(o, &named), &outputs(o, &named))?;
     check_audio(o)?;
     // 動画の入力は、--effect-video-start の最初の値の秒のコマで描く（GDR-ANIM-036）
     // --video は --video-start の秒のコマ（大きさを決める。GDR-ANIM-037）
@@ -1899,32 +2005,6 @@ fn run(o: &Opt) -> Result<(), String> {
         return run_grain(&cm, &work, mp4, scale(o.shapes));
     }
 
-    let ls: Vec<Layer> = match &o.layers {
-        None => vec![Layer {
-            name: String::new(),
-            n: o.shapes,
-            region: o.region.clone(),
-            holes: o.holes.clone(),
-            fill: o.fill,
-            grow: o.grow,
-            depth: 0.0,
-            kinds: o.kinds,
-            colors: o.colors,
-            palette: o.palette.clone(),
-            mv: Default::default(),
-            angle: 6.0,
-            line: String::new(),
-        }],
-        Some(f) => {
-            let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
-            let base = std::path::Path::new(f).parent().unwrap_or(std::path::Path::new("."));
-            let ls = layers::parse(&text, base, o.shapes, o.grow).map_err(|e| format!("{f}: {e}"))?;
-            if ls.iter().any(|l| l.kinds.as_slice().contains(&Kind::Digit)) {
-                return Err(format!("{f}: 数字の図形（shape = digit）は層の設定では使えません"));
-            }
-            ls
-        }
-    };
     let started = std::time::Instant::now();
     let mut drawn = Vec::new();
     for ly in &ls {
@@ -2340,7 +2420,7 @@ fn order_label(ord: &str) -> String {
 }
 
 /// 字の図形（GDR-FIT-016・018〜022・GDR-IO-025〜027）の引数の検査（`parse_args` から。誤りの文と返す順は変えない。GDR-DEV-006）
-fn check_digit(o: &mut Opt, pos: &[String]) -> Result<(), String> {
+fn check_digit(o: &mut Opt) -> Result<(), String> {
     if let Some(k) = o.digit_set.given()
         && o.kinds.only() != Some(Kind::Digit)
     {
@@ -2438,11 +2518,6 @@ fn check_digit(o: &mut Opt, pos: &[String]) -> Result<(), String> {
             }
             if ds.num("grid") == 0.0 {
                 return Err("--digit-text は --digit-grid と一緒に使います（格子の字を書き出すファイル。文の順に置くのは --digit-order-text）".into());
-            }
-            // --video は最後のコマの格子を書く（GDR-IO-027）
-            let same = |x: &str| std::path::Path::new(x) == std::path::Path::new(tp);
-            if pos.iter().any(|x| same(x)) || o.parts.as_deref().is_some_and(same) || o.video_out.as_deref().is_some_and(same) {
-                return Err(format!("--digit-text が入力・出力と同じ名前です: {tp}"));
             }
         }
         // 埋める文（GDR-IO-025）: 0 と 1 だけ・並びの縛りとは一緒に使わない
@@ -3087,7 +3162,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts: None, pause: 0.0, avalanche: false, landscape: o.aspect == Some((16, 9)), full_finale: false, hi: None, reverse: false, burst: false, hype: None, extra: 0.0, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: None, digit: t.digit.clone(), script: None };
             let scenes = parts::shot::write(&inp, &o.shot_set, movie::open_with_audio(mp4, audio_fn(o, &[], &placed, w, h)))?.1;
             let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
-            let txt = format!("{}.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4));
+            let txt = iocheck::sidecar(mp4, ".txt");
             write_file(&txt, &format!("始まり（秒）\t終わり（秒）\t場面\n{table}"))?;
             say!("→ {mp4}（部品箱の動画・撃ち込む UI。{:.1} 秒）・{txt}（区切りの時刻）", scenes.last().map_or(0.0, |s| s.end));
         } else if o.parts_stream {
@@ -3095,7 +3170,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts: None, pause: 0.0, avalanche: false, landscape: o.aspect == Some((16, 9)), full_finale: false, hi: None, reverse: false, burst: false, hype: None, extra: 0.0, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: None, digit: t.digit.clone(), script: script_lines(o)? };
             let scenes = parts::stream::write(&inp, &o.stream_set, movie::open_with_audio(mp4, audio_fn(o, &[], &placed, w, h)))?.1;
             let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
-            let txt = format!("{}.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4));
+            let txt = iocheck::sidecar(mp4, ".txt");
             write_file(&txt, &format!("始まり（秒）\t終わり（秒）\t場面\n{table}"))?;
             say!("→ {mp4}（部品箱の動画・ストリーム UI。{:.1} 秒）・{txt}（区切りの時刻）", scenes.last().map_or(0.0, |s| s.end));
         } else {
@@ -3130,12 +3205,12 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             say!("完成形を {:.2} 秒延ばしました（ジングルを鳴り終わるまで・完成形の文字を読む時間まで。--parts-jingle-extend・--parts-finale-text-read）", inp.extra);
         }
         let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
-        let txt = format!("{}.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4));
+        let txt = iocheck::sidecar(mp4, ".txt");
         write_file(&txt, &format!("始まり（秒）\t終わり（秒）\t場面\n{table}"))?;
         say!("→ {mp4}（部品箱の動画。{:.1} 秒）・{txt}（区切りの時刻）", scenes.last().map_or(0.0, |s| s.end));
         // 合図の表（GDR-ANIM-029）。逆向きの型では書かない
         if !o.parts_reverse && !o.no_cues {
-            let path = o.cues.clone().unwrap_or_else(|| format!("{}.cues.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4)));
+            let path = o.cues.clone().unwrap_or_else(|| iocheck::sidecar(mp4, ".cues.txt"));
             write_file(&path, &parts::cue_table(&q, o.cue_set.num("digits").round() as usize))?;
             say!("→ {path}（合図の表。{} 行）", q.len());
         }
@@ -3346,8 +3421,7 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
                 })
                 .collect();
             if fp.cues {
-                let base = ["mp4", "MP4", "mov", "MOV"].iter().find_map(|e| mp4.strip_suffix(&format!(".{e}"))).unwrap_or(mp4);
-                let path = format!("{base}.cues.txt");
+                let path = iocheck::sidecar(mp4, ".cues.txt");
                 let rows = effect::fire_sound::cues(&burns);
                 write_file(&path, &parts::cue_text(&rows, 2))?;
                 say!("→ {path}（合図の表。{} 行）", rows.len());
@@ -3909,6 +3983,41 @@ mod tests {
         parse_args(s.split_whitespace().map(String::from))
     }
 
+    /// 読むファイル・書き出すファイルの確かめ（GDR-CLI-007）: 名前だけで分かるものは引数を読んだ最後、ファイルシステムに聞くものは描く前
+    #[test]
+    fn io_checks() {
+        let err = |s: &str, want: &str| {
+            let e = args(s).unwrap_err();
+            assert!(e.contains(want), "{s}: {e}");
+        };
+        // 出力の形式（入力と同じ名前を書いても .svg でないので止まる）
+        err("in.jpg in.jpg", "出力は .svg");
+        err("in.jpg a.png", "出力は .svg");
+        err("a.mp4 b.svg --video out.txt --style binary", "--video は .mp4");
+        err("a.png b.svg --layers l.txt --preview p.txt", "--preview は .html");
+        assert!(args("a.png B.SVG --layers l.txt --preview p.HTM").is_ok());
+        // 名前の重なり（`./`・大文字小文字の違い・名前を作って書くファイル・入力の動画）
+        err("a.png b.svg --movie d/./x.mp4 --quiz d/x.mp4", "--movie と --quiz が同じ名前");
+        err("a.png b.svg --quiz Q.MP4 --movie q.mp4", "大文字小文字だけ");
+        err("in.jpg a.svg --shape digit -s 400 -n 30 --digit-order-file msg.txt --parts msg.mp4 --parts-ui stream", "--digit-order-file と --parts の区切りの表");
+        err("v.mp4 o.svg --video v.mp4 --style binary", "入力と --video ");
+        err("a.png b.svg -n 100 --parts p.mp4 --parts-cues b.svg", "同じ名前");
+        // ファイルシステムに聞く確かめ（描く前）
+        let d = std::env::temp_dir().join(format!("kasane_io_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let inp = d.join("in.jpg");
+        std::fs::write(&inp, b"").unwrap();
+        let ip = inp.to_string_lossy().into_owned();
+        let run = |s: String| run_args(s.split_whitespace().map(String::from));
+        let (code, e) = run(format!("{ip} {}/nai/a.svg", d.display()));
+        assert!(code == 1 && e.contains("書き出し先のフォルダがありません"), "{e}");
+        let (code, e) = run(format!("{ip} {}/a.svg --shape triangle --morph {}/m.mp4 --to {}/nai.jpg", d.display(), d.display(), d.display()));
+        assert!(code == 1 && e.contains("--to のファイルがありません"), "{e}");
+        let (code, e) = run(format!("{ip} {}", d.display()));
+        assert!(code == 2 && e.contains("出力は .svg"), "{e}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     /// 知らせの --digit-order は長い列を頭の 20 桁と桁の数に縮める
     #[test]
     fn order_label_short() {
@@ -4099,34 +4208,34 @@ mod tests {
 
     #[test]
     fn option_conflicts() {
-        assert!(args("a b --layers l.txt -n 5").unwrap_err().contains("層の設定"));
-        assert!(args("a b --layers l.txt --region r.txt").is_err());
-        assert!(args("a b --layers l.txt -e 10").unwrap_err().contains("-e"));
-        assert!(args("a b --preview p.html").unwrap_err().contains("--layers"));
-        assert!(args("a b --batch 0").is_err());
-        assert!(args("a b --shape 3").unwrap_err().contains("--shapes"));
-        assert!(args("a b --colors 4 --palette ff0000,00ff00").unwrap_err().contains("一緒"));
-        assert!(args("a b --colors 1").is_err());
-        assert!(args("a b --style nope").unwrap_err().contains("poster"));
-        assert!(args("a b --style poster --layers l.txt").unwrap_err().contains("--layers"));
+        assert!(args("a b.svg --layers l.txt -n 5").unwrap_err().contains("層の設定"));
+        assert!(args("a b.svg --layers l.txt --region r.txt").is_err());
+        assert!(args("a b.svg --layers l.txt -e 10").unwrap_err().contains("-e"));
+        assert!(args("a b.svg --preview p.html").unwrap_err().contains("--layers"));
+        assert!(args("a b.svg --batch 0").is_err());
+        assert!(args("a b.svg --shape 3").unwrap_err().contains("--shapes"));
+        assert!(args("a b.svg --colors 4 --palette ff0000,00ff00").unwrap_err().contains("一緒"));
+        assert!(args("a b.svg --colors 1").is_err());
+        assert!(args("a b.svg --style nope").unwrap_err().contains("poster"));
+        assert!(args("a b.svg --style poster --layers l.txt").unwrap_err().contains("--layers"));
         // スタイルは既定を決め、明示が勝つ
-        let st = args("a b --style poster").unwrap();
+        let st = args("a b.svg --style poster").unwrap();
         assert_eq!((st.shapes, st.alpha, st.colors, st.min_r), (4500, 1.0, Some(6), Some(3.0)));
-        let st = args("a b --style poster -n 100 -a 0.5 --palette ff0000,0000ff").unwrap();
+        let st = args("a b.svg --style poster -n 100 -a 0.5 --palette ff0000,0000ff").unwrap();
         assert_eq!((st.shapes, st.alpha, st.colors), (100, 0.5, None));
-        assert_eq!(args("a b --style placeholder").unwrap().size, Some(64.0));
-        assert_eq!(args("a b --style brush").unwrap().elong, 6.0);
+        assert_eq!(args("a b.svg --style placeholder").unwrap().size, Some(64.0));
+        assert_eq!(args("a b.svg --style brush").unwrap().elong, 6.0);
         // 新しい作風（GDR-CLI-003）: 固定のパレットが入る。明示した色の数が勝つ
-        assert_eq!(args("a b --style sketch").unwrap().palette.map(|p| p.len()), Some(2));
-        assert!(args("a b --style sketch --colors 4").unwrap().palette.is_none());
+        assert_eq!(args("a b.svg --style sketch").unwrap().palette.map(|p| p.len()), Some(2));
+        assert!(args("a b.svg --style sketch --colors 4").unwrap().palette.is_none());
         assert!(STYLES.iter().all(|st| STYLES.iter().filter(|t| t.name == st.name).count() == 1));
         // 地を透明に（GDR-IO-010）: 2 色の作風だけ・色の明示で止める
-        assert_eq!(args("a b --style blueprint --no-paper").unwrap().paper, Some(([31.0, 78.0, 140.0], [255.0, 255.0, 255.0])));
-        assert!(args("a b --no-paper").is_err());
-        assert!(args("a b --style poster --no-paper").is_err());
-        assert!(args("a b --style sketch --no-paper --colors 3").is_err());
+        assert_eq!(args("a b.svg --style blueprint --no-paper").unwrap().paper, Some(([31.0, 78.0, 140.0], [255.0, 255.0, 255.0])));
+        assert!(args("a b.svg --no-paper").is_err());
+        assert!(args("a b.svg --style poster --no-paper").is_err());
+        assert!(args("a b.svg --style sketch --no-paper --colors 3").is_err());
         for st in ["stainedglass", "colorpencil", "neon", "pixelart"] {
-            assert!(args(&format!("a b --style {st} --no-paper")).is_err(), "{st}");
+            assert!(args(&format!("a b.svg --style {st} --no-paper")).is_err(), "{st}");
         }
         // 線画から始めるクイズ（GDR-ANIM-003）
         assert!(args("a b.svg --quiz q.mp4 --quiz-from lines").unwrap().quiz_lines);
@@ -4485,7 +4594,7 @@ mod tests {
         assert!(args("a b.svg -n 2000 --parts p.mp4 --aspect 9:16").is_ok());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --aspect 1:1").is_err());
         assert!(args("a b.svg -n 2000 --parts p.mp4 --quiz q.mp4 --aspect 1:1").is_ok());
-        assert_eq!(args("a b").unwrap().elong, 1.0);
+        assert_eq!(args("a b.svg").unwrap().elong, 1.0);
         assert!(args("a b.svg --quiz q.mov").unwrap_err().contains(".mp4"));
         assert!(args("a b.svg --aspect 9:16").unwrap_err().contains("動画"));
         assert!(args("a b.svg --movie m.mp4 --aspect 9:30").is_err());
@@ -4509,11 +4618,11 @@ mod tests {
         assert!(args("a b.svg --quiz q.mp4 --movie q.mp4").unwrap_err().contains("同じ名前"));
         assert!(args("a b.svg --quiz q.mp4 --layers l.txt").unwrap_err().contains("--layers"));
         assert!(args("a b.svg --quiz q.mp4 --title これは --answer 答え --movie m.mp4").is_ok());
-        assert!(args("a b --shapes triangle").unwrap_err().contains("読めません"));
-        assert!(args("a b --shapez 3").unwrap_err().contains("--shape"));
-        assert!(args("a b --layers l.txt --shape mix").unwrap_err().contains("--shape"));
-        assert_eq!(args("a b --shape triangle,rect").unwrap().kinds.label(), "triangle,rect");
-        assert!(args("a b --layers l.txt --draft --preview p.html -s 300").is_ok());
+        assert!(args("a b.svg --shapes triangle").unwrap_err().contains("読めません"));
+        assert!(args("a b.svg --shapez 3").unwrap_err().contains("--shape"));
+        assert!(args("a b.svg --layers l.txt --shape mix").unwrap_err().contains("--shape"));
+        assert_eq!(args("a b.svg --shape triangle,rect").unwrap().kinds.label(), "triangle,rect");
+        assert!(args("a b.svg --layers l.txt --draft --preview p.html -s 300").is_ok());
     }
 
     #[test]

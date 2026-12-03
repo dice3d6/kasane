@@ -51,6 +51,11 @@ pub struct Line {
 }
 
 /// `--parts-script` の値 1 つを読む: `none` → 空・組み込みの名前・ファイルのパス（同じ名前のファイルは `./none`）
+/// 組み込みの台本の名前か none か（ファイルではない。GDR-CLI-007 の読むファイルの一覧から外す）
+pub fn is_builtin(spec: &str) -> bool {
+    spec == "none" || BUILTIN.iter().any(|(n, _)| *n == spec)
+}
+
 pub fn load(spec: &str) -> Result<Vec<Line>, String> {
     if spec == "none" {
         return Ok(Vec::new());

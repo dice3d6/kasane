@@ -19,6 +19,7 @@ mod digit;
 mod glyph;
 mod grain;
 mod hype;
+mod iocheck;
 mod layers;
 mod mask;
 mod morph;
