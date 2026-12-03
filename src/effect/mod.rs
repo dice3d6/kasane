@@ -5,6 +5,7 @@
 mod fall;
 pub mod fire;
 pub mod fire_sound;
+pub mod hole;
 mod light;
 mod sand;
 mod scatter;
@@ -18,6 +19,7 @@ use crate::geom::Geom;
 use crate::movie::{Open, Sink};
 
 pub use scatter::{leaf_color, sakura_color, vivid_color};
+pub use hole::{BlackHole, Params as HoleParams};
 pub use sand::Sand;
 pub use fire::{Front as FireFront, Params as FireParams, Wildfire};
 pub use sway::{parse_group as sway_group, Group as SwayGroup, Sway};
@@ -77,7 +79,7 @@ const ALL: (f64, f64, f64, f64) = (0.0, 0.0, 1.0, 1.0);
 const TOP: (f64, f64, f64, f64) = (0.0, 0.0, 1.0, 0.5);
 
 /// 種類の表（GDR-ANIM-019）
-pub const INFOS: [Info; 30] = [
+pub const INFOS: [Info; 32] = [
     Info { name: "sakura", ja: "桜", family: Family::Scatter, region: true, color: true, wind: Some(180.0), amount: true, rect: ALL },
     Info { name: "petals", ja: "花びら", family: Family::Scatter, region: true, color: true, wind: Some(180.0), amount: true, rect: ALL },
     Info { name: "leaves", ja: "落ち葉", family: Family::Scatter, region: true, color: true, wind: Some(200.0), amount: true, rect: ALL },
@@ -108,11 +110,13 @@ pub const INFOS: [Info; 30] = [
     Info { name: "sand-away", ja: "砂になって消える", family: Family::Sweep, region: false, color: true, wind: Some(180.0), amount: true, rect: ALL },
     Info { name: "wildfire", ja: "野火で描いた絵へ", family: Family::Sweep, region: false, color: true, wind: Some(90.0), amount: true, rect: ALL },
     Info { name: "wildfire-away", ja: "野火で燃え尽きる", family: Family::Sweep, region: false, color: true, wind: Some(90.0), amount: true, rect: ALL },
+    Info { name: "blackhole-away", ja: "黒い穴に吸い込まれる", family: Family::Sweep, region: false, color: false, wind: None, amount: false, rect: ALL },
+    Info { name: "blackhole-build", ja: "黒い穴から組み上がる", family: Family::Sweep, region: false, color: false, wind: None, amount: false, rect: ALL },
 ];
 
-/// `--effect-at` を使う種類（竜巻の足元・砂の崩れの始まり・野火の火の付く所。GDR-ANIM-020・023・031）
+/// `--effect-at` を使う種類（竜巻の足元・砂の崩れの始まり・野火の火の付く所・黒い穴の中心。GDR-ANIM-020・023・031・041）
 pub fn uses_at(name: &str) -> bool {
-    matches!(name, "tornado" | "tornado-away" | "tornado-build" | "sand" | "sand-away" | "wildfire" | "wildfire-away")
+    matches!(name, "tornado" | "tornado-away" | "tornado-build" | "sand" | "sand-away" | "wildfire" | "wildfire-away" | "blackhole-away" | "blackhole-build")
 }
 
 /// 名前から種類の表の行を引く
@@ -875,7 +879,7 @@ pub(crate) mod tests {
     #[test]
     fn table() {
         // 24 種類・名前は重ならない・降る族と揺らす族は範囲を使わない／揺らす族は色を使わない
-        assert_eq!(INFOS.len(), 30);
+        assert_eq!(INFOS.len(), 32);
         for (i, a) in INFOS.iter().enumerate() {
             assert!(INFOS[i + 1..].iter().all(|b| b.name != a.name));
             assert!(!(a.family == Family::Fall && a.region));

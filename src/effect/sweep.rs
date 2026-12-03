@@ -55,6 +55,11 @@ pub fn moved(s: &Shape, dx: f64, dy: f64, k: f64, ang: f64) -> Shape {
 
 /// 剥がれる順（0〜1）: 足元からの近さ 7 割・小ささ 3 割の重みで並べ、順位を等間隔にする
 pub fn order(shapes: &[Shape], g: (f64, f64)) -> Vec<f64> {
+    order_w(shapes, g, 0.3)
+}
+
+/// 剥がれる順（0〜1）: 中心 g からの近さ 1 − w・小ささ w の重みで並べ、順位を等間隔にする（黒い穴も使う。GDR-ANIM-041）
+pub fn order_w(shapes: &[Shape], g: (f64, f64), w: f64) -> Vec<f64> {
     let n = shapes.len();
     if n == 0 {
         return vec![];
@@ -67,7 +72,7 @@ pub fn order(shapes: &[Shape], g: (f64, f64)) -> Vec<f64> {
     for (r, &i) in by_size.iter().enumerate() {
         size_rank[i] = r as f64 / (n.max(2) - 1) as f64;
     }
-    let key: Vec<f64> = (0..n).map(|i| 0.7 * (seeds[i].x - g.0).hypot(seeds[i].y - g.1) / dmax + 0.3 * size_rank[i]).collect();
+    let key: Vec<f64> = (0..n).map(|i| (1.0 - w) * (seeds[i].x - g.0).hypot(seeds[i].y - g.1) / dmax + w * size_rank[i]).collect();
     let mut idx: Vec<usize> = (0..n).collect();
     idx.sort_by(|&a, &b| key[a].total_cmp(&key[b]));
     let mut q = vec![0.0; n];

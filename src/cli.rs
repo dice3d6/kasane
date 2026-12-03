@@ -68,7 +68,8 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
                     光る: fireflies 蛍・aurora オーロラ・rainbow 虹・meteor 流れ星・meteor-shower 流星群・
                     lightning 雷・sparkle 光の粒・stars 星空・moon 月・sun 太陽・butterflies 蝶 ／ 揺らす: mirage 蜃気楼・ripple 波紋 ／
                     崩す（一度きり）: tornado-away 竜巻で崩れる・tornado-build 竜巻が組み上げる・sand 砂になって描いた絵へ・sand-away 砂になって消える・
-                    wildfire 野火で描いた絵へ・wildfire-away 野火で燃え尽きる（値は --effect-fire-*。使い方の終わり））
+                    wildfire 野火で描いた絵へ・wildfire-away 野火で燃え尽きる（値は --effect-fire-*。使い方の終わり）・
+                    blackhole-away 黒い穴に吸い込まれる・blackhole-build 黒い穴から組み上がる（値は --effect-hole-*。使い方の終わり））
       --effect-under FILE  野火で下に現れる絵（描いた絵・焼け野原の代わり。写真の縦横比に真ん中で切り抜く。--effect-alpha とは使えない）。
                     何回でも書け、書いた順に 写真 → 1 枚目 → 2 枚目 … と燃え継ぐ（8 枚まで。最後の絵は残す。燃やすなら --effect-fire-last burn）。
                     段ごとの火の付く所は --effect-at を段の数だけ（書かなければ 下の真ん中 → 左下 → 右下 を回す）
@@ -87,8 +88,8 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --effect-sway 組  sway でそよがせる色の組（何回でも）。組 = 色,色,…[:tol=許す差][:amp=強さ][:speed=速さ][:near=近くの範囲][:region=ファイル+ファイル…]
                     （既定 tol=48・amp=1・speed=1・near=0.022。region はその組だけの範囲で --region と同じ形（いくつでも。region= の繰り返しでもよい。どれかの中なら選ぶ）。
                     --effect-region は全部の組の範囲。--effect-color 色 だけでも 1 組になる）
-      --effect-at X,Y  竜巻の足元・砂の崩れの始まり・野火の火の付く所（元の絵の座標。tornado・tornado-away・tornado-build・sand・sand-away・wildfire・wildfire-away。
-                    既定は種類ごと。竜巻は下の端の真ん中・砂は真ん中・野火は横 0.5・縦 0.9）
+      --effect-at X,Y  竜巻の足元・砂の崩れの始まり・野火の火の付く所・黒い穴の中心（元の絵の座標。tornado・tornado-away・tornado-build・sand・sand-away・wildfire・wildfire-away・
+                    blackhole-away・blackhole-build。既定は種類ごと。竜巻は下の端の真ん中・砂と黒い穴は真ん中・野火は横 0.5・縦 0.9）
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。digit は数字の形で単独。既定 ellipse）
       --colors N     絵から N 色（2〜64）を選び、図形の色をその中から選ぶ
       --palette 色   図形の色を指定の色から選ぶ（rrggbb をカンマで並べる。# は付けなくてよい）
@@ -218,6 +219,8 @@ struct Opt {
     effect_slide: Option<(f64, f64)>,
     /// 野火の値（`--effect-fire-*`。GDR-ANIM-031）
     fire_set: opts::Set,
+    /// 黒い穴の値（`--effect-hole-*`。GDR-ANIM-041）
+    hole_set: opts::Set,
     /// 動画の層の値（--effect-video-*。GDR-ANIM-036）
     video_set: opts::Set,
     /// 数字の図形の値（`--digit-*`。GDR-FIT-016）
@@ -487,6 +490,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         effect_alpha: false,
         effect_slide: None,
         fire_set: effect::fire::defaults(),
+        hole_set: effect::hole::defaults(),
         video_set: effect::video::defaults(),
         digit_set: digit::defaults(),
         effect_under: Vec::new(),
@@ -754,6 +758,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             s if o.se_set.take(s, &mut it)? => {}
             s if o.jingle_set.take(s, &mut it)? => {}
             s if o.fire_set.take(s, &mut it)? => {}
+            s if o.hole_set.take(s, &mut it)? => {}
             s if o.video_set.take(s, &mut it)? => {}
             s if o.grain_set.take(s, &mut it)? => {}
             s if o.digit_set.take(s, &mut it)? => {}
@@ -958,6 +963,11 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     if !o.effect_under.is_empty() && o.effect.is_none() {
         return Err("--effect-under は --effect と一緒に使います（--effect-type wildfire・wildfire-away）".into());
     }
+    if let Some(k) = o.hole_set.given()
+        && o.effect.is_none()
+    {
+        return Err(format!("{k} は --effect と一緒に使います（--effect-type blackhole-away・blackhole-build）"));
+    }
     if let Some(k) = o.fire_set.given()
         && o.effect.is_none()
     {
@@ -1023,11 +1033,20 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             // 長さと燃え広がる時間（GDR-ANIM-031 の追記・GDR-ANIM-032 の段）
             fp.plan(fire_stages(&o, &fp), o.effect_len)?;
         }
+        // 黒い穴（GDR-ANIM-041）
+        if let Some(k) = o.hole_set.given()
+            && !name.starts_with("blackhole")
+        {
+            return Err(format!("{k} は --effect-type blackhole-away・blackhole-build と一緒に使います"));
+        }
+        if name.starts_with("blackhole") {
+            effect::HoleParams::from(&o.hole_set).check(effect::Opts { len: o.effect_len.unwrap_or(15.0), ..effect::Opts::default() }.frames().1)?;
+        }
         if o.effect_ats.len() > 1 && !name.starts_with("wildfire") {
             return Err(format!("--effect-at を何回も書けるのは野火（段ごとの火の付く所）だけです: {name}"));
         }
         if o.effect_at.is_some() && !effect::uses_at(name) {
-            return Err(format!("{name} は --effect-at を使いません（竜巻の足元・砂の崩れの始まり・野火の火の付く所。tornado・tornado-away・tornado-build・sand・sand-away・wildfire・wildfire-away）"));
+            return Err(format!("{name} は --effect-at を使いません（竜巻の足元・砂の崩れの始まり・野火の火の付く所・黒い穴の中心。tornado・tornado-away・tornado-build・sand・sand-away・wildfire・wildfire-away・blackhole-away・blackhole-build）"));
         }
         if !o.effect_sway.is_empty() && name != "sway" {
             return Err(format!("{name} は --effect-sway を使いません（そよぐ色の組。sway）"));
@@ -1482,6 +1501,7 @@ fn usage() -> String {
     let fi = opts::Set::new(finale::PREFIX, finale::SPECS).usage();
     let ji = opts::Set::new(audio::JINGLE_PREFIX, audio::JINGLE_SPECS).usage();
     let fire = effect::fire::defaults().usage();
+    let hole = effect::hole::defaults().usage();
     let video = effect::video::defaults().usage();
     let grain = grain::defaults().usage();
     let digit = digit::defaults().usage();
@@ -1489,7 +1509,7 @@ fn usage() -> String {
     let shot = parts::shot::defaults().usage();
     format!(
         "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}\n部品箱の動画の合図の表（{{名前}}.cues.txt。時刻・種類 land big box charge reveal finale・強さ。GDR-ANIM-029）:\n      --parts-cues ファイル  書き先（既定は動画の名前.cues.txt）\n      --no-parts-cues  書かない\n{cu}\n部品箱の動画の効果音（合図の表の行の時刻に鳴らす。GDR-IO-018）:\n      --parts-se 種類=ファイル[@倍率]+ファイル…,…  種類は land big box charge reveal finale。+ で並べると選び方で替わる。big を書かなければ land の音。
-                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画の完成形（写真）に重ねる文字（何段でも。段は順に出る。段ごとの値はカンマで。GDR-ANIM-030）:\n      --parts-finale-text 文字  1 段（何回でも書ける。| でも段を分ける）\n      --parts-finale-cta  既定の文言 2 段（「詳細は説明欄に ↓」・「チャンネル登録・高評価もよろしくね」）\n{fi}部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}\n野火（--effect-type wildfire・wildfire-away と一緒に。秒の値で長さが足りなければ誤り。GDR-ANIM-031）:\n{fire}\n野火の動画の層（入力・--effect-under に動画 .mp4・.mov・.m4v を書いたとき。層 0 が入力・層 k が k 番目の --effect-under。層ごとの値はカンマで。GDR-ANIM-036）:\n{video}\n動画を図形で描き、図形の粒度を時刻で変える（--video と一緒に。各コマはその時刻の粒度で描き上げた絵。図形はコマをまたいで引き継ぐ。GDR-ANIM-037・GDR-FIT-017）:\n{grain}\n数字の図形（--shape digit と一緒に。GDR-FIT-016）:\n{digit}\n部品箱の動画の部品の出し方（--parts と一緒に）:\n      --parts-ui box|stream|shot  box は箱 UI（既定。箱から部品を運ぶ）・stream はストリーム UI（箱を使わず、右から流れる列の部品が左の端から絵へはまる。数字の図形なら数字の列が数字の図形に変わる）・shot は撃ち込む UI（照準が次の場所へ動き、画面の下から部品を弾のように撃ち込む。命中の印が出る。だんだん連射に）\nストリーム UI の値（--parts-ui stream と一緒に）:\n{stream}\n撃ち込む UI の値（--parts-ui shot と一緒に）:\n{shot}",
+                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画の完成形（写真）に重ねる文字（何段でも。段は順に出る。段ごとの値はカンマで。GDR-ANIM-030）:\n      --parts-finale-text 文字  1 段（何回でも書ける。| でも段を分ける）\n      --parts-finale-cta  既定の文言 2 段（「詳細は説明欄に ↓」・「チャンネル登録・高評価もよろしくね」）\n{fi}部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}\n野火（--effect-type wildfire・wildfire-away と一緒に。秒の値で長さが足りなければ誤り。GDR-ANIM-031）:\n{fire}\n黒い穴（--effect-type blackhole-away・blackhole-build と一緒に。穴の中心は --effect-at・既定は絵の真ん中。秒の値で長さが足りなければ誤り。GDR-ANIM-041）:\n{hole}\n野火の動画の層（入力・--effect-under に動画 .mp4・.mov・.m4v を書いたとき。層 0 が入力・層 k が k 番目の --effect-under。層ごとの値はカンマで。GDR-ANIM-036）:\n{video}\n動画を図形で描き、図形の粒度を時刻で変える（--video と一緒に。各コマはその時刻の粒度で描き上げた絵。図形はコマをまたいで引き継ぐ。GDR-ANIM-037・GDR-FIT-017）:\n{grain}\n数字の図形（--shape digit と一緒に。GDR-FIT-016）:\n{digit}\n部品箱の動画の部品の出し方（--parts と一緒に）:\n      --parts-ui box|stream|shot  box は箱 UI（既定。箱から部品を運ぶ）・stream はストリーム UI（箱を使わず、右から流れる列の部品が左の端から絵へはまる。数字の図形なら数字の列が数字の図形に変わる）・shot は撃ち込む UI（照準が次の場所へ動き、画面の下から部品を弾のように撃ち込む。命中の印が出る。だんだん連射に）\nストリーム UI の値（--parts-ui stream と一緒に）:\n{stream}\n撃ち込む UI の値（--parts-ui shot と一緒に）:\n{shot}",
         hype::defaults().usage()
     )
 }
@@ -3958,7 +3978,23 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
             return Ok(());
         }
         if placed.is_empty() {
-            say!("エフェクト: 竜巻で動かす図形がないので、動画は書きません");
+            say!("エフェクト: {}で動かす図形がないので、動画は書きません", if name.starts_with("blackhole") { "黒い穴" } else { "竜巻" });
+            return Ok(());
+        }
+        // 黒い穴（GDR-ANIM-041）: 穴の中心は既定で絵の真ん中
+        if name.starts_with("blackhole") {
+            let g = o.effect_at.map_or((0.5 * w as f64, 0.5 * h as f64), |(x, y)| (x * k, y * k));
+            let fx = effect::BlackHole::new(name, t, placed, &photo, avg, scr, g, &opts, effect::HoleParams::from(&o.hole_set));
+            let mut unused = Vec::new();
+            for (given, n) in [(o.effect_wind.is_some(), "--effect-wind"), (o.effect_amount.is_some(), "--effect-amount"), (o.effect_dim.is_some(), "--effect-dim")] {
+                if given {
+                    unused.push(n);
+                }
+            }
+            let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
+            say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fx.note());
+            effect::write(&base, &pl, &fx, &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+            say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}）", opts.frames().1, scr.fw, scr.fh);
             return Ok(());
         }
         let g = o.effect_at.map_or((0.5 * w as f64, 0.95 * h as f64), |(x, y)| (x * k, y * k));
@@ -5037,6 +5073,13 @@ mod tests {
         assert!(args("a b.svg --effect-dim 0.5").is_err());
         // 竜巻の足元（GDR-ANIM-020）: 3 種類だけ・形・崩す族は範囲と色を使わない
         assert!(args("a b.svg --effect e.mp4 --effect-type tornado-away --effect-at 30,40.5").unwrap().effect_at == Some((30.0, 40.5)));
+        // 黒い穴（GDR-ANIM-041）: 値は blackhole のときだけ・長さが足りなければ誤り
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-away --effect-at 30,40 --effect-hole-spin -0.2").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-type tornado-away --effect-hole-spin 0.2").is_err());
+        assert!(args("a b.svg --effect-hole-spin 0.2").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-build --effect-len 10 --effect-hole-fade 8").is_err());
+        assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type blackhole-away").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-away --effect-hole-color 112233 --effect-hole-order far").is_ok());
         assert!(args("a b.svg --effect e.mp4 --effect-type tornado --effect-at 30,40").is_ok());
         assert!(args("a b.svg --effect e.mp4 --effect-type sakura --effect-at 30,40").unwrap_err().contains("--effect-at"));
         assert!(args("a b.svg --effect e.mp4 --effect-type tornado-build --effect-at 30").is_err());
