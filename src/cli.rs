@@ -1,7 +1,7 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
 
 use crate::effect::Fx as _;
-use crate::{anim, audio, bmp, camera, dgrid, digit, effect, finale, fit, glyph, order, grain, hype, iocheck, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, scenario, silhouette, synth, textsrc};
+use crate::{anim, audio, bmp, camera, dgrid, digit, effect, finale, fit, glyph, order, grain, ground, hype, iocheck, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, scenario, silhouette, synth, textsrc};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -155,6 +155,9 @@ struct Opt {
     parts_ui: Option<String>,
     /// 演出の台本（`--parts-script` を書いた順。GDR-ANIM-040）
     parts_script: Vec<String>,
+    /// 開始時の下地（`--ground`。GDR-FIT-025）と調整の値
+    ground: String,
+    ground_set: opts::Set,
     parts_stream: bool,
     stream_set: opts::Set,
     /// 撃ち込む型（--parts-ui shot。GDR-FIT-016 の追記）
@@ -394,7 +397,7 @@ fn hand_name(a: &str) -> Option<&'static str> {
     const HAND: &[&str] = &[
         "--alpha", "--anim", "--answer", "--aspect", "--batch", "--camera", "--colors", "--draft", "--effect", "--effect-alpha", "--effect-amount", "--effect-at", "--effect-color",
         "--effect-count", "--effect-dim", "--effect-len", "--effect-region", "--effect-slide", "--effect-sway", "--effect-type", "--effect-under", "--effect-wind", "--every", "--fill",
-        "--grow", "--help", "--holes", "--layers", "--morph", "--movie", "--no-paper", "--no-parts-cues", "--palette", "--parts", "--parts-avalanche", "--parts-burst", "--parts-cues",
+        "--ground", "--grow", "--help", "--holes", "--layers", "--morph", "--movie", "--no-paper", "--no-parts-cues", "--palette", "--parts", "--parts-avalanche", "--parts-burst", "--parts-cues",
         "--parts-finale-cta", "--parts-finale-text", "--parts-hype", "--parts-jingle", "--parts-jingle-extend", "--parts-music", "--parts-music-loop", "--parts-pause", "--parts-quiz",
         "--parts-reverse", "--parts-script", "--parts-se", "--parts-texts", "--parts-ui", "--pow", "--preview", "--preview-mode", "--quality", "--quiz", "--quiz-color-len",
         "--quiz-from", "--quiz-texts", "--region", "--searches", "--seed", "--shape", "--shapes", "--size", "--style", "--threads", "--title", "--to", "--video",
@@ -443,6 +446,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         parts_reverse: false,
         parts_ui: None,
         parts_script: Vec::new(),
+        ground: "auto".into(),
+        ground_set: ground::defaults(),
         parts_stream: false,
         stream_set: parts::stream::defaults(),
         parts_shot: false,
@@ -600,6 +605,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
                 o.parts_ui = Some(v);
             }
             "--parts-quiz" => o.parts_quiz = true,
+            "--ground" => o.ground = it.next().ok_or("--ground に値がありません")?,
             "--parts-script" => o.parts_script.push(it.next().ok_or("--parts-script に値がありません")?),
             "--parts-hype" => o.hype = true,
             "--parts-music" => o.music = Some(it.next().ok_or("--parts-music に値がありません")?),
@@ -753,6 +759,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             s if o.digit_set.take(s, &mut it)? => {}
             s if o.stream_set.take(s, &mut it)? => {}
             s if o.shot_set.take(s, &mut it)? => {}
+            s if o.ground_set.take(s, &mut it)? => {}
             s if s.starts_with('-') && s.len() > 1 => {
                 let hint = if s.starts_with("--shape") { "（図形の種類は --shape、数は -n / --shapes）" } else { "" };
                 return Err(format!("知らないオプション: {s}{hint}"));
@@ -895,6 +902,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     }
     // 数字の図形（GDR-FIT-016）
     check_digit(&mut o)?;
+    // 開始時の下地（GDR-FIT-025）
+    check_ground(&o)?;
     hype::mark_ranges(o.hype_set.str("meter-digits-mark"))?;
     // ストリーム UI（--parts-ui stream。GDR-FIT-016 の追記）
     if let Some(k) = o.stream_set.given()
@@ -1410,6 +1419,9 @@ fn inputs(o: &Opt, layers: &[Layer]) -> Vec<iocheck::File> {
     }
     for a in &o.args_files {
         v.push(File::new("--args", a));
+    }
+    if let ground::Src::Image(p) | ground::Src::Video(p) = ground::parse(&o.ground) {
+        v.push(File::new("--ground", p));
     }
     v
 }
@@ -2503,6 +2515,61 @@ fn order_label(ord: &str) -> String {
 }
 
 /// 字の図形（GDR-FIT-016・018〜022・GDR-IO-025〜027）の引数の検査（`parse_args` から。誤りの文と返す順は変えない。GDR-DEV-006）
+/// 開始時の下地（GDR-FIT-025）の組み合わせ。形は「画像・動画の下地で、部品箱の動画があり --ground-fade が 0 でなければフェードの形・
+/// それ以外は残す形」。効かないオプションを付けたら誤り（直し方を添える）
+fn check_ground(o: &Opt) -> Result<(), String> {
+    let gs = &o.ground_set;
+    let src = ground::parse(&o.ground);
+    if src != ground::Src::Auto {
+        for (on, k) in [(o.layers.is_some(), "--layers"), (o.no_paper, "--no-paper"), (o.video_out.is_some(), "--video"), (o.morph.is_some(), "--morph"), (o.effect.is_some(), "--effect")] {
+            if on {
+                return Err(format!("--ground は {k} と一緒に使えません（GDR-FIT-025）"));
+            }
+        }
+    }
+    let pic = src.is_pic();
+    if pic {
+        return Err("画像・動画の下地（--ground 画像・動画）は作っている途中です（GDR-FIT-025 の段 2・3）".into());
+    }
+    if gs.is_given("at") && !matches!(src, ground::Src::Video(_)) {
+        return Err("--ground-at は動画の下地（--ground 動画.mp4）と一緒に使います".into());
+    }
+    if gs.is_given("fit") && !pic {
+        return Err("--ground-fit は画像・動画の下地と一緒に使います".into());
+    }
+    let parts = o.parts.is_some();
+    for k in ["fade", "margin-fade", "ui-in"] {
+        if gs.is_given(k) && !(parts && pic) {
+            return Err(format!("--ground-{k} は部品箱の動画（--parts）で画像・動画の下地のときに使います"));
+        }
+    }
+    if gs.is_given("ui-in") && !(o.parts_stream || o.parts_shot) {
+        return Err("--ground-ui-in はストリーム UI・撃ち込む UI（--parts-ui stream|shot）のときに使います（箱 UI は始まりのコマに重ねがない）".into());
+    }
+    let fade = parts && pic && gs.num("fade") > 0.0;
+    for k in ["fade-start", "fade-curve"] {
+        if gs.is_given(k) && !fade {
+            return Err(format!("--ground-{k} は背景を消すとき（--parts で画像・動画の下地・--ground-fade が 0 でない）に使います"));
+        }
+    }
+    if gs.is_given("margin-fade") && fade {
+        return Err("--ground-margin-fade は下地を残すとき（--ground-fade 0）に使います（背景を消すときは余白も一緒に消える）".into());
+    }
+    if pic && o.parts_reverse {
+        return Err("画像・動画の下地は --parts-reverse と一緒に使えません（逆向きの型は写真から始まる）".into());
+    }
+    // 残す形: 探索と SVG に下地が入る
+    if pic && !fade {
+        if o.digit_set.num("grid") > 0.0 {
+            return Err("下地を残すとき（画像・動画の下地で --ground-fade 0 か --parts なし）は数字の格子（--digit-grid）と一緒に使えません（格子は地を 1 色と見る。--parts で背景を消す形なら使えます）".into());
+        }
+        if o.every.is_some() {
+            return Err("下地を残すとき（画像・動画の下地で --ground-fade 0 か --parts なし）は -e と一緒に使えません（途中の SVG の数だけ下地の絵が埋まる。--parts で背景を消す形なら使えます）".into());
+        }
+    }
+    Ok(())
+}
+
 fn check_digit(o: &mut Opt) -> Result<(), String> {
     if let Some(k) = o.digit_set.given()
         && o.kinds.only() != Some(Kind::Digit)
@@ -3219,6 +3286,10 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     // 作風の下地の色（GDR-FIT-013。白い紙など）
     if let Some(b) = o.style.and_then(|st| st.base) {
         avg = b.map(|v| v as f64);
+    }
+    // 開始時の下地の色（GDR-FIT-025）: パレット・作風の下地の色より優先する（パレットに入っていなくてよい）
+    if let ground::Src::Color(c) = ground::parse(&o.ground) {
+        avg = c;
     }
     if !pal.is_empty() {
         say!("{}パレット: {}", if ly.name.is_empty() { String::new() } else { format!("層 {}: ", ly.name) }, palette::label(&pal));
@@ -4121,6 +4192,10 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
             if o.no_paper {
                 m.push_str(" no-paper");
             }
+            // 開始時の下地（GDR-FIT-025）: 色は付けたときだけ
+            if let ground::Src::Color(c) = ground::parse(&o.ground) {
+                write!(m, " ground={:02x}{:02x}{:02x}", c[0] as u8, c[1] as u8, c[2] as u8).unwrap();
+            }
             if !layers[0].1.palette.is_empty() {
                 write!(m, " palette={}", layers[0].1.palette).unwrap();
             }
@@ -4715,6 +4790,15 @@ mod tests {
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-stream-build 30").unwrap_err().contains("--parts-ui stream"));
         // 演出の台本（GDR-ANIM-040）
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui stream --parts-script pi-feynman --parts-script none").is_ok());
+        // 開始時の下地（GDR-FIT-025）: 色の下地・効かないオプションは誤り
+        assert!(args("a b.svg --ground #102030").is_ok());
+        assert!(args("a b.svg -n 2000 --ground 102030 --parts p.mp4").is_ok());
+        assert!(args("a b.svg --ground 102030 --layers l.txt").unwrap_err().contains("--layers"));
+        assert!(args("a b.svg --ground 102030 --ground-fit cover").unwrap_err().contains("画像・動画"));
+        assert!(args("a b.svg --ground 102030 --ground-at end").unwrap_err().contains("動画の下地"));
+        assert!(args("a b.svg -n 2000 --ground 102030 --parts p.mp4 --ground-fade 3").unwrap_err().contains("--parts"));
+        assert!(args("a b.svg --ground-fade-start 1").unwrap_err().contains("背景を消す"));
+        assert!(args("a b.svg --ground 102030 --ground 203040").unwrap_err().contains("2 回"));
         // オプションのファイル（GDR-CLI-006）
         let f = std::env::temp_dir().join(format!("kasane_args_{}.txt", std::process::id()));
         std::fs::write(&f, "\u{feff}# e の見本\n--shape digit   # 数字\n-n 600\n--parts-stream-mark-color \"#ff3b30\" #ffffff は語の頭の # なのでコメント\n--title \"何の絵？ ~/x\" ~/out.mp4 \"~/q\"\n").unwrap();

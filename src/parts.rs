@@ -962,6 +962,33 @@ fn layout(iw: usize, ih: usize, landscape: bool, title: bool) -> Layout {
 }
 
 /// 配置。meter はメーターの場所と帯の高さ（top・bottom は帯を取って箱を縮める。overlay は絵の下の端に重ねる。GDR-ANIM-028）
+/// 部品箱の動画の UI（GDR-FIT-025 の画面の求め方に使う）
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ui {
+    Box,
+    Stream,
+    Shot,
+}
+
+/// 部品箱の動画の画面の大きさと、その中の描く場所の四角（左・上・幅・高さ。画面の座標）。
+/// 探索の前に、開始時の下地を画面に合わせて描く場所の部分を切るために使う（GDR-FIT-025）。
+/// 箱 UI は `layout_m`、ストリーム UI・撃ち込む UI は画面に収まる大きさで真ん中（それぞれの `write` と同じ求め方）
+pub fn pic_rect(ui: Ui, iw: usize, ih: usize, landscape: bool, title: bool, meter: Option<(MeterPos, f64)>) -> ((usize, usize), (f64, f64, f64, f64)) {
+    match ui {
+        Ui::Box => {
+            let l = layout_m(iw, ih, landscape, title, meter);
+            (l.dim, (l.ox, l.oy, l.pw, l.ph))
+        }
+        Ui::Stream | Ui::Shot => {
+            let (sw, sh) = if landscape { (H, W) } else { (W, H) };
+            let (w, h) = (iw as f64, ih as f64);
+            let sc = (sw as f64 / w).min(sh as f64 / h);
+            let (pwi, phi) = ((w * sc).round() as usize, (h * sc).round() as usize);
+            ((sw, sh), (((sw - pwi) / 2) as f64, ((sh - phi) / 2) as f64, pwi as f64, phi as f64))
+        }
+    }
+}
+
 fn layout_m(iw: usize, ih: usize, landscape: bool, title: bool, meter: Option<(MeterPos, f64)>) -> Layout {
     let mut l = layout_base(iw, ih, landscape, title);
     if let Some((pos, mh)) = meter {
@@ -2037,6 +2064,15 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 画面の中の描く場所（GDR-FIT-025）: ストリーム UI・撃ち込む UI は画面に収まる大きさで真ん中・箱 UI は配置のまま
+    #[test]
+    fn pic_rects() {
+        assert_eq!(pic_rect(Ui::Stream, 400, 300, false, false, None), ((720, 1280), (0.0, 370.0, 720.0, 540.0)));
+        assert_eq!(pic_rect(Ui::Shot, 300, 400, true, false, None), ((1280, 720), (370.0, 0.0, 540.0, 720.0)));
+        let l = layout_m(400, 300, false, true, None);
+        assert_eq!(pic_rect(Ui::Box, 400, 300, false, true, None), (l.dim, (l.ox, l.oy, l.pw, l.ph)));
+    }
 
     #[test]
     fn groups_and_timing() {
