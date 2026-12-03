@@ -845,140 +845,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         return Err(format!("--parts の --aspect は 9:16（縦長 720×1280。既定）か 16:9（横長 1280×720）です: {}:{}", a.0, a.1));
     }
     // 数字の図形（GDR-FIT-016）
-    if let Some(k) = o.digit_set.given()
-        && o.kinds.only() != Some(Kind::Digit)
-    {
-        return Err(format!("{k} は --shape digit と一緒に使います"));
-    }
-    if o.kinds.only() == Some(Kind::Digit) {
-        if o.layers.is_some() || o.morph.is_some() || o.effect.is_some() {
-            return Err("数字の図形（--shape digit）は --layers・--morph・--effect と一緒に使えません".into());
-        }
-        if o.style.is_some_and(|st| st.stroke.is_some() || st.grid.is_some()) {
-            return Err("数字の図形（--shape digit）は縁の線・格子の作風（stainedglass・pixelart）と一緒に使えません".into());
-        }
-        let ord = o.digit_set.str("order").to_string();
-        let ord = ord.as_str();
-        if !(ord == "free" || ord == "pi" || ord == "random" || !ord.is_empty() && ord.bytes().all(|b| b.is_ascii_digit())) {
-            return Err(format!("--digit-order は free・pi・random・数字の列（0〜9）です: {ord}"));
-        }
-        let ds = &o.digit_set;
-        let grid = ds.num("grid") > 0.0;
-        // random は探して置くときだけ（GDR-FIT-020）
-        if ord == "random" && grid {
-            return Err("--digit-order random は字を探して置くとき（--digit-grid なし）だけ使えます".into());
-        }
-        // 文の順（GDR-FIT-020）: 字の組は文から決まるので、ほかの並び・字の組のオプションとは使わない
-        let (ot, of) = (ds.is_given("order-text"), ds.is_given("order-file"));
-        if ot && of {
-            return Err("--digit-order-text と --digit-order-file は一緒に使えません".into());
-        }
-        if ot && ds.str("order-text").is_empty() || of && ds.str("order-file").is_empty() {
-            return Err("文の順の文が空です".into());
-        }
-        for k in ["order-file-as", "order-file-max"] {
-            if ds.is_given(k) && !of {
-                return Err(format!("--digit-{k} は --digit-order-file と一緒に使います"));
-            }
-        }
-        if ds.is_given("order-fill") && !["repeat", "kaomoji"].contains(&ds.str("order-fill")) {
-            fill_kinds(ds.str("order-fill"))?;
-        }
-        for k in ["order-fill-kaomoji", "order-fill-kaomoji-whole"] {
-            if ds.is_given(k) && ds.str("order-fill") != "kaomoji" {
-                return Err(format!("--digit-{k} は --digit-order-fill kaomoji と一緒に使います"));
-            }
-        }
-        if ds.is_given("order-fill-kaomoji") && ds.str("order-fill-kaomoji").split_whitespace().next().is_none() {
-            return Err("--digit-order-fill-kaomoji の顔文字の一覧が空です".into());
-        }
-        if ds.is_given("order-fill") && !(ot || of) {
-            return Err("--digit-order-fill は文の順（--digit-order-text・--digit-order-file）と一緒に使います".into());
-        }
-        if ot || of {
-            let by = o.style.map_or(String::new(), |st| format!("（作風 {} が決めています）", st.name));
-            for k in ["order", "set", "chars", "message", "message-file", "message-offset"] {
-                if ds.is_given(k) {
-                    return Err(format!("--digit-{k} は文の順（--digit-order-text・--digit-order-file）と一緒に使えません"));
-                }
-            }
-            if !ds.str("chars").is_empty() || grid {
-                return Err(format!("文の順（--digit-order-text・--digit-order-file）は --digit-grid・--digit-chars と一緒に使えません{by}"));
-            }
-            if o.hype_set.str("meter-digits") == "on" {
-                return Err("--parts-hype-meter-digits on は文の順と一緒に使えません（メーターは数字だけ）".into());
-            }
-        }
-        // 文字の格子（GDR-FIT-019）・文字の図形（GDR-FIT-020）: 効いている --digit-chars で決め、使う数字・埋める文は付けたら誤り
-        if ds.is_given("chars") && ds.str("chars").is_empty() {
-            return Err("--digit-chars は 1 字以上です".into());
-        }
-        let chars_on = !ds.str("chars").is_empty();
-        if chars_on {
-            glyph::parse_chars(ds.str("chars"))?;
-            let by = if ds.is_given("chars") { String::new() } else { format!("（作風 {} が --digit-chars を決めています）", o.style.map_or("", |st| st.name)) };
-            let what = if grid { "文字の格子" } else { "文字の図形" };
-            for k in ["set", "message", "message-file", "message-offset"] {
-                if ds.is_given(k) {
-                    return Err(format!("--digit-{k} は{what}（--digit-chars）と一緒に使えません{by}"));
-                }
-            }
-            if grid && ds.is_given("order") {
-                return Err(format!("--digit-order は文字の格子（--digit-chars と --digit-grid）と一緒に使えません{by}"));
-            }
-            if !(ord == "free" || ord == "random") {
-                return Err("文字の図形（--digit-chars）の並び（--digit-order）は free・random です".into());
-            }
-            if o.hype_set.str("meter-digits") == "on" {
-                return Err(format!("--parts-hype-meter-digits on は{what}（--digit-chars）と一緒に使えません（メーターは数字だけ）"));
-            }
-        }
-        // テキストの書き出し（GDR-IO-026）
-        if ds.is_given("text") {
-            let tp = ds.str("text");
-            if tp.is_empty() {
-                return Err("--digit-text のファイルの名前が空です".into());
-            }
-            if ds.num("grid") == 0.0 {
-                return Err("--digit-text は --digit-grid と一緒に使います（格子の字を書き出すファイル。文の順に置くのは --digit-order-text）".into());
-            }
-            // --video は最後のコマの格子を書く（GDR-IO-027）
-            let same = |x: &str| std::path::Path::new(x) == std::path::Path::new(tp);
-            if pos.iter().any(|x| same(x)) || o.parts.as_deref().is_some_and(same) || o.video_out.as_deref().is_some_and(same) {
-                return Err(format!("--digit-text が入力・出力と同じ名前です: {tp}"));
-            }
-        }
-        // 埋める文（GDR-IO-025）: 0 と 1 だけ・並びの縛りとは一緒に使わない
-        let (msg, mf) = (ds.is_given("message"), ds.is_given("message-file"));
-        if msg && mf {
-            return Err("--digit-message と --digit-message-file は一緒に使えません".into());
-        }
-        if msg && ds.str("message").is_empty() || mf && ds.str("message-file").is_empty() {
-            return Err("埋める文が空です".into());
-        }
-        if msg || mf {
-            if ord != "free" {
-                return Err("--digit-message・--digit-message-file と --digit-order は一緒に使えません".into());
-            }
-            if ds.is_given("set") && digit::parse_set(ds.str("set"))? != vec![0, 1] {
-                return Err("埋める文は 0 と 1 だけで置きます（--digit-set は 01）".into());
-            }
-            o.digit_set.preset("set", "01")?;
-            if o.video_out.is_some() && o.digit_set.num("grid") == 0.0 {
-                return Err("--video で文を埋めるのは数字の格子（--digit-grid）のときだけです".into());
-            }
-        }
-        if o.digit_set.is_given("message-offset") && !(mf && o.video_out.is_some()) {
-            return Err("--digit-message-offset は --digit-message-file と --video と一緒に使います".into());
-        }
-        if !chars_on {
-            let set = digit::parse_set(o.digit_set.str("set"))?;
-            if ord != "free" && ord != "random" {
-                order::check_order(ord, &set)?;
-            }
-        }
-        digit_grid_check(&o)?;
-    }
+    check_digit(&mut o, &pos)?;
     hype::mark_ranges(o.hype_set.str("meter-digits-mark"))?;
     // ストリーム UI（--parts-ui stream。GDR-FIT-016 の追記）
     if let Some(k) = o.stream_set.given()
@@ -1954,93 +1821,7 @@ fn run(o: &Opt) -> Result<(), String> {
         work.hi = Some((src.w, src.h, std::mem::take(&mut src.px).into_flattened()));
     }
     // 数字の図形（GDR-FIT-016）: 字形をフォントから取り、並びの縛りがあれば 1 ラウンドに 1 枚
-    let digit = if o.kinds.only() == Some(Kind::Digit) {
-        let ds = &o.digit_set;
-        // 文字の格子（GDR-FIT-019）は --digit-chars の字・字の枠の位置のまま
-        let chars = (!ds.str("chars").is_empty()).then(|| glyph::parse_chars(ds.str("chars"))).transpose()?;
-        let curve = ds.num("curve").round() as usize;
-        // 文の順（GDR-FIT-020）: 字の組と並びは文から
-        let text_order = ds.is_given("order-text") || ds.is_given("order-file");
-        let mut oseq = None;
-        let mut kao: Option<usize> = None;
-        let g = match (text_order, &chars) {
-            (true, _) => {
-                let n0 = (o.shapes * lv.num / lv.den).max(1);
-                let mut to = order_glyphs(o, n0, curve)?;
-                // 顔文字で補う（GDR-FIT-022）: 字形の表に顔文字の字と丸ごとの顔文字を足し、並びを図形の数まで延ばす
-                if ds.str("order-fill") == "kaomoji" && to.seq.len() < n0 {
-                    let msg_len = to.seq.len();
-                    to = kaomoji_order(o, to, n0, curve)?;
-                    kao = Some(msg_len);
-                }
-                oseq = Some(to.seq);
-                to.glyphs
-            }
-            (false, Some(c)) => glyph::Glyphs::load_chars(ds.str("font"), curve, c, ds.num("grid") > 0.0)?,
-            (false, None) => glyph::Glyphs::load(ds.str("font"), curve)?,
-        };
-        // 格子でない文字の図形は空白を置かない
-        let set: Vec<u8> = match &chars {
-            _ if text_order => (0..g.g.len() as u8).collect(),
-            Some(c) if ds.num("grid") == 0.0 => (0..g.g.len() as u8).filter(|&i| !glyph::is_space(c[i as usize])).collect(),
-            Some(_) => (0..g.g.len() as u8).collect(),
-            None => digit::parse_set(ds.str("set"))?,
-        };
-        // 数字の格子なら、円周率の桁の数はマスの数（GDR-FIT-018）
-        let n = if ds.num("grid") > 0.0 {
-            let hw = set.iter().map(|&d| g.g[d as usize].hw).fold(0.0, f64::max);
-            dgrid::Layout::new(work.w, work.h, ds.num("grid") as usize, ds.num("grid-gap"), hw).len()
-        } else {
-            (o.shapes * lv.num / lv.den).max(1)
-        };
-        // 埋める文（GDR-IO-025）: 並びを文のビットにする（時刻付きの歌詞は 1 枚の絵ならすべての行をつなぐ。動画はコマごとに替える）
-        // 動画の時刻付きの歌詞は、並びに入れずにコマごとに引く
-        let (text, lyrics) = match message(o)? {
-            Some(Msg::Text(t)) => (Some(t), None),
-            Some(Msg::Timed(l)) if o.video_out.is_some() => (None, Some(l)),
-            Some(Msg::Timed(l)) => (Some(l.all()), None),
-            None => (None, None),
-        };
-        let order = match &text {
-            Some(t) => crate::bits::bits(t).iter().map(|b| char::from(b'0' + b)).collect(),
-            None => ds.str("order").to_string(),
-        };
-        let mut dg = digit::Digits::new(g, &order, n)?.with_set(set)?;
-        if order == "random" {
-            dg.randomize(n, o.seed);
-        }
-        if let Some(seq) = oseq {
-            let len = kao.unwrap_or(seq.len());
-            let fill = ds.str("order-fill");
-            if let Some(m) = kao {
-                let whole = (ds.num("order-fill-kaomoji-whole").round() as usize).min(n - m);
-                say!("文の順の文 {m} 字を置いた後、残りの {} 枚は顔文字で補います（頭の {whole} 枚は顔文字を丸ごと、その後は 1 字ずつ）", n - m);
-            } else if len >= n {
-                say!("文の順の文の頭から、図形の数の {n} 字を置きます");
-            } else if fill == "repeat" {
-                say!("文の順の文 {len} 字を {:.1} 回くり返して置きます", n as f64 / len as f64);
-            } else {
-                let k = fill_kinds(fill)?;
-                dg.order.fill = Some(k);
-                say!("文の順の文 {len} 字を置いた後、残りの {} 枚は {} で補います", n - len, k.label());
-            }
-            dg.order.text_len = len;
-            dg.order.seq = seq;
-        }
-        if let Some(l) = lyrics {
-            dg.order.msg_bytes = l.all().len();
-            dg.order.lyrics = Some(l);
-        }
-        if let Some(t) = &text {
-            dg.order.msg_bytes = t.len();
-            if dg.order.seq.len() > n {
-                say!("埋める文が入りきりません（{} バイト中 {} バイト。区切りを含めて {} 個のビットに {} 個の図形）", t.len(), (n / 8).min(t.len()), dg.order.seq.len(), n);
-            }
-        }
-        Some(std::sync::Arc::new(dg))
-    } else {
-        None
-    };
+    let digit = digit_setup(o, lv, &work)?;
     // 並びの縛りがあれば 1 ラウンドに 1 枚。図形で補うときは、文の字の間だけ 1 枚ずつ（GDR-FIT-021）
     let batch = match digit.as_deref() {
         Some(d) if !d.order.seq.is_empty() && d.order.fill.is_some() => {
@@ -2502,6 +2283,236 @@ fn order_label(ord: &str) -> String {
     }
     let head: String = ord.chars().take(HEAD).collect();
     format!("{head}…（{n} 桁）")
+}
+
+/// 字の図形（GDR-FIT-016・018〜022・GDR-IO-025〜027）の引数の検査（`parse_args` から。誤りの文と返す順は変えない。GDR-DEV-006）
+fn check_digit(o: &mut Opt, pos: &[String]) -> Result<(), String> {
+    if let Some(k) = o.digit_set.given()
+        && o.kinds.only() != Some(Kind::Digit)
+    {
+        return Err(format!("{k} は --shape digit と一緒に使います"));
+    }
+    if o.kinds.only() == Some(Kind::Digit) {
+        if o.layers.is_some() || o.morph.is_some() || o.effect.is_some() {
+            return Err("数字の図形（--shape digit）は --layers・--morph・--effect と一緒に使えません".into());
+        }
+        if o.style.is_some_and(|st| st.stroke.is_some() || st.grid.is_some()) {
+            return Err("数字の図形（--shape digit）は縁の線・格子の作風（stainedglass・pixelart）と一緒に使えません".into());
+        }
+        let ord = o.digit_set.str("order").to_string();
+        let ord = ord.as_str();
+        if !(ord == "free" || ord == "pi" || ord == "random" || !ord.is_empty() && ord.bytes().all(|b| b.is_ascii_digit())) {
+            return Err(format!("--digit-order は free・pi・random・数字の列（0〜9）です: {ord}"));
+        }
+        let ds = &o.digit_set;
+        let grid = ds.num("grid") > 0.0;
+        // random は探して置くときだけ（GDR-FIT-020）
+        if ord == "random" && grid {
+            return Err("--digit-order random は字を探して置くとき（--digit-grid なし）だけ使えます".into());
+        }
+        // 文の順（GDR-FIT-020）: 字の組は文から決まるので、ほかの並び・字の組のオプションとは使わない
+        let (ot, of) = (ds.is_given("order-text"), ds.is_given("order-file"));
+        if ot && of {
+            return Err("--digit-order-text と --digit-order-file は一緒に使えません".into());
+        }
+        if ot && ds.str("order-text").is_empty() || of && ds.str("order-file").is_empty() {
+            return Err("文の順の文が空です".into());
+        }
+        for k in ["order-file-as", "order-file-max"] {
+            if ds.is_given(k) && !of {
+                return Err(format!("--digit-{k} は --digit-order-file と一緒に使います"));
+            }
+        }
+        if ds.is_given("order-fill") && !["repeat", "kaomoji"].contains(&ds.str("order-fill")) {
+            fill_kinds(ds.str("order-fill"))?;
+        }
+        for k in ["order-fill-kaomoji", "order-fill-kaomoji-whole"] {
+            if ds.is_given(k) && ds.str("order-fill") != "kaomoji" {
+                return Err(format!("--digit-{k} は --digit-order-fill kaomoji と一緒に使います"));
+            }
+        }
+        if ds.is_given("order-fill-kaomoji") && ds.str("order-fill-kaomoji").split_whitespace().next().is_none() {
+            return Err("--digit-order-fill-kaomoji の顔文字の一覧が空です".into());
+        }
+        if ds.is_given("order-fill") && !(ot || of) {
+            return Err("--digit-order-fill は文の順（--digit-order-text・--digit-order-file）と一緒に使います".into());
+        }
+        if ot || of {
+            let by = o.style.map_or(String::new(), |st| format!("（作風 {} が決めています）", st.name));
+            for k in ["order", "set", "chars", "message", "message-file", "message-offset"] {
+                if ds.is_given(k) {
+                    return Err(format!("--digit-{k} は文の順（--digit-order-text・--digit-order-file）と一緒に使えません"));
+                }
+            }
+            if !ds.str("chars").is_empty() || grid {
+                return Err(format!("文の順（--digit-order-text・--digit-order-file）は --digit-grid・--digit-chars と一緒に使えません{by}"));
+            }
+            if o.hype_set.str("meter-digits") == "on" {
+                return Err("--parts-hype-meter-digits on は文の順と一緒に使えません（メーターは数字だけ）".into());
+            }
+        }
+        // 文字の格子（GDR-FIT-019）・文字の図形（GDR-FIT-020）: 効いている --digit-chars で決め、使う数字・埋める文は付けたら誤り
+        if ds.is_given("chars") && ds.str("chars").is_empty() {
+            return Err("--digit-chars は 1 字以上です".into());
+        }
+        let chars_on = !ds.str("chars").is_empty();
+        if chars_on {
+            glyph::parse_chars(ds.str("chars"))?;
+            let by = if ds.is_given("chars") { String::new() } else { format!("（作風 {} が --digit-chars を決めています）", o.style.map_or("", |st| st.name)) };
+            let what = if grid { "文字の格子" } else { "文字の図形" };
+            for k in ["set", "message", "message-file", "message-offset"] {
+                if ds.is_given(k) {
+                    return Err(format!("--digit-{k} は{what}（--digit-chars）と一緒に使えません{by}"));
+                }
+            }
+            if grid && ds.is_given("order") {
+                return Err(format!("--digit-order は文字の格子（--digit-chars と --digit-grid）と一緒に使えません{by}"));
+            }
+            if !(ord == "free" || ord == "random") {
+                return Err("文字の図形（--digit-chars）の並び（--digit-order）は free・random です".into());
+            }
+            if o.hype_set.str("meter-digits") == "on" {
+                return Err(format!("--parts-hype-meter-digits on は{what}（--digit-chars）と一緒に使えません（メーターは数字だけ）"));
+            }
+        }
+        // テキストの書き出し（GDR-IO-026）
+        if ds.is_given("text") {
+            let tp = ds.str("text");
+            if tp.is_empty() {
+                return Err("--digit-text のファイルの名前が空です".into());
+            }
+            if ds.num("grid") == 0.0 {
+                return Err("--digit-text は --digit-grid と一緒に使います（格子の字を書き出すファイル。文の順に置くのは --digit-order-text）".into());
+            }
+            // --video は最後のコマの格子を書く（GDR-IO-027）
+            let same = |x: &str| std::path::Path::new(x) == std::path::Path::new(tp);
+            if pos.iter().any(|x| same(x)) || o.parts.as_deref().is_some_and(same) || o.video_out.as_deref().is_some_and(same) {
+                return Err(format!("--digit-text が入力・出力と同じ名前です: {tp}"));
+            }
+        }
+        // 埋める文（GDR-IO-025）: 0 と 1 だけ・並びの縛りとは一緒に使わない
+        let (msg, mf) = (ds.is_given("message"), ds.is_given("message-file"));
+        if msg && mf {
+            return Err("--digit-message と --digit-message-file は一緒に使えません".into());
+        }
+        if msg && ds.str("message").is_empty() || mf && ds.str("message-file").is_empty() {
+            return Err("埋める文が空です".into());
+        }
+        if msg || mf {
+            if ord != "free" {
+                return Err("--digit-message・--digit-message-file と --digit-order は一緒に使えません".into());
+            }
+            if ds.is_given("set") && digit::parse_set(ds.str("set"))? != vec![0, 1] {
+                return Err("埋める文は 0 と 1 だけで置きます（--digit-set は 01）".into());
+            }
+            o.digit_set.preset("set", "01")?;
+            if o.video_out.is_some() && o.digit_set.num("grid") == 0.0 {
+                return Err("--video で文を埋めるのは数字の格子（--digit-grid）のときだけです".into());
+            }
+        }
+        if o.digit_set.is_given("message-offset") && !(mf && o.video_out.is_some()) {
+            return Err("--digit-message-offset は --digit-message-file と --video と一緒に使います".into());
+        }
+        if !chars_on {
+            let set = digit::parse_set(o.digit_set.str("set"))?;
+            if ord != "free" && ord != "random" {
+                order::check_order(ord, &set)?;
+            }
+        }
+        digit_grid_check(o)?;
+    }
+    Ok(())
+}
+
+/// 数字の図形の設定（GDR-FIT-016）: 字形をフォントから取り、置いてよい数字と並びを決めて束ねる（`run` から。GDR-DEV-006）
+fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std::sync::Arc<digit::Digits>>, String> {
+    Ok(if o.kinds.only() == Some(Kind::Digit) {
+        let ds = &o.digit_set;
+        // 文字の格子（GDR-FIT-019）は --digit-chars の字・字の枠の位置のまま
+        let chars = (!ds.str("chars").is_empty()).then(|| glyph::parse_chars(ds.str("chars"))).transpose()?;
+        let curve = ds.num("curve").round() as usize;
+        // 文の順（GDR-FIT-020）: 字の組と並びは文から
+        let text_order = ds.is_given("order-text") || ds.is_given("order-file");
+        let mut oseq = None;
+        let mut kao: Option<usize> = None;
+        let g = match (text_order, &chars) {
+            (true, _) => {
+                let n0 = (o.shapes * lv.num / lv.den).max(1);
+                let mut to = order_glyphs(o, n0, curve)?;
+                // 顔文字で補う（GDR-FIT-022）: 字形の表に顔文字の字と丸ごとの顔文字を足し、並びを図形の数まで延ばす
+                if ds.str("order-fill") == "kaomoji" && to.seq.len() < n0 {
+                    let msg_len = to.seq.len();
+                    to = kaomoji_order(o, to, n0, curve)?;
+                    kao = Some(msg_len);
+                }
+                oseq = Some(to.seq);
+                to.glyphs
+            }
+            (false, Some(c)) => glyph::Glyphs::load_chars(ds.str("font"), curve, c, ds.num("grid") > 0.0)?,
+            (false, None) => glyph::Glyphs::load(ds.str("font"), curve)?,
+        };
+        // 格子でない文字の図形は空白を置かない
+        let set: Vec<u8> = match &chars {
+            _ if text_order => (0..g.g.len() as u8).collect(),
+            Some(c) if ds.num("grid") == 0.0 => (0..g.g.len() as u8).filter(|&i| !glyph::is_space(c[i as usize])).collect(),
+            Some(_) => (0..g.g.len() as u8).collect(),
+            None => digit::parse_set(ds.str("set"))?,
+        };
+        // 数字の格子なら、円周率の桁の数はマスの数（GDR-FIT-018）
+        let n = if ds.num("grid") > 0.0 {
+            let hw = set.iter().map(|&d| g.g[d as usize].hw).fold(0.0, f64::max);
+            dgrid::Layout::new(work.w, work.h, ds.num("grid") as usize, ds.num("grid-gap"), hw).len()
+        } else {
+            (o.shapes * lv.num / lv.den).max(1)
+        };
+        // 埋める文（GDR-IO-025）: 並びを文のビットにする（時刻付きの歌詞は 1 枚の絵ならすべての行をつなぐ。動画はコマごとに替える）
+        // 動画の時刻付きの歌詞は、並びに入れずにコマごとに引く
+        let (text, lyrics) = match message(o)? {
+            Some(Msg::Text(t)) => (Some(t), None),
+            Some(Msg::Timed(l)) if o.video_out.is_some() => (None, Some(l)),
+            Some(Msg::Timed(l)) => (Some(l.all()), None),
+            None => (None, None),
+        };
+        let order = match &text {
+            Some(t) => crate::bits::bits(t).iter().map(|b| char::from(b'0' + b)).collect(),
+            None => ds.str("order").to_string(),
+        };
+        let mut dg = digit::Digits::new(g, &order, n)?.with_set(set)?;
+        if order == "random" {
+            dg.randomize(n, o.seed);
+        }
+        if let Some(seq) = oseq {
+            let len = kao.unwrap_or(seq.len());
+            let fill = ds.str("order-fill");
+            if let Some(m) = kao {
+                let whole = (ds.num("order-fill-kaomoji-whole").round() as usize).min(n - m);
+                say!("文の順の文 {m} 字を置いた後、残りの {} 枚は顔文字で補います（頭の {whole} 枚は顔文字を丸ごと、その後は 1 字ずつ）", n - m);
+            } else if len >= n {
+                say!("文の順の文の頭から、図形の数の {n} 字を置きます");
+            } else if fill == "repeat" {
+                say!("文の順の文 {len} 字を {:.1} 回くり返して置きます", n as f64 / len as f64);
+            } else {
+                let k = fill_kinds(fill)?;
+                dg.order.fill = Some(k);
+                say!("文の順の文 {len} 字を置いた後、残りの {} 枚は {} で補います", n - len, k.label());
+            }
+            dg.order.text_len = len;
+            dg.order.seq = seq;
+        }
+        if let Some(l) = lyrics {
+            dg.order.msg_bytes = l.all().len();
+            dg.order.lyrics = Some(l);
+        }
+        if let Some(t) = &text {
+            dg.order.msg_bytes = t.len();
+            if dg.order.seq.len() > n {
+                say!("埋める文が入りきりません（{} バイト中 {} バイト。区切りを含めて {} 個のビットに {} 個の図形）", t.len(), (n / 8).min(t.len()), dg.order.seq.len(), n);
+            }
+        }
+        Some(std::sync::Arc::new(dg))
+    } else {
+        None
+    })
 }
 
 /// 文の順（GDR-FIT-020・GDR-FIT-021）の字形と並び。--digit-order-text はそのまま。--digit-order-file は --digit-order-file-as の読み方で:
