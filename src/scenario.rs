@@ -39,13 +39,6 @@ pub struct Fx {
     pub scroll: Option<V<f64>>,
 }
 
-impl Fx {
-    /// 時間の効果を持つか
-    pub fn timed(&self) -> bool {
-        self.slow.is_some() || self.hold.is_some() || self.ease.is_some() || self.scroll.is_some()
-    }
-}
-
 /// 台本の 1 行
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
@@ -256,7 +249,7 @@ mod tests {
         e("n=3 color=red", "rrggbb");
         e("find=\" \" color=auto", "空");
         e("n=3 color=auto\ncolor=auto x", "2 行目");
-        assert!(load("pi-feynman").unwrap()[0].fx.timed());
+        assert!(load("pi-feynman").unwrap()[0].fx.slow.is_some());
         assert!(load("none").unwrap().is_empty());
         assert!(load("./ない台本.txt").unwrap_err().contains("pi-feynman"));
     }

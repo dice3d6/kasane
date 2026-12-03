@@ -58,8 +58,6 @@ pub struct Meter {
     pub point: bool,
     /// 頭の字が整数の部分か（小数の k 桁目が列の添字 k。でなければ k 桁目が k − 1）
     pub lead: bool,
-    /// 既定の印の桁（小数の桁の番号の範囲。円周率はファインマン・ポイント 762〜767）
-    pub mark: Vec<(usize, usize)>,
 }
 
 /// 並び: 決まりと、置く順の数字の番号
@@ -136,7 +134,7 @@ impl Order {
     /// メーター・流れる列の数字の書き方（円周率は「3.」と小数の桁の番号・ファインマン・ポイント）
     pub fn meter(&self) -> Meter {
         match self.rule {
-            Rule::Pi => Meter { point: true, lead: true, mark: vec![(762, 767)] },
+            Rule::Pi => Meter { point: true, lead: true },
             _ => Meter::default(),
         }
     }
@@ -254,7 +252,7 @@ mod tests {
         let lrc = crate::bits::Lyrics::parse("[00:01.00]a\n").unwrap();
         let o = |rule: Rule, seq: &[u8]| Order { rule, seq: seq.to_vec(), n: 5 };
         let text = |len: usize, tail: Tail| Order { rule: Rule::Text { len, tail }, seq: vec![0; len.min(5)], n: 5 };
-        let pi = Meter { point: true, lead: true, mark: vec![(762, 767)] };
+        let pi = Meter { point: true, lead: true };
         let none = Meter::default();
         #[rustfmt::skip]
         let rows: Vec<(&str, Order, bool, Fixed, Fixed, Option<Kinds>, bool, Meter, bool, &str, Option<&str>, Option<&str>)> = vec![

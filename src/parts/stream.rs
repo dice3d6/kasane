@@ -46,8 +46,8 @@ pub struct Plan {
     pub fin: f64,
     /// 動画の長さ（秒）
     pub len: f64,
-    /// スローの区間（動画の時刻）
-    pub slow: Option<(f64, f64)>,
+    /// スローの区間（動画の時刻。台本の時間の効果ごとに。GDR-ANIM-040）
+    pub slow: Vec<(f64, f64)>,
 }
 
 impl Plan {
@@ -101,8 +101,17 @@ pub(super) fn solve_end(n: usize, d0: f64, ramp: f64, build: f64) -> f64 {
     lo
 }
 
-/// 計画を立てる。vis: 列に見える桁の数（印が右の端に見え始める所を決める）
-pub fn plan(n: usize, s: &Set, mark: &[(usize, usize)], vis: usize, fin_need: f64) -> Plan {
+/// スローにする区間（列の添字の [a, e)・1 桁の間・入り抜けの桁の数。台本の時間の効果。GDR-ANIM-040）
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Zone {
+    pub a: usize,
+    pub e: usize,
+    pub step: f64,
+    pub ease: f64,
+}
+
+/// 計画を立てる。vis: 列に見える桁の数（印が右の端に見え始める所を決める）。区間が重なる桁は後の区間が勝つ
+pub fn plan(n: usize, s: &Set, zones: &[Zone], vis: usize, fin_need: f64) -> Plan {
     let (d0, ramp, build) = (s.num("start"), s.num("ramp"), s.num("build"));
     let d1 = solve_end(n, d0, ramp, build);
     let lead = s.num("lead");
@@ -112,30 +121,32 @@ pub fn plan(n: usize, s: &Set, mark: &[(usize, usize)], vis: usize, fin_need: f6
         launch.push(p);
         p += interval(i, d0, d1, ramp);
     }
-    // スロー: 印の始めが右の端に見えてから、印の終わりが左の端で飛び立つまで。前後 mark-ease 桁でなめらかに
-    let step = s.num("mark-step");
-    let ease_n = s.num("mark-ease");
-    let win = mark.first().map(|&(a, e)| (a.saturating_sub(vis) as f64, e as f64));
-    let wgt = |i: usize| -> f64 {
-        let Some((a, e)) = win else { return 0.0 };
+    // スロー: 印の始めが右の端に見えてから、印の終わりが左の端で飛び立つまで。前後 ease 桁でなめらかに
+    let wgt_of = |z: &Zone, i: usize| -> f64 {
+        let (a, e) = (z.a.saturating_sub(vis) as f64, z.e as f64);
         let x = i as f64;
-        let k = if x < a { 1.0 - (a - x) / ease_n.max(1e-9) } else if x > e { 1.0 - (x - e) / ease_n.max(1e-9) } else { 1.0 };
+        let k = if x < a { 1.0 - (a - x) / z.ease.max(1e-9) } else if x > e { 1.0 - (x - e) / z.ease.max(1e-9) } else { 1.0 };
         let k = k.clamp(0.0, 1.0);
         k * k * (3.0 - 2.0 * k)
     };
+    // 桁 i に効く区間（重みが 0 でない区間のうち後のもの）と重み
+    let wgt = |i: usize| -> Option<(usize, f64)> { zones.iter().enumerate().rev().map(|(zi, z)| (zi, wgt_of(z, i))).find(|q| q.1 > 0.0) };
     let mut knots = vec![(0.0, 0.0), (lead, lead)];
     let mut v = lead;
-    let mut slow: Option<(f64, f64)> = None;
+    let mut slow: Vec<Option<(f64, f64)>> = vec![None; zones.len()];
     for i in 0..n.saturating_sub(1) {
         let dp = launch[i + 1] - launch[i];
-        let w = wgt(i);
+        let (zi, w) = wgt(i).unwrap_or((0, 0.0));
+        let step = zones.get(zi).map_or(0.0, |z| z.step);
         let dv = if w > 0.0 && step > dp { dp.powf(1.0 - w) * step.powf(w) } else { dp };
         if w >= 1.0 {
-            slow = Some(slow.map_or((v, v + dv), |s| (s.0, v + dv)));
+            slow[zi] = Some(slow[zi].map_or((v, v + dv), |s| (s.0, v + dv)));
         }
         v += dv;
         knots.push((launch[i + 1], v));
     }
+    let mut slow: Vec<(f64, f64)> = slow.into_iter().flatten().collect();
+    slow.sort_by(|a, b| a.0.total_cmp(&b.0));
     let fly = s.num("fly");
     let last = launch.last().copied().unwrap_or(lead);
     let done = last + fly;
@@ -150,7 +161,7 @@ pub fn plan(n: usize, s: &Set, mark: &[(usize, usize)], vis: usize, fin_need: f6
 pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Out, Vec<Scene>), String> {
     // 数字の図形なら字形の列（円周率なら小数点・印の桁も）、ほかの図形なら部品をそのままの色で流す
     let dg = inp.digit.as_deref();
-    let meter = dg.map(|d| d.order.meter()).unwrap_or_default();
+    let meter = dg.map(|d| d.meter()).unwrap_or_default();
     let n = inp.shapes.len();
     let (sw, sh) = if inp.landscape { (H, W) } else { (W, H) };
     let dim = (sw, sh);
@@ -201,17 +212,40 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
             }
         })
         .collect();
-    // 印の桁（列の添字）
-    let mark = match crate::hype::mark_ranges(s.str("mark"))? {
-        Some(v) if dg.is_some() => mark_index(&v, meter.lead),
-        None => mark_index(&meter.mark, meter.lead),
-        _ => Vec::new(),
+    // 印の桁と台本（GDR-ANIM-040）: 近道の印は数字の図形のときだけ。auto の値はこの UI の近道のオプションの値
+    let short = match crate::hype::mark_ranges(s.str("mark"))? {
+        v if dg.is_some() => v,
+        _ => Some(Vec::new()),
     };
-    let marked = |i: usize| mark.iter().any(|&(a, e)| (a..e).contains(&i));
-    let fin_need = inp.finale_text.as_ref().map_or(0.0, |f| f.need());
-    let pl = plan(n, s, &mark, vis, fin_need);
-    let total = (pl.len * FPS).round() as usize;
+    let (marks, notes) = marks(inp, short.as_deref())?;
+    for m in notes {
+        eprintln!("{m}");
+    }
     let (col_t, col_m, shadow) = (s.color("color"), s.color("mark-color"), s.num("shadow"));
+    // 桁 i の色（色の効果のある区間のうち後のもの）
+    let mut mcol: Vec<Option<[f64; 3]>> = vec![None; n];
+    for m in &marks {
+        if let Some(c) = m.fx.color {
+            let c = match c {
+                crate::scenario::V::Auto => col_m,
+                crate::scenario::V::Val(c) => c,
+            };
+            for q in mcol.iter_mut().take(m.e.min(n)).skip(m.a) {
+                *q = Some(c);
+            }
+        }
+    }
+    let zones: Vec<Zone> = marks
+        .iter()
+        .filter_map(|m| val(m.fx.slow, s.num("mark-step")).map(|step| Zone { a: m.a, e: m.e, step, ease: val(m.fx.ease, s.num("mark-ease")).unwrap_or(0.0) }))
+        .collect();
+    // ストリーム UI に無い効果（止める・流し去る）は、数を書いたときだけ知らせる
+    if marks.iter().any(|m| matches!(m.fx.hold, Some(crate::scenario::V::Val(_))) || matches!(m.fx.scroll, Some(crate::scenario::V::Val(_)))) {
+        eprintln!("台本の hold・scroll はストリーム UI では効きません（箱 UI の効果です）");
+    }
+    let fin_need = inp.finale_text.as_ref().map_or(0.0, |f| f.need());
+    let pl = plan(n, s, &zones, vis, fin_need);
+    let total = (pl.len * FPS).round() as usize;
     let arc = s.num("arc") * sh as f64;
     // 図形を画面に置く（真ん中・向き・大きさ）
     let place = |i: usize, x: f64, y: f64, a: f64, k: f64| -> Outline {
@@ -240,7 +274,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     let part = dg.is_none() || s.str("look") == "part";
     // 字でない図形（文の順を図形で補ったもの。GDR-FIT-021）はいつも part
     let part_i = |i: usize| part || !matches!(inp.shapes[i].e, Geom::Digit { .. });
-    let tick_col = |i: usize| if dg.is_some() && marked(i) { col_m } else if part_i(i) { inp.shapes[i].color } else { col_t };
+    let tick_col = |i: usize| if let Some(c) = mcol[i] { c } else if part_i(i) { inp.shapes[i].color } else { col_t };
     let tick_ang = |i: usize| if part_i(i) { unit[i].2 } else { 0.0 };
     let landed = |i: usize| place(i, dest[i].0, dest[i].1, dest[i].2, dest[i].3);
     let al = inp.alpha;
@@ -366,7 +400,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     let out = mov.finish().map_err(|e| format!("流れる部品: {e}"))?;
     let r = |x: f64| (x * 10.0).round() / 10.0;
     let mut table = vec![Scene { name: format!("{}が流れてはまる（{n} 個）: 最初が飛び立つ〜最後がはまる", if dg.is_some() { "数字" } else { "部品" }), start: r(pl.to_v(lead)), end: r(pl.to_v(pl.done)) }];
-    if let Some((a, b)) = pl.slow {
+    for &(a, b) in &pl.slow {
         table.push(Scene { name: "印の桁のスロー".into(), start: r(a), end: r(b) });
     }
     if s.num("fade") > 0.0 {
@@ -382,25 +416,32 @@ mod tests {
 
     #[test]
     fn plan_builds_and_slows() {
-        let mut s = defaults();
+        let s = defaults();
         let n = 2000;
+        let z = |a: usize, e: usize, step: f64| Zone { a, e, step, ease: s.num("mark-ease") };
         let p0 = plan(n, &s, &[], 20, 0.0);
         // 流しきる長さ = lead + build
         assert!((p0.launch[n - 1] - (s.num("lead") + s.num("build"))).abs() < 1e-3, "{}", p0.launch[n - 1]);
-        assert!(p0.slow.is_none());
+        assert!(p0.slow.is_empty());
         // 印があると延び、対応は行き来で戻る
-        let p1 = plan(n, &s, &[(762, 768)], 20, 0.0);
-        let (a, b) = p1.slow.unwrap();
+        let p1 = plan(n, &s, &[z(762, 768, s.num("mark-step"))], 20, 0.0);
+        let (a, b) = p1.slow[0];
         assert!(b - a > 5.0 && p1.len > p0.len + 5.0, "{a} {b} {} {}", p1.len, p0.len);
         for &v in &[0.0, 3.0, a + 0.5, b - 0.1, p1.len - 1.0] {
             assert!((p1.to_v(p1.to_p(v)) - v).abs() < 1e-6);
         }
-        // 印の間は 1 桁が mark-step 秒
+        // 印の間は 1 桁が step 秒
         let dv = p1.to_v(p1.launch[765]) - p1.to_v(p1.launch[764]);
         assert!((dv - s.num("mark-step")).abs() < 1e-6, "{dv}");
-        let mut it = ["0.5".to_string()].into_iter();
-        assert!(s.take("--parts-stream-mark-step", &mut it).unwrap());
-        let p2 = plan(n, &s, &[(762, 768)], 20, 0.0);
+        let p2 = plan(n, &s, &[z(762, 768, 0.5)], 20, 0.0);
         assert!(p2.len > p1.len);
+        // 区間が 2 つ（GDR-ANIM-040）: どちらも延び、重なる桁は後の区間が勝つ
+        let p3 = plan(n, &s, &[z(762, 768, 0.3), z(1500, 1505, 0.6)], 20, 0.0);
+        assert_eq!(p3.slow.len(), 2);
+        let dv = p3.to_v(p3.launch[1503]) - p3.to_v(p3.launch[1502]);
+        assert!((dv - 0.6).abs() < 1e-6, "{dv}");
+        let p4 = plan(n, &s, &[z(762, 768, 0.3), z(764, 766, 0.6)], 20, 0.0);
+        let dv = p4.to_v(p4.launch[765]) - p4.to_v(p4.launch[764]);
+        assert!((dv - 0.6).abs() < 1e-6, "{dv}");
     }
 }

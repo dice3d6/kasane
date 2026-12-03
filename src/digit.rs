@@ -31,6 +31,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "order-fill-kaomoji", ty: Ty::Text(""), help: "顔文字で補うときの顔文字の一覧（空白で区切る。空なら組み込みの一覧）" },
     Spec { name: "order-fill-kaomoji-whole", ty: Ty::Num(0.0, 100000.0, 40.0), help: "顔文字で補う頭の何枚を、顔文字を丸ごと 1 枚の図形にするか（その後は 1 字ずつ。整数に丸める）" },
     Spec { name: "text", ty: Ty::Text(""), help: "数字の格子の字を行ごとのテキストに書き出すファイル（--video は最後のコマ。GDR-IO-026・GDR-IO-027）" },
+    Spec { name: "order-point", ty: Ty::Choice(&["auto", "on", "off"], "auto"), help: "メーター・流れる列で頭の字の後に小数点を書くか（auto は --digit-order pi のときだけ on。印の近道の番号も小数の桁で数える。GDR-ANIM-040）" },
     Spec { name: "message-offset", ty: Ty::Num(-600.0, 600.0, 0.0), help: "時刻付きの文を動画に合わせるずれ（秒。正の値で早く出る）" },
 ];
 
@@ -57,12 +58,16 @@ pub struct Digits {
     pub set: Vec<u8>,
     /// 並び（何番目に何を置くか。GDR-DEV-006）
     pub order: Order,
+    /// メーター・流れる列で頭の字の後に小数点を書くか（`--digit-order-point`。None は並びの決まりのまま。GDR-ANIM-040）
+    pub point: Option<bool>,
+    /// 丸ごとの字形の字の並び（私用領域の印の字 U+F0000 + i が i 番目。台本のラベル。GDR-ANIM-040）
+    pub wholes: Vec<String>,
 }
 
 impl Digits {
     /// `--digit-order` を読む: free・pi・数字の列。n は図形の数（pi の桁の数）
     pub fn new(glyphs: Glyphs, order: &str, n: usize) -> Result<Digits, String> {
-        Ok(Digits { glyphs, set: (0..10).collect(), order: Order::new(order, n)? })
+        Ok(Digits { glyphs, set: (0..10).collect(), order: Order::new(order, n)?, point: None, wholes: Vec::new() })
     }
 
     /// 置いてよい数字を絞る（GDR-FIT-018）。並びの縛りの字はすべてこの中に、円周率は 10 字全部のときだけ
@@ -78,6 +83,35 @@ impl Digits {
     /// 置く順を乱数で決める（置いてよい字から n 個。seed で決まる）
     pub fn randomize(&mut self, n: usize, seed: u64) {
         self.order.randomize(&self.set, n, seed);
+    }
+
+    /// メーター・流れる列の数字の書き方（並びの決まりの答えに `--digit-order-point` をかける。GDR-ANIM-040）
+    pub fn meter(&self) -> crate::order::Meter {
+        let mut m = self.order.meter();
+        if let Some(p) = self.point {
+            m.point = p;
+            m.lead = p;
+        }
+        m
+    }
+
+    /// src と既定の台本の組（GDR-ANIM-040。台本を付けず、近道の印が auto のとき読む）
+    pub fn default_script(&self) -> Option<&'static str> {
+        match self.order.rule {
+            crate::order::Rule::Pi => Some("pi-feynman"),
+            _ => None,
+        }
+    }
+
+    /// 字の番号の、台本のラベル（丸ごとの字形はその字の並び。置かない字は除く。GDR-ANIM-040）
+    pub fn label(&self, d: u8) -> Option<String> {
+        let c = *self.glyphs.chars.get(d as usize)?;
+        if crate::glyph::is_whole(c) {
+            let w = self.wholes.get(c as usize - 0xF0000)?;
+            Some(w.chars().filter(|c| !c.is_whitespace() && !c.is_control()).collect())
+        } else {
+            Some(c.to_string())
+        }
     }
 
     /// 乱択の数字（置いてよい数字から。10 字全部なら今までと同じ乱数の使い方）

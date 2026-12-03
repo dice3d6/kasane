@@ -517,6 +517,8 @@ pub struct Input<'a> {
     pub finale_text: Option<crate::finale::FinaleText>,
     /// 数字の図形の字形と並び（数字の形で描く。メーターに数字を並べる。GDR-FIT-016）
     pub digit: Option<std::sync::Arc<crate::digit::Digits>>,
+    /// 演出の台本の行（`--parts-script`。None は書かなかった = 既定の台本と近道に任せる。GDR-ANIM-040）
+    pub script: Option<Vec<crate::scenario::Line>>,
 }
 
 /// はじけないときの区切りの表の名前（時刻は同じ。GDR-ANIM-022）
@@ -1047,16 +1049,103 @@ fn blurred_bg(photo: &[f64], w: usize, h: usize, sw: usize, sh: usize) -> Vec<f6
     out
 }
 
-/// 印の桁（GDR-FIT-016）: auto は円周率のときファインマン・ポイント（小数 762〜767 桁）
-fn mark_of(h: &Hype, dg: &crate::digit::Digits) -> Vec<(usize, usize)> {
-    h.meter_mark.clone().unwrap_or_else(|| dg.order.meter().mark)
-}
-
 /// 印の範囲を列の添字（円周率は「3」が 0・小数の k 桁目が k。ほかは k 桁目が k − 1）の [始め, 終わり) にする
 fn mark_index(mark: &[(usize, usize)], lead: bool) -> Vec<(usize, usize)> {
     let mut v: Vec<(usize, usize)> = mark.iter().map(|&(a, b)| if lead { (a, b + 1) } else { (a.saturating_sub(1), b) }).collect();
     v.sort();
     v
+}
+
+/// 台本の効果を解いた 1 つ（GDR-ANIM-040）: 列の添字の [a, e) と効果（auto は UI が自分の近道のオプションの値に読み替える）
+#[derive(Clone, Debug)]
+pub struct Mark {
+    pub a: usize,
+    pub e: usize,
+    pub fx: crate::scenario::Fx,
+    /// 印のオプション（近道）の 2 つ目からの範囲（箱 UI の meter の型は、近道の範囲を全部遅らせる。今と同じ）
+    pub short: bool,
+}
+
+/// UI の近道の印（None = auto・空 = off・小数の桁の番号の範囲）と台本から、効果の区間を行の順に並べる（GDR-ANIM-040）。
+/// 近道の範囲は列の番号の行にし、1 つ目は色と時間の効果（auto）、2 つ目からは色だけ（今と同じ）。近道の行を先に置き、台本の行を後につなぐ。
+/// 台本を書かず近道が auto なら、src の既定の台本（円周率ならファインマン・ポイント）を読む。台本は src が何かを知らず、列の要素のラベルだけを見る
+pub fn marks(inp: &Input, short: Option<&[(usize, usize)]>) -> Result<(Vec<Mark>, Vec<String>), String> {
+    use crate::scenario::{Fx, Line, V, Where};
+    let dg = inp.digit.as_deref();
+    let lead = dg.is_some_and(|d| d.meter().lead);
+    let mut lines: Vec<Line> = Vec::new();
+    let mut n_short = 0;
+    if let Some(v) = short {
+        for (k, (a, e)) in mark_index(v, lead).into_iter().enumerate() {
+            let all = Fx { color: Some(V::Auto), slow: Some(V::Auto), hold: Some(V::Auto), ease: Some(V::Auto), scroll: Some(V::Auto) };
+            let fx = if k == 0 { all } else { Fx { color: Some(V::Auto), ..Fx::default() } };
+            lines.push(Line { origin: "印のオプション".into(), at: Where::N(a + 1, Some(e)), fx, user: false });
+            n_short += 1;
+        }
+    }
+    match &inp.script {
+        Some(l) => lines.extend(l.iter().cloned()),
+        None if short.is_none() => {
+            if let Some(name) = dg.and_then(|d| d.default_script()) {
+                lines.extend(crate::scenario::load(name)?);
+            }
+        }
+        None => {}
+    }
+    if lines.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let n = inp.shapes.len();
+    // 列の要素のラベル（置いた順の図形。字でない図形は区切り）。並びのない列（自由）にはない
+    let labels: Option<Vec<Option<String>>> = dg.filter(|d| !d.order.is_free()).map(|d| {
+        inp.shapes
+            .iter()
+            .map(|s| match s.e {
+                Geom::Digit { d: k, .. } => d.label(k),
+                _ => None,
+            })
+            .collect()
+    });
+    let mut notes = Vec::new();
+    let hits = crate::scenario::resolve(&lines, labels.as_deref(), n, &mut notes)?;
+    let mut out = Vec::new();
+    for h in hits {
+        for (a, e) in h.ranges {
+            out.push(Mark { a, e, fx: lines[h.line].fx.clone(), short: h.line > 0 && h.line < n_short });
+        }
+    }
+    Ok((out, notes))
+}
+
+/// 台本の値（auto はこの UI の近道のオプションの値・省いたキーは None）
+pub(crate) fn val(x: Option<crate::scenario::V<f64>>, d: f64) -> Option<f64> {
+    x.map(|v| match v {
+        crate::scenario::V::Auto => d,
+        crate::scenario::V::Val(x) => x,
+    })
+}
+
+/// 箱 UI の印の区間（GDR-ANIM-040）: 列の添字の [a, e)・1 桁の間・止める長さ・流し去る 1 桁の間
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BoxZone {
+    a: usize,
+    e: usize,
+    step: f64,
+    hold: f64,
+    scroll: f64,
+}
+
+/// 時間の効果のある区間（auto はメーターの印のオプションの値・省いたキーは 0）。all なら近道の範囲（色だけ）も遅らせる（meter の型）
+fn box_zones(marks: &[Mark], h: &Hype, all: bool) -> Vec<BoxZone> {
+    marks
+        .iter()
+        .filter(|m| m.fx.slow.is_some() || all && m.short)
+        .map(|m| {
+            let step = if m.short { h.meter_mark_step } else { val(m.fx.slow, h.meter_mark_step).unwrap_or(0.0) };
+            let (hold, scroll) = if m.short { (h.meter_mark_hold, h.meter_mark_scroll) } else { (val(m.fx.hold, h.meter_mark_hold).unwrap_or(0.0), val(m.fx.scroll, h.meter_mark_scroll).unwrap_or(0.0)) };
+            BoxZone { a: m.a, e: m.e, step, hold, scroll }
+        })
+        .collect()
 }
 
 /// 印の桁のスロー（GDR-FIT-016 の追記）: 実際の時刻 u と動画の時刻 v の対応。区間 (u0, u1, v0, v1) の外は一定の差でずれる
@@ -1104,11 +1193,22 @@ impl Stretch {
 
 /// 印の桁の間だけ動画全体をスローにする対応（メーターに数字を並べ、印があり、video のとき。ほかは None）。
 /// 着いた数が印の始めに来てから、印の終わりが左の端で切れるまで（見える桁の数から数える）: 印の桁は 1 桁ごとに step 秒・出そろったら hold 秒止める・その後は 1 桁ごとに scroll 秒
-pub fn stretch(inp: &Input) -> Option<Stretch> {
-    let h = inp.hype.as_ref().filter(|h| h.meter && h.meter_mark_video && h.meter_digits != Some(false) && !inp.reverse)?;
+pub fn stretch(inp: &Input) -> Result<Option<Stretch>, String> {
+    let Some(h) = inp.hype.as_ref().filter(|h| h.meter && h.meter_mark_video && h.meter_digits != Some(false) && !inp.reverse) else { return Ok(None) };
     // 文字の格子はメーターに字を並べない（GDR-FIT-019）
-    let dg = inp.digit.as_ref().filter(|d| !d.glyphs.cell)?;
-    let (a, e) = *mark_index(&mark_of(h, dg), dg.order.meter().lead).first()?;
+    if inp.digit.as_ref().filter(|d| !d.glyphs.cell).is_none() {
+        return Ok(None);
+    }
+    // 台本の時間の効果の区間（GDR-ANIM-040）。重なる区間は後の行が勝つ
+    let mut zs: Vec<BoxZone> = Vec::new();
+    for z in box_zones(&marks(inp, h.meter_mark.as_deref())?.0, h, false) {
+        zs.retain(|q| q.e <= z.a || z.e <= q.a);
+        zs.push(z);
+    }
+    if zs.is_empty() {
+        return Ok(None);
+    }
+    zs.sort_by_key(|z| z.a);
     let grp = groups(inp.shapes, inp.w, inp.h);
     let (w, hh) = (inp.w as f64, inp.h as f64);
     let diag: Vec<f64> = inp.shapes.iter().map(|s| { let (x, y) = s.e.center(); ((x / w + y / hh) / 2.0).clamp(0.0, 1.0) }).collect();
@@ -1117,29 +1217,36 @@ pub fn stretch(inp: &Input) -> Option<Stretch> {
     land.sort_by(f64::total_cmp);
     // 見える桁の数: メーターの幅 ÷ 数字 1 つの幅（Glyphs::new と同じ幅）
     let lay = layout_m(inp.w, inp.h, inp.landscape, inp.title.is_some(), Some((h.meter_pos, h.meter_h)));
-    let (mx0, _, mx1, _) = lay.meter?;
+    let Some((mx0, _, mx1, _)) = lay.meter else { return Ok(None) };
     let pad = if lay.meter_over { 8.0 } else { 0.0 };
     let vis = ((mx1 - mx0 - 2.0 * pad) / (h.meter_font * 0.62).ceil().max(1.0)).floor() as usize;
-    let last = (e + vis).min(land.len());
-    if a == 0 || a >= last {
-        return None;
-    }
-    // 着いた数が c になる時刻は land[c − 1]
+    // 着いた数が c になる時刻は land[c − 1]。区間ごとに、前の区間の延びを引き継いで足す
     let mut segs = Vec::new();
-    let mut v = land[a - 1];
-    for c in (a + 1)..=last {
-        let (u0, u1) = (land[c - 2], land[c - 1]);
-        let d = if c <= e { h.meter_mark_step } else { h.meter_mark_scroll };
-        if d > 0.0 || u1 > u0 {
-            segs.push((u0, u1, v, v + d.max(u1 - u0)));
-            v += d.max(u1 - u0);
+    let (mut any, mut add, mut done) = (false, 0.0, 0usize);
+    for z in zs {
+        let (a, e) = (z.a, z.e);
+        let last = (e + vis).min(land.len());
+        if a == 0 || a >= last || a < done {
+            continue;
         }
-        if c == e && h.meter_mark_hold > 0.0 {
-            segs.push((u1, u1, v, v + h.meter_mark_hold));
-            v += h.meter_mark_hold;
+        any = true;
+        let mut v = land[a - 1] + add;
+        for c in (a + 1)..=last {
+            let (u0, u1) = (land[c - 2], land[c - 1]);
+            let d = if c <= e { z.step } else { z.scroll };
+            if d > 0.0 || u1 > u0 {
+                segs.push((u0, u1, v, v + d.max(u1 - u0)));
+                v += d.max(u1 - u0);
+            }
+            if c == e && z.hold > 0.0 {
+                segs.push((u1, u1, v, v + z.hold));
+                v += z.hold;
+            }
         }
+        add = v - land[last - 1];
+        done = last;
     }
-    Some(Stretch { segs })
+    Ok(any.then_some(Stretch { segs }))
 }
 
 /// 部品箱の動画のコマを .mov に書く。区切りの時刻の表を返す
@@ -1152,7 +1259,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     let p = plan(&grp, inp.avalanche.then_some(&diag[..]));
     let pause = inp.pause;
     // 印の桁のスロー（GDR-FIT-016 の追記）: 延びた分だけコマを足す
-    let slow_mo = stretch(inp);
+    let slow_mo = stretch(inp)?;
     let total = if inp.reverse { frames_rev(&grp, pause, inp.avalanche) } else { frames(&grp, pause, inp.avalanche) } + (inp.extra * FPS).round() as usize + slow_mo.as_ref().map_or(0, |s| (s.extra() * FPS).round() as usize);
     let rv = rev(&p);
     let lay = layout_m(inp.w, inp.h, inp.landscape, inp.title.is_some(), inp.hype.as_ref().filter(|h| h.meter).map(|h| (h.meter_pos, h.meter_h)));
@@ -1290,15 +1397,39 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         }
         None => None,
     };
-    // 数字の列で色を変える桁（GDR-FIT-016）: auto は円周率のときファインマン・ポイント（小数 762〜767 桁の 999999）
-    let mark: Vec<(usize, usize)> = match (hyp, &inp.digit) {
-        (Some(h), Some(dg)) => mark_of(h, dg),
+    // 数字の列の印と台本（GDR-ANIM-040）: 色を変える桁・遅らせる区間（列の添字）。auto はメーターの印のオプションの値
+    let marks: Vec<Mark> = match (hyp, &inp.digit) {
+        (Some(h), Some(_)) => {
+            let (m, notes) = marks(inp, h.meter_mark.as_deref())?;
+            for x in notes {
+                eprintln!("{x}");
+            }
+            if m.iter().any(|m| matches!(m.fx.ease, Some(crate::scenario::V::Val(_)))) {
+                eprintln!("台本の ease は箱 UI では効きません（ストリーム UI の効果です）");
+            }
+            m
+        }
         _ => Vec::new(),
     };
-    let mark_gl = match hyp.filter(|h| h.meter && !mark.is_empty()) {
-        Some(h) => Some(Glyphs::new("0123456789.".chars(), h.meter_font, h.meter_mark_color)?),
-        None => None,
-    };
+    // 列の添字 → 色（色の効果のある区間のうち後のもの）と、色ごとの字形
+    let mut mcol: std::collections::HashMap<usize, [f64; 3]> = std::collections::HashMap::new();
+    let mut mark_gl: Vec<([f64; 3], Glyphs)> = Vec::new();
+    if let Some(h) = hyp.filter(|h| h.meter) {
+        for m in &marks {
+            if let Some(c) = m.fx.color {
+                let c = match c {
+                    crate::scenario::V::Auto => h.meter_mark_color,
+                    crate::scenario::V::Val(c) => c,
+                };
+                for k in m.a..m.e {
+                    mcol.insert(k, c);
+                }
+                if !mark_gl.iter().any(|g| g.0 == c) {
+                    mark_gl.push((c, Glyphs::new("0123456789.".chars(), h.meter_font, c)?));
+                }
+            }
+        }
+    }
     let areas: Vec<f64> = inp.shapes.iter().map(|s| area(&polygon(&s.e))).collect();
     let area_all: f64 = areas.iter().sum::<f64>().max(1e-9);
     let mut ranks: Vec<Option<(Overlay, usize)>> = Vec::new();
@@ -1423,9 +1554,11 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     let mut shown = 0usize;
     let (mut budget, mut hold_until) = (0.0f64, f64::NEG_INFINITY);
     // 止めた後に流している印の終わり（列の添字）と、前のコマで左の端に見えていた最初の添字
-    let (mut trail, mut first_vis): (Option<usize>, usize) = (None, 0);
-    // 印の範囲を列の添字（円周率は「3」が 0・小数の k 桁目が k。ほかは k 桁目が k − 1）の [始め, 終わり) にする
-    let mark_idx = mark_index(&mark, inp.digit.as_ref().is_some_and(|d| d.order.meter().lead));
+    let (mut trail, mut first_vis): (Option<(usize, f64)>, usize) = (None, 0);
+    let lead = inp.digit.as_ref().is_some_and(|d| d.meter().lead);
+    // メーターの列だけ遅らせる区間（meter の型。印のオプションの範囲は全部・台本は時間の効果のある区間。始めの順）
+    let mut mark_idx: Vec<BoxZone> = hyp.map_or(Vec::new(), |h| box_zones(&marks, h, true));
+    mark_idx.sort_by_key(|z| (z.a, z.e));
     for f in 0..total {
         // 逆向きの型は、今の型の時刻を後ろから辿る（終わりは止める。GDR-ANIM-014）
         // 動画の時刻 → 実際の時刻（スローの間はゆっくり進む）
@@ -1677,39 +1810,38 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                 if let (Some(gl), Some(dg)) = (&glyphs, inp.digit.as_ref().filter(|d| h.meter_digits != Some(false) && !d.glyphs.cell)) {
                     // 数字を並べる（GDR-FIT-016）: 着いた数字を右から詰め、あふれたら左から消す（折り返さない）
                     let tgt = landed.len();
-                    let slow = hyp.map_or(0.0, |h| h.meter_mark_step);
                     if tgt < shown || slow_mo.is_some() {
                         // 動画全体をスローにするときは、メーターは着いた数どおり
                         shown = tgt;
                     } else if tr < hold_until {
-                    } else if let Some(e) = trail {
+                    } else if let Some((e, scroll)) = trail {
                         // 印の桁が左の端で全部切れるまで、1 桁ずつゆっくり流す
-                        if first_vis >= e || h.meter_mark_scroll <= 0.0 {
+                        if first_vis >= e || scroll <= 0.0 {
                             trail = None;
                         } else {
                             budget += 1.0 / FPS;
-                            while budget >= h.meter_mark_scroll && shown < tgt {
+                            while budget >= scroll && shown < tgt {
                                 shown += 1;
-                                budget -= h.meter_mark_scroll;
+                                budget -= scroll;
                             }
                         }
                     } else {
-                        let zone = mark_idx.iter().find(|&&(_, e)| e > shown).copied().filter(|_| slow > 0.0);
+                        let zone = mark_idx.iter().find(|z| z.e > shown).copied().filter(|z| z.step > 0.0);
                         match zone {
-                            Some((a, e)) if shown >= a => {
+                            Some(z) if shown >= z.a => {
                                 budget += 1.0 / FPS;
-                                while budget >= slow && shown < tgt.min(e) {
+                                while budget >= z.step && shown < tgt.min(z.e) {
                                     shown += 1;
-                                    budget -= slow;
+                                    budget -= z.step;
                                 }
-                                if shown == e {
-                                    hold_until = tr + h.meter_mark_hold;
+                                if shown == z.e {
+                                    hold_until = tr + z.hold;
                                     budget = 0.0;
-                                    trail = Some(e);
+                                    trail = Some((z.e, z.scroll));
                                 }
                             }
                             z => {
-                                let cap = z.map_or(usize::MAX, |(a, _)| a);
+                                let cap = z.map_or(usize::MAX, |z| z.a);
                                 shown = tgt.min(cap).min(shown + (h.meter_catch / FPS).ceil() as usize);
                             }
                         }
@@ -1727,7 +1859,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                     } else {
                         for k in 0..shown {
                             s.push((b'0' + dg.order.seq[k % dg.order.seq.len()]) as char);
-                            if k == 0 && dg.order.meter().point {
+                            if k == 0 && dg.meter().point {
                                 s.push('.');
                             }
                         }
@@ -1738,16 +1870,17 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                         cut += 1;
                     }
                     // 左の端に見える最初の文字の、列の添字（円周率は「3.」の小数点の分を引く）
-                    first_vis = if dg.order.meter().point && dg.order.seq.len() > 0 && cut >= 2 { cut - 1 } else { cut };
+                    first_vis = if dg.meter().point && dg.order.seq.len() > 0 && cut >= 2 { cut - 1 } else { cut };
                     let ty = (by_1 - h.meter_bar - 2.0 - gl.h as f64).max(my0);
                     // 1 文字ずつ: 列の中の位置から小数の桁の番号（円周率は「3.」の後が 1 桁目、ほかは頭が 1 桁目）を出し、印の桁は色を変える
                     let mut x = bx_1 - gl.width(&s[cut..]);
                     for (j, c) in s.char_indices().skip_while(|&(j, _)| j < cut) {
-                        let place = if dg.order.meter().lead { j.checked_sub(1) } else { Some(j + 1) };
-                        let red = c != '.' && place.is_some_and(|k| mark.iter().any(|&(a, b)| (a..=b).contains(&k)));
-                        let g = match (&mark_gl, red) {
-                            (Some(m), true) => m,
-                            _ => gl,
+                        // 列の添字（頭の字が整数の部分なら「3.」の小数点の分を引き、頭の字は印にしない）
+                        let li = if lead { j.checked_sub(1) } else { Some(j) };
+                        let mc = if c == '.' { None } else { li.and_then(|k| mcol.get(&k)) };
+                        let g = match mc {
+                            Some(mc) => mark_gl.iter().find(|q| q.0 == *mc).map_or(gl, |q| &q.1),
+                            None => gl,
                         };
                         let one = c.to_string();
                         g.draw(&mut buf, dim, &one, x, ty, ma);

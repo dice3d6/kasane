@@ -96,6 +96,8 @@ pub struct TextOrder {
     pub cut: bool,
     /// 丸ごとの字形（GDR-FIT-022）の字の番号（wholes の順。置ける字がなければ None）
     pub whole: Vec<Option<u8>>,
+    /// 丸ごとの字形にした字の並び（wholes。私用領域の印の字 U+F0000 + i が i 番目。台本のラベル。GDR-ANIM-040）
+    pub wholes: Vec<String>,
 }
 
 /// Swift の層の列（F の行の上の高さと下の深さ・字の列）
@@ -208,7 +210,7 @@ impl Glyphs {
         let idx: std::collections::HashMap<char, u8> = kc[..nchars].iter().enumerate().map(|(i, &c)| (c, i as u8)).collect();
         let seq: Vec<u8> = text.chars().filter_map(|c| idx.get(&c).copied()).collect();
         let skipped = bad.iter().map(|&b| (b, text.chars().filter(|&c| c == b).count())).filter(|x| x.1 > 0).collect();
-        Ok(TextOrder { glyphs: g, seq, skipped, cut: cut.is_some(), whole })
+        Ok(TextOrder { glyphs: g, seq, skipped, cut: cut.is_some(), whole, wholes: wholes.to_vec() })
     }
 
     /// Swift の層の列を字ごとに読む（曲線は n 等分の折れ線。F の行の上の高さと下の深さも返す）

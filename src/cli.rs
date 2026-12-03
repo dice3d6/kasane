@@ -1,7 +1,7 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
 
 use crate::effect::Fx as _;
-use crate::{anim, audio, bmp, camera, dgrid, digit, effect, finale, fit, glyph, order, grain, hype, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, synth, textsrc};
+use crate::{anim, audio, bmp, camera, dgrid, digit, effect, finale, fit, glyph, order, grain, hype, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, scenario, synth, textsrc};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -153,6 +153,8 @@ struct Opt {
     parts_reverse: bool,
     /// 部品の出し方（--parts-ui box|stream|shot。stream は箱なしで列から流す・shot は撃ち込む。GDR-FIT-016 の追記）。None は box
     parts_ui: Option<String>,
+    /// 演出の台本（`--parts-script` を書いた順。GDR-ANIM-040）
+    parts_script: Vec<String>,
     parts_stream: bool,
     stream_set: opts::Set,
     /// 撃ち込む型（--parts-ui shot。GDR-FIT-016 の追記）
@@ -406,6 +408,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         parts_burst: None,
         parts_reverse: false,
         parts_ui: None,
+        parts_script: Vec::new(),
         parts_stream: false,
         stream_set: parts::stream::defaults(),
         parts_shot: false,
@@ -546,6 +549,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
                 o.parts_ui = Some(v);
             }
             "--parts-quiz" => o.parts_quiz = true,
+            "--parts-script" => o.parts_script.push(it.next().ok_or("--parts-script に値がありません")?),
             "--parts-hype" => o.hype = true,
             "--parts-music" => o.music = Some(it.next().ok_or("--parts-music に値がありません")?),
             "--parts-music-loop" => o.music_loop = true,
@@ -868,6 +872,18 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     }
     if o.parts_ui.is_some() && o.parts.is_none() {
         return Err("--parts-ui は --parts と一緒に使います".into());
+    }
+    // 演出の台本（GDR-ANIM-040）: 列の見える UI（箱・ストリーム）だけ。読めるかはここで確かめる
+    if !o.parts_script.is_empty() {
+        if o.parts.is_none() {
+            return Err("--parts-script は --parts と一緒に使います".into());
+        }
+        if o.parts_shot {
+            return Err("--parts-script は撃ち込む UI（--parts-ui shot）では使えません（列を見せない）".into());
+        }
+        for sp in &o.parts_script {
+            scenario::load(sp)?;
+        }
     }
     if o.parts_stream {
         if o.kinds.only() != Some(Kind::Digit) && ["look", "color", "mark", "mark-color"].iter().any(|k| o.stream_set.is_given(k)) {
@@ -2425,6 +2441,18 @@ fn check_digit(o: &mut Opt, pos: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// 演出の台本の行（`--parts-script` を書いた順につなぐ。書かなければ None = 既定の台本と近道に任せる。GDR-ANIM-040）
+fn script_lines(o: &Opt) -> Result<Option<Vec<scenario::Line>>, String> {
+    if o.parts_script.is_empty() {
+        return Ok(None);
+    }
+    let mut v = Vec::new();
+    for sp in &o.parts_script {
+        v.extend(scenario::load(sp)?);
+    }
+    Ok(Some(v))
+}
+
 /// 数字の列のファイル（`--digit-order-file-as digits`。GDR-ANIM-040）: 読んだ列を --digit-order の数字の列に移し、
 /// 文の順のオプション（--digit-order-file・-as・-max）は付けなかったことにする（以後は数字の列と同じ道）
 fn digits_file(o: &mut Opt) -> Result<(), String> {
@@ -2460,6 +2488,7 @@ fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std::sync::Arc
         let text_order = ds.is_given("order-text") || ds.is_given("order-file");
         let mut oseq = None;
         let mut kao: Option<usize> = None;
+        let mut wholes = Vec::new();
         let g = match (text_order, &chars) {
             (true, _) => {
                 let n0 = (o.shapes * lv.num / lv.den).max(1);
@@ -2471,6 +2500,7 @@ fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std::sync::Arc
                     kao = Some(msg_len);
                 }
                 oseq = Some(to.seq);
+                wholes = to.wholes;
                 to.glyphs
             }
             (false, Some(c)) => glyph::Glyphs::load_chars(ds.str("font"), curve, c, ds.num("grid") > 0.0)?,
@@ -2503,6 +2533,12 @@ fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std::sync::Arc
             None => ds.str("order").to_string(),
         };
         let mut dg = digit::Digits::new(g, &order, n)?.with_set(set)?;
+        dg.wholes = wholes;
+        dg.point = match ds.str("order-point") {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        };
         if order == "random" {
             dg.randomize(n, o.seed);
         }
@@ -3010,7 +3046,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
         if o.parts_shot {
             // 撃ち込む UI（箱なし。照準を合わせて部品を撃ち込む。GDR-FIT-016 の追記）
-            let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts: None, pause: 0.0, avalanche: false, landscape: o.aspect == Some((16, 9)), full_finale: false, hi: None, reverse: false, burst: false, hype: None, extra: 0.0, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: None, digit: t.digit.clone() };
+            let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts: None, pause: 0.0, avalanche: false, landscape: o.aspect == Some((16, 9)), full_finale: false, hi: None, reverse: false, burst: false, hype: None, extra: 0.0, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: None, digit: t.digit.clone(), script: None };
             let scenes = parts::shot::write(&inp, &o.shot_set, movie::open_with_audio(mp4, audio_fn(o, &[], &placed, w, h)))?.1;
             let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
             let txt = format!("{}.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4));
@@ -3018,7 +3054,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             say!("→ {mp4}（部品箱の動画・撃ち込む UI。{:.1} 秒）・{txt}（区切りの時刻）", scenes.last().map_or(0.0, |s| s.end));
         } else if o.parts_stream {
             // ストリーム UI（箱なし。数字の図形のほか、楕円・三角形・長方形も。GDR-FIT-016 の追記）
-            let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts: None, pause: 0.0, avalanche: false, landscape: o.aspect == Some((16, 9)), full_finale: false, hi: None, reverse: false, burst: false, hype: None, extra: 0.0, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: None, digit: t.digit.clone() };
+            let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts: None, pause: 0.0, avalanche: false, landscape: o.aspect == Some((16, 9)), full_finale: false, hi: None, reverse: false, burst: false, hype: None, extra: 0.0, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: None, digit: t.digit.clone(), script: script_lines(o)? };
             let scenes = parts::stream::write(&inp, &o.stream_set, movie::open_with_audio(mp4, audio_fn(o, &[], &placed, w, h)))?.1;
             let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
             let txt = format!("{}.txt", mp4.strip_suffix(".mp4").or_else(|| mp4.strip_suffix(".MP4")).unwrap_or(mp4));
@@ -3043,10 +3079,10 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
                 }
             }
         }
-        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), hype: o.hype.then(|| hype::Hype::from(&o.hype_set)), extra, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) }, digit: t.digit.clone() };
+        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), hype: o.hype.then(|| hype::Hype::from(&o.hype_set)), extra, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) }, digit: t.digit.clone(), script: script_lines(o)? };
         // 印の桁のスロー（GDR-FIT-016 の追記）: 合図の時刻も動画の時刻にずらす
         let mut q = q;
-        if let Some(st) = parts::stretch(&inp) {
+        if let Some(st) = parts::stretch(&inp)? {
             for c in &mut q {
                 c.t = st.to_video(c.t);
             }
@@ -3675,6 +3711,10 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
                 if ds.num("grid") > 0.0 {
                     write!(m, " digit-grid={} digit-grid-gap={} digit-grid-pick={} digit-grid-norm={}", ds.num("grid"), ds.num("grid-gap"), ds.str("grid-pick"), ds.str("grid-norm")).unwrap();
                 }
+                // 小数点の書き方（GDR-ANIM-040）は付けたときだけ
+                if ds.is_given("order-point") {
+                    write!(m, " digit-order-point={}", ds.str("order-point")).unwrap();
+                }
                 // 埋めた文は書かない（絵の字だけに文がある。GDR-IO-025）
                 if let Some(t) = cm.digit.as_ref().and_then(|dg| dg.order.meta_message()) {
                     m.push_str(&t);
@@ -4123,6 +4163,11 @@ mod tests {
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui shot --parts-hype").unwrap_err().contains("--parts-hype"));
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui shot --parts-stream-build 30").unwrap_err().contains("--parts-ui stream"));
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-stream-build 30").unwrap_err().contains("--parts-ui stream"));
+        // 演出の台本（GDR-ANIM-040）
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui stream --parts-script pi-feynman --parts-script none").is_ok());
+        assert!(args("a b.svg -n 2000 --parts-script pi-feynman").unwrap_err().contains("--parts と一緒"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui shot --parts-script pi-feynman").unwrap_err().contains("撃ち込む UI"));
+        assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-script ./ない台本.txt").unwrap_err().contains("pi-feynman"));
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui stream --parts-stream-mark off").unwrap_err().contains("数字の図形"));
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui stream --parts-hype").unwrap_err().contains("--parts-hype"));
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-stream").is_err());
