@@ -74,7 +74,7 @@ case_ mark_stream "$img" a.svg "${c[@]}" "${s[@]}" --parts-stream-mark 20-25
 case_ mark_stream_vals "$img" a.svg "${c[@]}" "${s[@]}" --parts-stream-mark 20-25 --parts-stream-mark-step 0.1 --parts-stream-mark-ease 3 --parts-stream-mark-color 00ff00
 case_ mark_stream_two "$img" a.svg "${c[@]}" "${s[@]}" --parts-stream-mark 20-25,40-42
 case_ mark_stream_off "$img" a.svg "${c[@]}" "${s[@]}" --parts-stream-mark off
-case_ mark_stream_auto "$img" a.svg "${c[@]}" --digit-order pi -n 770 -s 200 --parts p.mp4 --parts-ui stream --parts-stream-build 2 --parts-stream-hold 0 --parts-stream-fade 0 --parts-stream-end 0 --parts-stream-lead 0.2
+case_ mark_stream_auto "$img" a.svg --shape digit --digit-order pi -n 770 -s 200 --parts p.mp4 --parts-ui stream --parts-stream-build 2 --parts-stream-hold 0 --parts-stream-fade 0 --parts-stream-end 0 --parts-stream-lead 0.2
 b=(--digit-order pi -n 60 --parts p.mp4 --parts-hype --parts-hype-meter-digits on)
 case_ mark_box "$img" a.svg "${c[@]}" "${b[@]}" --parts-hype-meter-digits-mark 20-25
 case_ mark_box_vals "$img" a.svg "${c[@]}" "${b[@]}" --parts-hype-meter-digits-mark 20-25 --parts-hype-meter-digits-mark-step 0.1 --parts-hype-meter-digits-mark-hold 0.5 --parts-hype-meter-digits-mark-scroll 0.05 --parts-hype-meter-digits-mark-color 00ff00
