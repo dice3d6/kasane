@@ -287,9 +287,83 @@ impl Set {
     }
 }
 
+/// 書いたファイルの 1 語（台本 GDR-ANIM-040・オプションのファイル GDR-CLI-006 の語の切り方）
+#[derive(Clone, Debug, PartialEq)]
+pub struct Word {
+    pub text: String,
+    /// 頭が引用符で始まった語（`~/` を開かない。GDR-CLI-006）
+    pub quoted: bool,
+}
+
+/// 書いたファイルの中身を、行ごとの語の並びに切る（GDR-ANIM-040・GDR-CLI-006 の共通の書式）。
+/// 頭の BOM を除き、改行は LF・CRLF・CR。空白で区切り、`"…"` で囲んだ所は空白も字（引用符は語の途中でも始められ、
+/// 行をまたがない。中の逃がしは `\"` と `\\` だけで、ほかの `\` はそのまま。`""` は空の語）。語の頭（行の頭か空白の直後で、
+/// 引用符の外）の `#` から行末はコメント。語のない行は返さない。返すのは（1 始まりの行の番号, 語の並び）
+pub fn split_lines(text: &str) -> Result<Vec<(usize, Vec<Word>)>, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text).replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = Vec::new();
+    for (i, line) in text.split('\n').enumerate() {
+        let words = split_words(line).map_err(|e| format!("{} 行目: {e}", i + 1))?;
+        if !words.is_empty() {
+            out.push((i + 1, words));
+        }
+    }
+    Ok(out)
+}
+
+/// 1 行を語に切る（`split_lines` の 1 行分）
+pub fn split_words(line: &str) -> Result<Vec<Word>, String> {
+    let mut out = Vec::new();
+    let mut cs = line.chars().peekable();
+    loop {
+        while cs.peek().is_some_and(|c| c.is_whitespace()) {
+            cs.next();
+        }
+        let Some(&c0) = cs.peek() else { break };
+        if c0 == '#' {
+            break;
+        }
+        let (mut w, mut inq, quoted) = (String::new(), false, c0 == '"');
+        while let Some(&c) = cs.peek() {
+            if !inq && c.is_whitespace() {
+                break;
+            }
+            cs.next();
+            match c {
+                '"' => inq = !inq,
+                '\\' if inq && matches!(cs.peek(), Some('"') | Some('\\')) => w.push(cs.next().unwrap()),
+                _ => w.push(c),
+            }
+        }
+        if inq {
+            return Err("引用符 \" が閉じていません（引用符は行をまたぎません）".into());
+        }
+        out.push(Word { text: w, quoted });
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 語の切り方（GDR-ANIM-040・GDR-CLI-006）
+    #[test]
+    fn split_words_rules() {
+        let t = |l: &str| split_words(l).unwrap().into_iter().map(|w| w.text).collect::<Vec<_>>();
+        assert_eq!(t("  find=999999   color=#ff3b30 # コメント"), ["find=999999", "color=#ff3b30"]);
+        assert_eq!(t(r##"find="I love" x="" y=a"b c"d"##), ["find=I love", "x=", "y=ab cd"]);
+        assert_eq!(t(r#""a \"q\" \\ \n""#), [r#"a "q" \ \n"#]);
+        assert_eq!(t("# 行の頭のコメント"), Vec::<String>::new());
+        assert_eq!(t(r##"a#b "#c""##), ["a#b", "#c"]);
+        let w = split_words(r#""~/x" ~/y"#).unwrap();
+        assert!(w[0].quoted && !w[1].quoted);
+        assert!(split_words(r#"a "b"#).unwrap_err().contains("閉じていません"));
+        let l = split_lines("\u{feff}a b\r\n\r\n# c\rd \"e\n").unwrap_err();
+        assert!(l.starts_with("4 行目"), "{l}");
+        let l = split_lines("\u{feff}a b\r\n\r\n# c\rd").unwrap();
+        assert_eq!(l.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1, 4]);
+    }
 
     const T: &[Spec] = &[
         Spec { name: "a", ty: Ty::Num(0.0, 4.0, 1.0), help: "数" },

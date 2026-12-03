@@ -30,6 +30,7 @@ mod parts;
 mod platform;
 mod prep;
 mod quiz;
+mod scenario;
 mod synth;
 mod textsrc;
 
