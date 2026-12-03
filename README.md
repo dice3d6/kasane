@@ -416,21 +416,28 @@ kasane in.png out.svg --shape digit --digit-order pi --digit-tilt 30 -a 1 -n 250
 
 #### 好きな字・文で描く（文字の図形・`--digit-order-text`）
 
-数字の代わりに好きな字を、円周率と同じく探して重ねられます（文字の図形。GDR-FIT-020）。`--digit-chars` で字の組を決め、`--digit-order random` で乱数の順に置きます。`--digit-order-text`・`--digit-order-file` では、文（応援メッセージ・歌詞など）の字の順に置き、使い切ったら頭から繰り返します（文の順。字の組は文から取ります）。
+数字の代わりに好きな字を、円周率と同じく探して重ねられます（文字の図形。GDR-FIT-020）。`--digit-chars` で字の組を決め、`--digit-order random` で乱数の順に置きます。`--digit-order-text`・`--digit-order-file` では、文（応援メッセージ・歌詞など）の字の順に置きます（文の順。字の組は文から取ります）。文が図形の数より短ければ、残りは図形で補います（GDR-FIT-021。`--digit-order-fill`）。ファイルはどの形式でも字として読めます（`--digit-order-file-as`。絵や実行ファイルを `bytes` で読むと「バイナリっぽい」字の列になります）。
 
 ```
 kasane in.png out.svg --shape digit --digit-chars "ニサ京エカ水日月空鳥心東森" --digit-order random -n 1500 --parts out.mp4 --parts-ui stream --parts-stream-look part
 kasane in.png out.svg --shape digit --digit-order-text "がんばれ！いつも応援してるよ。" -n 1500 --parts out.mp4 --parts-ui stream --parts-stream-look part
 kasane in.png out.svg --shape digit --digit-order-file lyrics.lrc -n 3000 --digit-tilt 30 --digit-min 8
+kasane in.png out.svg --shape digit --digit-order-file photo.jpg --digit-order-file-as bytes -n 1500   # 絵のファイルのバイトを字に
+kasane in.png out.svg --shape digit --digit-order-text "がんばれ！" --digit-order-fill ellipse,rect,triangle -n 1500
 ```
 
 | オプション | 範囲 | 既定 | 意味 |
 |---|---|---|---|
 | `--digit-order-text` | 文 | 空（使わない） | この文の字の順に置く。空白・改行は飛ばす |
-| `--digit-order-file` | ファイル | 空（使わない） | 文の順の文のファイル（UTF-8）。時刻付きの歌詞（LRC）なら、時刻の印のない行を読まず、行を時刻の順に並べ、行の中の時刻（`<分:秒.xx>`）を外す |
+| `--digit-order-file` | ファイル | 空（使わない） | 文の順の文のファイル（どの形式でも。読み方は下） |
+| `--digit-order-file-as` | `text`・`lossy`・`bytes`・`hex` | `text` | `text` は UTF-8 の文として丸ごと読む（読めなければ誤り。時刻付きの歌詞 LRC なら、時刻の印のない行を読まず、行を時刻の順に並べ、行の中の時刻 `<分:秒.xx>` を外す）。`lossy` は UTF-8 で読めないバイトを飛ばす。`bytes` は 1 バイトを 1 字（Windows-1252。PNG の頭は `‰PNG`）。`hex` は 1 バイトを 16 進の 2 字（`89504E47…`）。`lossy`・`bytes`・`hex` は置ける字が図形の数に届くまでしか読まない |
+| `--digit-order-file-max` | 1〜4096 MiB | 16 | ファイルを読む上限（`lossy`・`bytes`・`hex` はここで止め、`text` は超えたら誤り） |
+| `--digit-order-fill` | `--shape` と同じ書き方・`repeat` | `ellipse` | 文が図形の数より短いとき、残りを補う図形。`ellipse,rect,triangle` のように並べると図形ごとに乱数で選ぶ。`repeat` は文を頭から繰り返す |
 
 - 字は字の枠の位置のまま置きます（ストリーム UI の帯で文として読めます）。全角と半角が混ざっていてもかまいません
-- フォントにない字（絵文字など）・輪郭のない字は飛ばし、種類と数を知らせます。文の字は 255 種まで、`--digit-chars` は 64 字までです
+- 文は置ける字が図形の数になった所で切ります。フォントにない字（絵文字など）・輪郭のない字は飛ばし、種類と数を知らせます。文の字が 255 種を超えたら、256 種目の字の手前で切ります。`--digit-chars` は 64 字までです
+- 図形で補うとき、文の字は最初の大きな図形として置かれ、後の図形の下になるので、できあがりの絵ではほとんど見えません。部品箱の動画では帯と飛ぶ途中で字が見えます。字の間は 1 ラウンドに 1 枚ずつ、補う図形は `--batch` の数ずつ探します
+- SVG から置いた字の順は読み戻せます（`hex` ならファイルの頭のバイトそのもの）。秘密の入ったファイルは渡さないでください
 - 字は探して大きさが決まるので、頭の字は画面いっぱいの大きさで、向きも自由です。読ませたいときは `--digit-tilt 30`・`--digit-min` を上げます。ストリーム UI の帯の字は `--parts-stream-look part` で置くときの色と向きのまま流れます
 - 文の順は `--digit-order`・`--digit-set`・`--digit-chars`・`--digit-grid`・文を埋める（`--digit-message`）と、`random`・文の順は `--video` とは一緒に使えません。`random` は格子では使えません。部品箱のメーターに字は並べません
 - SVG には文そのものは書かず、字の数だけを書きます（作り直すには文のファイルが要ります）
