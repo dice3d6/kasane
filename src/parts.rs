@@ -968,6 +968,8 @@ fn layout(iw: usize, ih: usize, landscape: bool, title: bool) -> Layout {
 #[derive(Clone, Debug)]
 pub struct Ground {
     pub px: Vec<f64>,
+    /// 下地を残す形（描く場所の中は下地のまま。消えるのは余白だけで、fade は --ground-margin-fade。0 なら余白も残す）
+    pub keep: bool,
     /// 背景が消え始める時刻と長さ（秒。動画の時刻）・3 次のなめらかか
     pub start: f64,
     pub fade: f64,
@@ -977,6 +979,26 @@ pub struct Ground {
 }
 
 impl Ground {
+    /// 背景が消える長さ（背景を消す形は写真へ移り始める時刻 end までに縮める。残す形は余白の長さのまま）
+    pub fn len(&self, end: f64) -> f64 {
+        if self.keep { self.fade } else { self.fade_until(end) }
+    }
+
+    /// 動画の時刻 v での背景の濃さ（1 = 下地のまま）。残す形で余白の長さが 0 なら、いつも 1
+    pub fn k(&self, v: f64, len: f64) -> f64 {
+        if self.keep && self.fade <= 0.0 { 1.0 } else { crate::ground::weight(v, self.start, len, self.ease) }
+    }
+
+    /// 残す形: 描く場所の中（四角 clip。画素の真ん中で見る）を下地の絵にする
+    pub fn paste_inside(&self, buf: &mut [f64], sw: usize, clip: (f64, f64, f64, f64)) {
+        for (i, q) in buf.chunks_exact_mut(3).enumerate() {
+            let (x, y) = ((i % sw) as f64 + 0.5, (i / sw) as f64 + 0.5);
+            if x >= clip.0 && x < clip.2 && y >= clip.1 && y < clip.3 {
+                q.copy_from_slice(&self.px[i * 3..i * 3 + 3]);
+            }
+        }
+    }
+
     /// 写真へ移り始める時刻 end までに消えるように縮めた長さ（縮めたら知らせる）
     pub fn fade_until(&self, end: f64) -> f64 {
         let (l, note) = crate::ground::fit_fade(self.start, self.fade, end);
@@ -1629,7 +1651,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         (fu, if inp.reverse { rv.a - warp(fu, &rv.stops, pause).min(rv.end) } else { warp(fu, &p.stops, pause) })
     };
     // 開始時の下地（GDR-FIT-025）: 背景は、はじける・写真へ移り始める時刻までに消える
-    let g_len = inp.ground.as_ref().map(|g| g.fade_until((0..total).find(|&f| time_of(f).1 >= p.t_sc).unwrap_or(total) as f64 / FPS));
+    let g_len = inp.ground.as_ref().map(|g| g.len((0..total).find(|&f| time_of(f).1 >= p.t_sc).unwrap_or(total) as f64 / FPS));
     let mut bg = Vec::new();
     for f in 0..total {
         let (fu, t) = time_of(f);
@@ -1652,14 +1674,20 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         let su = ((t - p.t_sc) / SCATTER).clamp(0.0, 1.0);
         rect(&mut buf, dim, clip.0, clip.1, clip.2, clip.3, inp.base, ba);
         // 開始時の下地（GDR-FIT-025）: 今の地と下地の絵を背景の濃さで混ぜる（図形はその上に重ねる）。描いてはいけない所もこの地に戻す
+        // 残す形は描く場所の中をいつも下地の絵にし、余白だけを消す
         let gk = match (&inp.ground, g_len) {
-            (Some(g), Some(l)) => crate::ground::weight(f as f64 / FPS, g.start, l, g.ease),
+            (Some(g), Some(l)) => g.k(f as f64 / FPS, l),
             _ => 0.0,
         };
+        if let Some(g) = inp.ground.as_ref().filter(|g| g.keep) {
+            g.paste_inside(&mut buf, sw, clip);
+        }
         if let Some(g) = inp.ground.as_ref().filter(|_| gk > 0.0) {
             for (o, x) in buf.iter_mut().zip(&g.px) {
                 *o = x * gk + *o * (1.0 - gk);
             }
+        }
+        if inp.ground.is_some() {
             bg.clone_from(&buf);
         }
         if su > 0.0 && !inp.burst {
@@ -1683,7 +1711,8 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                 for x in 0..pwi {
                     let o = ((oy as usize + y) * sw + ox as usize + x) * 3;
                     for c in 0..3 {
-                        buf[o + c] = inp.base[c] * (1.0 - su) + photo[(y * pwi + x) * 3 + c] * su;
+                        let b = if inp.ground.is_some() { bg[o + c] } else { inp.base[c] };
+                        buf[o + c] = b * (1.0 - su) + photo[(y * pwi + x) * 3 + c] * su;
                     }
                 }
             }
@@ -1735,7 +1764,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
             for (q, &hh) in hd.iter().enumerate() {
                 if hh && su < 1.0 {
                     let o = ((oy as usize + q / pwi) * sw + ox as usize + q % pwi) * 3;
-                    if gk > 0.0 {
+                    if inp.ground.is_some() {
                         buf[o..o + 3].copy_from_slice(&bg[o..o + 3]);
                     } else {
                         buf[o..o + 3].copy_from_slice(&PAGE);

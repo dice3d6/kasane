@@ -304,7 +304,11 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     }
     rect(&mut canvas, dim, clip.0, clip.1, clip.2, clip.3, inp.base, 1.0);
     // 開始時の下地（GDR-FIT-025）: 消えきるまで、下地の絵の上に重ねた 2 枚目を持つ（図形は両方へ同じに描き、背景の濃さで混ぜる）
-    let g_len = inp.ground.as_ref().map(|g| g.fade_until(pl.to_v(pl.photo0)));
+    let g_len = inp.ground.as_ref().map(|g| g.len(pl.to_v(pl.photo0)));
+    // 残す形は、今の地の絵（1 枚目）の描く場所の中も下地の絵にする
+    if let Some(g) = inp.ground.as_ref().filter(|g| g.keep) {
+        g.paste_inside(&mut canvas, sw, clip);
+    }
     let mut gcanvas: Option<Vec<f64>> = inp.ground.as_ref().map(|g| g.px.clone());
     let mut under = Vec::new();
     let mut painted = 0usize;
@@ -323,7 +327,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
         }
         let v = f as f64 / FPS;
         let gk = match (&inp.ground, g_len) {
-            (Some(g), Some(l)) => crate::ground::weight(v, g.start, l, g.ease),
+            (Some(g), Some(l)) => g.k(v, l),
             _ => 0.0,
         };
         match gcanvas.as_ref() {

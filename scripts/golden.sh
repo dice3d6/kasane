@@ -100,6 +100,10 @@ case_ ground_stream "$img" a.svg "${gs[@]}" --parts-ui stream --parts-stream-bui
 case_ ground_stream_default "$img" a.svg "${gs[@]}" --parts-ui stream --parts-stream-build 2 --parts-stream-hold 0 --parts-stream-fade 0 --parts-stream-end 0
 case_ ground_shot "$img" a.svg "${gs[@]}" --parts-ui shot --ground-fade 1 --ground-ui-in 0.5
 case_ ground_box "$img" a.svg "${gs[@]}" --ground-fade 2 --ground-fade-curve linear
+# 下地を残す形（探索の始めの絵・SVG の地・余白だけ消す）
+case_ ground_keep_svg "$img" a.svg "${c[@]}" -n 40 --ground "$img" --ground-fit contain
+case_ ground_keep_stream "$img" a.svg "${gs[@]}" --parts-ui stream --parts-stream-build 2 --parts-stream-hold 0 --parts-stream-fade 0 --parts-stream-end 0 --ground-fade 0 --ground-margin-fade 0.3
+case_ ground_keep_box "$img" a.svg "${gs[@]}" --ground-fade 0
 # 読み戻し
 "$k" "$img" "$work/m.svg" --style binary --digit-grid 24 --digit-message かさね > /dev/null 2>&1
 echo "read_back $("$k" --digit-read "$work/m.svg" 2>&1 | shasum -a 256 | cut -d' ' -f1)" >> "$sums"
