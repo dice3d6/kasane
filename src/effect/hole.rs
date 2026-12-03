@@ -37,8 +37,8 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "ring-color", ty: Ty::Color("8f7bff"), help: "縁の光の輪と腕の色" },
     Spec { name: "color", ty: Ty::Color("000000"), help: "穴の色" },
     Spec { name: "trail", ty: Ty::Choice(&["none", "spiral", "golden"], "none"), help: "穴のまわりの軌跡（spiral 黄金螺旋の線・golden 黄金長方形の正方形の区切り付き。GDR-ANIM-042）" },
-    Spec { name: "trail-size", ty: Ty::Num(2.0, 40.0, 9.0), help: "外の長方形の横（穴の半径に対する倍率）" },
-    Spec { name: "trail-squares", ty: Ty::Num(2.0, 20.0, 10.0), help: "正方形の数（整数）" },
+    Spec { name: "trail-size", ty: Ty::NumOr(2.0, 400.0, "画面全体"), help: "外の長方形の横（穴の半径に対する倍率）。付けなければ、図が回ってもいつも画面全体を覆う大きさにし、螺旋が穴に届くまで正方形を増やす" },
+    Spec { name: "trail-squares", ty: Ty::Num(2.0, 40.0, 10.0), help: "正方形の数（整数。画面全体のときは穴に届く数より少なければ増やす）" },
     Spec { name: "trail-in", ty: Ty::Num(0.0, 10.0, 1.5), help: "軌跡が描かれる長さ（秒。0 で穴が開くと同時に全部）" },
     Spec { name: "trail-rotate", ty: Ty::Choice(&["on", "off"], "on"), help: "軌跡が穴と一緒に回るか" },
     Spec { name: "trail-flip", ty: Ty::Choice(&["on", "off"], "off"), help: "巻く向きを逆にする（off は穴の回る向きと逆に巻く・on は同じ向き）" },
@@ -167,7 +167,7 @@ impl Params {
             return Err(format!("--effect-hole-arms は 0〜8 の整数です: {}", self.arms));
         }
         if self.trail.squares.fract() != 0.0 {
-            return Err(format!("--effect-hole-trail-squares は 2〜20 の整数です: {}", self.trail.squares));
+            return Err(format!("--effect-hole-trail-squares は 2〜40 の整数です: {}", self.trail.squares));
         }
         if self.trail.kind != "none" && self.trail.t_in > len - MORPH - self.close - self.hold {
             return Err(format!("--effect-hole-trail-in {} 秒が長すぎます（長さ {len} 秒 − 2 − close {} − hold {} 以下に）", self.trail.t_in, self.close, self.hold));
@@ -207,6 +207,9 @@ pub struct BlackHole<'a> {
     reverse: bool,
     /// 軌跡の形（目を原点にした単位の座標。外の長方形の横が φ）
     shape: Option<Golden>,
+    /// 軌跡の単位 → 画面の倍率と、線が伸び始める弧の長さ（画面の外の部分を飛ばす）
+    trail_sc: f64,
+    trail_from: f64,
 }
 
 /// 黄金螺旋と黄金長方形の区切り（GDR-ANIM-042）
@@ -324,8 +327,31 @@ impl<'a> BlackHole<'a> {
         let spin = (0..n).map(|i| Rng(o.seed, i as u64, 137).r(-2.0, 2.0)).collect();
         let r0 = p.radius * t0.w.min(t0.h) as f64;
         // 既定は穴の回る向きと逆に巻く（spin ≥ 0 の反時計回りなら、外から内へ時計回り = 返さない）
-        let shape = (p.trail.kind != "none").then(|| Golden::new(p.trail.squares as usize, (p.spin < 0.0) != p.trail.flip));
-        BlackHole { alpha: t.params.alpha, t, shapes, photo, canvas, full, scr, p, g, r0, start, spin, total, reverse: name == "blackhole-build", shape }
+        let (shape, trail_sc, trail_from) = if p.trail.kind == "none" {
+            (None, 0.0, 0.0)
+        } else {
+            let mirror = (p.spin < 0.0) != p.trail.flip;
+            // 穴の中心から画面のいちばん遠い角まで
+            let (cx, cy) = (g.0 + scr.ox as f64, g.1 + scr.oy as f64);
+            let far = [(0.0, 0.0), (scr.fw as f64, 0.0), (0.0, scr.fh as f64), (scr.fw as f64, scr.fh as f64)].iter().map(|&(x, y)| (x - cx).hypot(y - cy)).fold(0.0, f64::max);
+            let (sc, n) = if p.trail.size.is_nan() {
+                // 画面全体: 目から外の長方形の辺までのいちばん近い距離が、いちばん遠い角に届く（どう回っても覆う）
+                let one = Golden::new(1, mirror);
+                let m = one.grid[..4].iter().map(|&(a, b)| seg_dist(0.0, 0.0, a, b)).fold(f64::MAX, f64::min);
+                let sc = 1.02 * far / m;
+                // k 枚目の正方形の辺は φ^−k（単位）。穴の半径の半分まで届く数
+                let need = ((sc / (0.5 * r0)).ln() / PHI.ln()).ceil() as usize + 1;
+                (sc, (p.trail.squares as usize).max(need).min(40))
+            } else {
+                (r0 * p.trail.size / PHI, p.trail.squares as usize)
+            };
+            let gd = Golden::new(n, mirror);
+            // 画面に届かない外の部分は、伸びる時間に数えない
+            let i0 = gd.spiral.iter().position(|q| q.0.hypot(q.1) * sc <= far).unwrap_or(0);
+            let from = gd.len[i0.saturating_sub(1)];
+            (Some(gd), sc, from)
+        };
+        BlackHole { alpha: t.params.alpha, t, shapes, photo, canvas, full, scr, p, g, r0, start, spin, total, reverse: name == "blackhole-build", shape, trail_sc, trail_from }
     }
 
     /// 流れの時刻 tt の穴の半径
@@ -407,14 +433,14 @@ impl<'a> BlackHole<'a> {
         let (fw, fh) = (self.scr.fw, self.scr.fh);
         let (cx, cy) = (self.g.0 + self.scr.ox as f64, self.g.1 + self.scr.oy as f64);
         // 単位の座標 → 画面: φ を r0 × size に。角度は反時計回りが正（画面は y が下向きなので符号を返す）
-        let sc = self.r0 * tr.size / PHI;
+        let sc = self.trail_sc;
         let th = -(tr.angle.to_radians() + if tr.rotate { self.p.spin * TAU * tt } else { 0.0 });
         let (si, co) = th.sin_cos();
         let to = |p: (f64, f64)| (cx + sc * (p.0 * co - p.1 * si), cy + sc * (p.0 * si + p.1 * co));
         // 描く線分（線分と不透明さ）
         let mut segs: Vec<((f64, f64), (f64, f64), f64)> = Vec::new();
         let total = gd.len.last().copied().unwrap_or(0.0);
-        let upto = total * frac;
+        let upto = self.trail_from + (total - self.trail_from) * frac;
         let a_sp = tr.alpha * k;
         for i in 1..gd.spiral.len() {
             if gd.len[i - 1] >= upto {
@@ -663,6 +689,15 @@ mod tests {
         assert!(draw(&gold, 1.5) == draw(&none, 1.5));
         assert!(mk(&[("trail", "spiral"), ("spin", "-0.1")]).shape.unwrap().spiral[3].1 * gold.shape.as_ref().unwrap().spiral[3].1 < 0.0);
         assert!(mk(&[("trail", "spiral"), ("trail-flip", "on")]).shape.unwrap().spiral[3].1 * gold.shape.as_ref().unwrap().spiral[3].1 < 0.0);
+        // 画面全体（既定）: 外の長方形の辺はどれも、穴の中心から画面のいちばん遠い角より遠い・螺旋の内の端は穴の中
+        let gd = gold.shape.as_ref().unwrap();
+        let far = [(0.0, 0.0), (120.0, 0.0), (0.0, 80.0), (120.0, 80.0)].iter().map(|&(x, y): &(f64, f64)| (x - 60.0).hypot(y - 40.0)).fold(0.0, f64::max);
+        assert!(gd.grid[..4].iter().all(|&(a, b)| seg_dist(0.0, 0.0, a, b) * gold.trail_sc >= far));
+        let last = gd.spiral.last().unwrap();
+        assert!(last.0.hypot(last.1) * gold.trail_sc < gold.r0 && gold.trail_from > 0.0);
+        // 数を書けば その倍率
+        let fixed = mk(&[("trail", "golden"), ("trail-size", "9")]);
+        assert!((fixed.trail_sc - fixed.r0 * 9.0 / PHI).abs() < 1e-9 && fixed.shape.as_ref().unwrap().spiral.len() == 10 * 24 + 1);
     }
 
     #[test]
