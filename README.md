@@ -254,7 +254,7 @@ kasane in.png out.svg --style mosaic -n 2000 --parts parts.mp4 --parts-texts qui
 - **横長:** `--aspect 16:9` で YouTube の普通の動画の横長（1280×720）になります。絵を左に大きく（最大 800×672）、部品箱をその右に置き、箱は下から入って上へ抜けます。横長の絵に向きます（時刻・文言は縦長と同じ）
 - **逆向き:** `--parts-reverse` で逆向きの型になります。写真 → 図形が集まって描いた絵（止める）→ まとめた箱が入り、雪崩で部品が絵から抜けて箱へ戻る（極小 → 小 → 中の順に重なり、絵の左上から。部品はゆっくり離れて加速して飛び込む）→ 大・特大の箱に戻る → 何も描いていないキャンバスで止めて終わり（50 秒ほど）。文言なし（`--parts-texts` とは一緒に使えません）。雪崩なしにするなら `--no-parts-avalanche`。縦長・横長とも使えます
 - **部品の出し方（`--parts-ui box|stream|shot`）:** 既定の `box`（箱 UI）は箱から部品を運びます。`stream`（ストリーム UI）は箱なしにします。楕円・三角形・長方形では、部品が同じ大きさにそろって自分の色のまま右から流れ、左の端から絵の場所へ飛んで大きさと濃さを変えながらはまります（例 `kasane in.png out.svg -n 2000 --parts stream.mp4 --parts-ui stream`）。数字の図形（`--shape digit`）では次のとおりです。数字の列（既定は置くときの色と向きのままの数字の図形。`--parts-stream-look text` なら同じ色のまっすぐな文字）が右から左へ流れ、左の端で半分切れた数字が、そのまま絵の場所へ飛んで大きさを変えながらはまります（`text` では向きと色もここで移ります）。列の n 番目の数字が、置いた順の n 番目の図形です。始めはゆっくり、だんだん速くなります。印の桁（既定は円周率のファインマン・ポイント）は赤で、印が右の端に見えてから左の端で飛び立つまで、動画全体をスローにします。最後は写真へ移り、完成形の文字（`--parts-finale-text`）を重ねられます。曲（`--parts-music`）は使えますが、効果音・ジングル・合図の表・`--parts-hype`・箱の型のオプションとは一緒に使えません
-  - 値は `--parts-stream-*`: `y`（列の高さ）・`size`（列の部品・数字の高さ）・`look`（数字の列の見た目。`part` 部品の色と向きのままの数字の図形・既定 ／ `text` 同じ色のまっすぐな文字。数字のときだけ）・`color`（数字の `text` のときだけ）・`shadow`・`lead`（最初が飛び立つまで）・`start`（始めの 1 桁の間）・`ramp`（速くなりきるまでの桁の数）・`build`（全部を流しきる秒。スローの分を除く）・`fly`（飛ぶ時間）・`arc`（道の膨らみ）・`mark`・`mark-color`（この 2 つは数字のときだけ）・`mark-step`（スローの間の 1 桁の秒）・`mark-ease`（スローへ移る桁の数）・`hold`・`fade`（写真へ移る秒）・`end`（完成形で止める秒）
+  - 値は `--parts-stream-*`: `y`（列の高さ）・`size`（列の部品・数字の高さ）・`look`（数字の列の見た目。`part` 部品の色と向きのままの数字の図形・既定 ／ `text` 同じ色のまっすぐな文字。数字のときだけ）・`color`（数字の `text` のときだけ）・`shadow`・`lead`（最初が飛び立つまで）・`start`（始めの 1 桁の間）・`ramp`（速くなりきるまでの桁の数）・`build`（全部を流しきる秒。スローの分を除く）・`fly`（飛ぶ時間）・`arc`（道の膨らみ）・`mark`・`mark-color`（この 2 つは数字のときだけ。印は演出の台本の近道で、`auto` は src の既定の台本）・`mark-step`（スローの間の 1 桁の秒）・`mark-ease`（スローへ移る桁の数）・`hold`・`fade`（写真へ移る秒）・`end`（完成形で止める秒）
   - 例: `kasane in.png out.svg -a 1 -n 2500 --shape digit --digit-order pi --digit-min 5 --digit-tilt 30 --parts stream.mp4 --parts-ui stream`
   - `shot`（撃ち込む UI）も箱を使いません。照準が次の部品の場所へ動いて止まり、画面の下から部品を弾のように撃ち込みます。はまった所に × 形の命中の印が一瞬出て、照準は撃つたびに少し跳ね上がります。始めは 1 発ずつ狙い、だんだん連射になります。どの図形でも使えます（例 `kasane in.png out.svg -n 2000 --parts shot.mp4 --parts-ui shot`）。値は `--parts-shot-*` です: `lead`（最初の 1 発まで）・`start`（始めの 1 発の間）・`ramp`（連射になりきるまでの発の数）・`build`（撃ちきる秒）・`aim`（照準が動く割合）・`fly`（弾が着くまで）・`crosshair`・`crosshair-color`・`recoil`・`tracer`（弾の筋の色）・`flash`・`hit`・`hit-size`・`hit-color`・`mag`（1 つの弾倉の弾の数。撃ちきると止まって RELOAD。0 でなし）・`reload`（リロードの秒）・`reload-text`・`reload-color`（既定は赤）・`ammo`（右下の「弾倉の残り / 弾倉の数」と「残り何発」。on・off）・`ammo-size`・`ammo-color`・`bang`（撃つ瞬間の擬音の文字。既定 `BANG!`、空で出さない）・`bang-rare`（ときどき代わりに出す文字。既定 `PON!`）・`bang-rare-rate`（その割合。既定 0.08）・`bang-size`・`bang-color`・`bang-time`・`bang-gap`（連射ではこの間ごとに 1 つ）・`hold`・`fade`・`end`。曲（`--parts-music`）と完成形の文字は使えます。効果音・ジングル・`--parts-hype` などの箱の演出とは一緒に使えません
 - **題:** `--title "何の絵でしょう？|当ててみて"` で、絵のまわりの余白に題を出します。横長は絵の上と下の余白に 1 行ずつ（絵が縦に長くて余白が狭いときは出しません）、縦長は絵の上に帯を空けて 1 行にします。0.3 秒から現れ、「正解は・・・」の前に消えます。逆向きの型とは一緒に使えません
@@ -410,8 +410,49 @@ kasane in.png out.svg --shape digit --digit-order pi --digit-tilt 30 -a 1 -n 250
 
 - 既定（半透明・45000 枚）では元の絵に近くなりますが、数字が重なって読めません。数字を見せたいときは `-a 1`（不透明）・`-n 1500〜3000`・`--digit-min 5〜7` にします
 - SVG は字形を `<defs>` に 1 回だけ書き、`<use>` で置きます
-- 部品箱の動画（`--parts`）でも数字の形で飛びます。メーター（`--parts-hype`）は割合と数の文字の代わりに、着いた数だけ数字を右から詰めて並べ、あふれたら左から消えます（`--digit-order pi` なら 3.14159…。`--parts-hype-meter-digits off` で今までの文字）。ファインマン・ポイント（小数 762〜767 桁の 999999）は赤で、そこだけ動画全体をスローにして 1 桁ずつ出し、1 秒止め、左の端で切れるまでゆっくり流します（`--parts-hype-meter-digits-mark`・`-mark-color`・`-mark-step`・`-mark-hold`・`-mark-scroll`。`--parts-hype-meter-digits-mark-slow meter` なら動画は遅くせずメーターの列だけ遅らせ、後で `--parts-hype-meter-digits-catch` の速さで追いつく）
+- 部品箱の動画（`--parts`）でも数字の形で飛びます。メーター（`--parts-hype`）は割合と数の文字の代わりに、着いた数だけ数字を右から詰めて並べ、あふれたら左から消えます（`--digit-order pi` なら 3.14159…。`--parts-hype-meter-digits off` で今までの文字）。円周率ではファインマン・ポイント（小数 762〜767 桁の 999999）が赤で、そこだけ動画全体をスローにして 1 桁ずつ出し、1 秒止め、左の端で切れるまでゆっくり流します（これは円周率の既定の台本 `pi-feynman`。どこを強調するかは演出の台本で好きに書けます。下の「演出の台本」。値は `--parts-hype-meter-digits-mark`・`-mark-color`・`-mark-step`・`-mark-hold`・`-mark-scroll`。`--parts-hype-meter-digits-mark-slow meter` なら動画は遅くせずメーターの列だけ遅らせ、後で `--parts-hype-meter-digits-catch` の速さで追いつく）
 - 箱を使わないストリーム UI（`--parts-ui stream`）では、数字の列が右から流れ、左の端で数字の図形に変わってはまります（部品箱の動画の節）
+
+#### 演出の台本（`--parts-script`）・数字の列のファイル
+
+部品箱の動画（箱 UI のメーター・ストリーム UI）の演出を、src（置く字の列の源）の中身に結び付けた台本のテキストで書けます（GDR-ANIM-040）。kasane は src が円周率か e か歌詞かを知らず、台本は列の中身と番号だけを見ます。円周率のファインマン・ポイントも、組み込みの台本 `pi-feynman`（`find=999999 color=auto slow=auto hold=auto ease=auto scroll=auto`）の 1 行です。
+
+```text
+# e.script（1 行 = どこで + 何を。語の頭の # から行末はコメント）
+find=999      color=ffd60a slow=0.4 ease=6   # 列の中の 999（当たった所全部）を黄色にしてスロー
+find=777      color=34c759 slow=0.3
+n=101-110     color=#ff2d55                 # 101〜110 番目の図形（色だけ）
+every=100     color=ffffff                  # 100 番目ごと
+```
+
+```sh
+scripts/digits.sh e 2600 > e.txt     # e の桁を src のファイルに（pi・e・phi・sqrt2・ln2）
+kasane in.png out.svg --shape digit -a 1 -n 600 --digit-min 5 --digit-tilt 30 \
+  --digit-order-file e.txt --digit-order-file-as digits --digit-order-point on \
+  --parts out.mp4 --parts-ui stream --parts-script e.script
+```
+
+| どこで | 意味 |
+|---|---|
+| `find=値` | 列の要素（1 字・丸ごとの顔文字）のラベルをつないだ中を左から重ならないように探し、要素の境目にそろう当たり全部。並びが `free` のときは使えません |
+| `n=a-b`・`n=a`・`n=a-` | 列の番号（置いた順の図形の番号。1 始まり・両端を含む。`a-` は最後まで） |
+| `every=k` | k 番目ごと |
+
+| 何を | 意味 | 効く UI |
+|---|---|---|
+| `color=rrggbb\|auto` | 字の色 | ストリーム・箱（メーター） |
+| `slow=秒\|auto` | 1 字を出す間をこの秒にする（遅くするだけ） | ストリーム・箱 |
+| `hold=秒\|auto` | 出そろったら止める長さ | 箱 |
+| `ease=字の数\|auto` | スローへ入る・抜ける字の数 | ストリーム |
+| `scroll=秒\|auto` | 止めた後、流し去る 1 字の間 | 箱 |
+
+- `auto` は、その UI の印のオプションの値（ストリーム UI は `--parts-stream-mark-color`・`-mark-step`・`-mark-ease`、箱 UI は `--parts-hype-meter-digits-mark-color`・`-mark-step`・`-mark-hold`・`-mark-scroll`）。書かなかったキーは、その効果なし。その UI に無い効果は、`auto` なら黙って、数を書けば知らせて読み飛ばします
+- 同じ字に効く値は、キーごとに後の行が勝ちます
+- `--parts-script` は何回でも書け、書いた順に行をつなぎます。組み込みの名前（`pi-feynman`）・`none`（台本なし）・ファイルのパスの順に解きます（同じ名前のファイルは `./none`）
+- `--parts-script` を書かず、印のオプションが `auto` なら、src の既定の台本を読みます（今は円周率 → `pi-feynman` だけ）。印のオプションに範囲を書くと、それが台本の行の近道になります（1 つ目の範囲は色と時間の効果、2 つ目からは色だけ）。`off` で印なし。印のオプションの番号は小数の桁（ファインマン・ポイントは 762-767）、台本の `n=` は列の番号（763-768）です
+- 撃ち込む UI（`--parts-ui shot`）では使えません。`t=`・`cue=`・`speed`・`zoom`・`shake`・`flash`・`text`・`se` は次の段で作るキーとして予約しています
+- 数字の列のファイル: `--digit-order-file 名前.txt --digit-order-file-as digits` で、0〜9 と空白だけのファイルを数字の列（`--digit-order` の数字の列と同じ。箱 UI のメーターも使える）として読みます。`scripts/digits.sh 名前 桁の数` は、`bc` で無理数の桁を求めて数字だけを書き出します（多めに求めて切る。頭の 0 は落とす）
+- `--digit-order-point auto|on|off`: メーター・流れる列で頭の字の後に小数点を書くか（`auto` は `--digit-order pi` のときだけ on）。`on` なら e も `2.718…` と流れます
 - `--layers`・`--morph`・`--effect`・縁の線や格子の作風（`stainedglass`・`pixelart`）とは一緒に使えません
 
 #### 好きな字・文で描く（文字の図形・`--digit-order-text`）
