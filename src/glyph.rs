@@ -25,10 +25,12 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "message-file", ty: Ty::Text(""), help: "埋める文のファイル（UTF-8。時刻付きの歌詞 LRC なら動画のその時刻の行）" },
     Spec { name: "chars", ty: Ty::Text(""), help: "数字の代わりに置く字（1〜64 字。--digit-grid と一緒なら文字の格子で、半角・全角の空白は何も置かない候補。格子でなければ字を探して置く文字の図形で、空白は置かない。GDR-FIT-019・GDR-FIT-020）" },
     Spec { name: "order-text", ty: Ty::Text(""), help: "この文の字の順に置く（文の順。字の組は文から取る。空白・改行と置けない字は飛ばす。256 種目の字の手前で切る。足りなければ --digit-order-fill。GDR-FIT-020・GDR-FIT-021）" },
-    Spec { name: "order-file", ty: Ty::Text(""), help: "文の順の文のファイル（どの形式でも。読み方は --digit-order-read。要る字の数まで読んで切る）" },
+    Spec { name: "order-file", ty: Ty::Text(""), help: "文の順の文のファイル（どの形式でも。読み方は --digit-order-file-as。要る字の数まで読んで切る）" },
     Spec { name: "order-file-as", ty: Ty::Choice(&["text", "lossy", "bytes", "hex"], "text"), help: "--digit-order-file の読み方（text UTF-8 の文として丸ごと（時刻付きの歌詞 LRC なら時刻の印を外して時刻の順に）・lossy UTF-8 で読めないバイトは飛ばす・bytes 1 バイトを 1 字（Windows-1252）・hex 1 バイトを 16 進の 2 字。lossy・bytes・hex は置ける字が図形の数に届くまで読む。GDR-FIT-021）" },
     Spec { name: "order-file-max", ty: Ty::Num(1.0, 4096.0, 16.0), help: "--digit-order-file を読む上限（MiB。lossy・bytes・hex はここで止め、text は超えたら誤り）" },
-    Spec { name: "order-fill", ty: Ty::Text("ellipse"), help: "文の順の文が図形の数より短いとき、残りを補う図形（--shape と同じ書き方: ellipse・triangle・rect・mix。カンマで並べると図形ごとに乱数で選ぶ。repeat なら文を頭から繰り返す。GDR-FIT-021）" },
+    Spec { name: "order-fill", ty: Ty::Text("ellipse"), help: "文の順の文が図形の数より短いとき、残りを補う図形（--shape と同じ書き方: ellipse・triangle・rect・mix。カンマで並べると図形ごとに乱数で選ぶ。repeat なら文を頭から繰り返す。kaomoji なら顔文字で補う。GDR-FIT-021・GDR-FIT-022）" },
+    Spec { name: "order-fill-kaomoji", ty: Ty::Text(""), help: "顔文字で補うときの顔文字の一覧（空白で区切る。空なら組み込みの一覧）" },
+    Spec { name: "order-fill-kaomoji-whole", ty: Ty::Num(0.0, 100000.0, 40.0), help: "顔文字で補う頭の何枚を、顔文字を丸ごと 1 枚の図形にするか（その後は 1 字ずつ。整数に丸める）" },
     Spec { name: "text", ty: Ty::Text(""), help: "数字の格子の字を行ごとのテキストに書き出すファイル（--video は最後のコマ。GDR-IO-026・GDR-IO-027）" },
     Spec { name: "message-offset", ty: Ty::Num(-600.0, 600.0, 0.0), help: "時刻付きの文を動画に合わせるずれ（秒。正の値で早く出る）" },
 ];
@@ -164,6 +166,11 @@ pub fn read_text_file(path: &str, mode: &str, want: usize, max: usize, chunk: us
     Ok(ft)
 }
 
+/// 置く字（空白・改行・制御文字でない字）の数
+pub fn text_chars_count(text: &str) -> usize {
+    text.chars().filter(|&c| !c.is_whitespace() && !c.is_control()).count()
+}
+
 /// 時刻付きの歌詞の行の中の時刻（`<分:秒.xx>`）を外す（文の順。GDR-FIT-020）
 pub fn strip_inline_times(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -182,6 +189,17 @@ pub fn strip_inline_times(s: &str) -> String {
     out.push_str(rest);
     out
 }
+
+/// 丸ごとの字形（顔文字。GDR-FIT-022）の印の字（補助の私用領域 U+F0000〜）
+pub fn is_whole(c: char) -> bool {
+    ('\u{F0000}'..='\u{FFFFD}').contains(&c)
+}
+
+/// 組み込みの顔文字の一覧（自作。既定のフォント HiraginoSans で全部の字が置ける。GDR-FIT-022）
+pub const KAOMOJI: &[&str] = &[
+    "(´・ω・`)", "(＾▽＾)", "(・∀・)", "(≧▽≦)", "(｀・ω・´)", "ヽ(・∀・)ﾉ", "(*´ω｀*)", "(^_^)", "(＞＜)", "(・_・;)",
+    "＼(^o^)／", "(´∀｀)", "(￣▽￣)", "(・ω・)", "(^ω^)", "(｡･ω･｡)", "♪(´ε｀)", "(*^^*)", "(っ´ω`c)", "(￣ー￣)",
+];
 
 /// 空白と扱う字（半角・全角。GDR-FIT-019）
 pub fn is_space(c: char) -> bool {
@@ -210,7 +228,7 @@ pub fn parse_chars(s: &str) -> Result<Vec<char>, String> {
 
 /// metadata に書く字の列（空白は U+0020・U+3000 と書く）
 pub fn chars_label(v: &[char]) -> String {
-    v.iter().map(|&c| if is_space(c) { format!("U+{:04X}", c as u32) } else { c.to_string() }).collect::<Vec<_>>().join("")
+    v.iter().filter(|&&c| !is_whole(c)).map(|&c| if is_space(c) { format!("U+{:04X}", c as u32) } else { c.to_string() }).collect::<Vec<_>>().join("")
 }
 
 pub fn defaults() -> Set {
@@ -250,12 +268,15 @@ pub struct TextOrder {
     pub skipped: Vec<(char, usize)>,
     /// 字の種類が 255 を超えて文を切ったか
     pub cut: bool,
+    /// 丸ごとの字形（GDR-FIT-022）の字の番号（wholes の順。置ける字がなければ None）
+    pub whole: Vec<Option<u8>>,
 }
 
 /// Swift の層の列（F の行の上の高さと下の深さ・字の列）
 type RawText = (Option<(f64, f64)>, Vec<RawGlyph>);
 
 /// Swift の層の列から読んだ 1 字（送り幅と、フォントの座標の輪郭）
+#[derive(Clone)]
 struct RawGlyph {
     adv: Option<f64>,
     contours: Vec<Vec<(f64, f64)>>,
@@ -284,23 +305,48 @@ impl Glyphs {
     /// 文の順（GDR-FIT-020）: 文の字の組の字形と、文の字の並び（字の番号）。空白・改行・制御文字は黙って飛ばし、
     /// 置けない字（フォントに字形がない・輪郭がない・送り幅が 0）は飛ばして（字, 出た数）で返す。置ける字がなければ・255 種を超えれば誤り
     pub fn load_text(font: &str, curve: usize, text: &str) -> Result<TextOrder, String> {
-        let uniq = text_chars(text);
-        if uniq.is_empty() {
+        Glyphs::load_text_whole(font, curve, text, &[])
+    }
+
+    /// load_text に、丸ごと 1 つの字形にする字の並び wholes（顔文字。GDR-FIT-022）を足す。丸ごとの字形は字の表の後ろに足し、番号は TextOrder.whole
+    pub fn load_text_whole(font: &str, curve: usize, text: &str, wholes: &[String]) -> Result<TextOrder, String> {
+        let mut all = text.to_string();
+        for w in wholes {
+            all.push_str(w);
+        }
+        let uniq = text_chars(&all);
+        if text_chars(text).is_empty() {
             return Err("文の順の文に置く字がありません（空白と改行だけ）".into());
         }
         let s: String = uniq.iter().collect();
         let out = crate::platform::glyph_outline(font, &s)?;
-        Glyphs::parse_text(&out, font, curve, text, &uniq)
+        Glyphs::parse_text(&out, font, curve, text, &uniq, wholes)
     }
 
     /// load_text の読み方（Swift の層の列 out は字の組 uniq の順）
-    pub fn parse_text(out: &str, font: &str, curve: usize, text: &str, uniq: &[char]) -> Result<TextOrder, String> {
+    pub fn parse_text(out: &str, font: &str, curve: usize, text: &str, uniq: &[char], wholes: &[String]) -> Result<TextOrder, String> {
         let n = curve.max(1);
         let (frame, raw) = Glyphs::read_raw(out, n)?;
         if raw.len() != uniq.len() {
             return Err(format!("フォント {font} から字の数（{}）だけの字形を取れません（{} 字）", uniq.len(), raw.len()));
         }
         let ok = |g: &RawGlyph| g.adv.is_some_and(|a| a > 0.0) && !g.contours.is_empty();
+        // 丸ごとの字形（GDR-FIT-022）: 置ける字の輪郭を送り幅どおり横に並べる（置けない字は飛ばす）
+        let by: std::collections::HashMap<char, &RawGlyph> = uniq.iter().copied().zip(raw.iter()).collect();
+        let composed: Vec<Option<RawGlyph>> = wholes
+            .iter()
+            .map(|w| {
+                let mut x = 0.0;
+                let mut g = RawGlyph { adv: None, contours: Vec::new() };
+                for c in w.chars() {
+                    let Some(r) = by.get(&c).filter(|r| ok(r)) else { continue };
+                    g.contours.extend(r.contours.iter().map(|cs| cs.iter().map(|p| (p.0 + x, p.1)).collect::<Vec<_>>()));
+                    x += r.adv.unwrap_or(0.0);
+                }
+                (x > 0.0).then(|| RawGlyph { adv: Some(x), ..g })
+            })
+            .collect();
+        let nwhole = composed.iter().filter(|c| c.is_some()).count();
         let (mut kc, mut kr, mut bad) = (Vec::new(), Vec::new(), Vec::new());
         for (&c, g) in uniq.iter().zip(raw) {
             if ok(&g) {
@@ -313,19 +359,30 @@ impl Glyphs {
         if kc.is_empty() {
             return Err(format!("文の順の文に、フォント {font} で置ける字がありません"));
         }
-        // 255 種を超えたら、256 種目の字が初めて出た所で文を切る（GDR-FIT-021。字の組は初めて出た順なので、その手前の字は 255 種に入る）
-        let cut = kc.get(255).copied();
-        kc.truncate(255);
-        kr.truncate(255);
+        // 255 種を超えたら、256 種目の字が初めて出た所で文を切る（GDR-FIT-021。字の組は初めて出た順なので、その手前の字は 255 種に入る）。
+        // 丸ごとの字形の分は先に取っておく（GDR-FIT-022）
+        let limit = 255 - nwhole.min(255);
+        let cut = kc.get(limit).copied();
+        kc.truncate(limit);
+        kr.truncate(limit);
+        let nchars = kc.len();
+        let mut whole = Vec::new();
+        for (i, c) in composed.into_iter().enumerate() {
+            whole.push(c.map(|g| {
+                kc.push(char::from_u32(0xF0000 + i as u32).unwrap());
+                kr.push(g);
+                (kc.len() - 1) as u8
+            }));
+        }
         let text = match cut {
             Some(c) => &text[..text.find(c).unwrap_or(text.len())],
             None => text,
         };
         let g = Glyphs::from_raw(frame, kr, font, n, &kc, false)?;
-        let idx: std::collections::HashMap<char, u8> = kc.iter().enumerate().map(|(i, &c)| (c, i as u8)).collect();
+        let idx: std::collections::HashMap<char, u8> = kc[..nchars].iter().enumerate().map(|(i, &c)| (c, i as u8)).collect();
         let seq: Vec<u8> = text.chars().filter_map(|c| idx.get(&c).copied()).collect();
         let skipped = bad.iter().map(|&b| (b, text.chars().filter(|&c| c == b).count())).filter(|x| x.1 > 0).collect();
-        Ok(TextOrder { glyphs: g, seq, skipped, cut: cut.is_some() })
+        Ok(TextOrder { glyphs: g, seq, skipped, cut: cut.is_some(), whole })
     }
 
     /// Swift の層の列を字ごとに読む（曲線は n 等分の折れ線。F の行の上の高さと下の深さも返す）
@@ -913,17 +970,17 @@ mod tests {
         let sq = "M 0 0\nL 500 0\nL 500 500\nZ\n";
         // 「が」は字形あり・「😀」はフォントにない・「ん」は送り幅 0
         let out = format!("F 800 200\nG が\nA 1000\n{sq}G 😀\nG ん\nA 0\n{sq}");
-        let TextOrder { glyphs: g, seq, skipped, cut } = Glyphs::parse_text(&out, "F", 1, "が😀ん が", &['が', '😀', 'ん']).unwrap();
+        let TextOrder { glyphs: g, seq, skipped, cut, .. } = Glyphs::parse_text(&out, "F", 1, "が😀ん が", &['が', '😀', 'ん'], &[]).unwrap();
         assert!(!cut);
         assert_eq!(g.chars, vec!['が']);
         assert_eq!(seq, vec![0, 0]);
         assert_eq!(skipped, vec![('😀', 1), ('ん', 1)]);
-        assert!(Glyphs::parse_text("F 800 200\nG 😀\n", "F", 1, "😀", &['😀']).err().unwrap().contains("置ける字がありません"));
+        assert!(Glyphs::parse_text("F 800 200\nG 😀\n", "F", 1, "😀", &['😀'], &[]).err().unwrap().contains("置ける字がありません"));
         // 256 種目の字が初めて出た所で切る
         let chars: Vec<char> = (0..260u32).map(|i| char::from_u32(0x4E00 + i).unwrap()).collect();
         let text: String = chars.iter().chain(chars.iter()).collect();
         let out256: String = std::iter::once("F 800 200\n".to_string()).chain(chars.iter().map(|c| format!("G {c}\nA 1000\n{sq}"))).collect();
-        let t = Glyphs::parse_text(&out256, "F", 1, &text, &chars).unwrap();
+        let t = Glyphs::parse_text(&out256, "F", 1, &text, &chars, &[]).unwrap();
         assert!(t.cut && t.glyphs.chars.len() == 255 && t.seq.len() == 255);
         // 文の字を置き終えたら、埋める種類（並びの縛りの後）
         let mut d = Digits::new(g.clone(), "free", 5).unwrap();
@@ -987,6 +1044,24 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// 丸ごとの字形（GDR-FIT-022）: 字を送り幅どおり横に並べ、表の末尾に。置けない字は飛ばす・字の組の印は digit-chars に出さない
+    #[test]
+    fn composes_whole_glyphs() {
+        let sq = |x0: f64| format!("M {x0} 0\nL {} 0\nL {} 500\nZ\n", x0 + 400.0, x0 + 400.0);
+        let out = format!("F 800 200\nG (\nA 500\n{}G ω\nA 1000\n{}G ✧\nG )\nA 500\n{}", sq(0.0), sq(100.0), sq(0.0));
+        let t = Glyphs::parse_text(&out, "F", 1, "(ω", &['(', 'ω', '✧', ')'], &["(ω✧)".to_string()]).unwrap();
+        assert_eq!(t.seq, vec![0, 1]);
+        let w = t.whole[0].unwrap() as usize;
+        assert_eq!(w, t.glyphs.g.len() - 1);
+        assert!(is_whole(t.glyphs.chars[w]) && !chars_label(&t.glyphs.chars).chars().any(is_whole));
+        // 全体の送り幅 2000（( ω ) の 500 + 1000 + 500）の真ん中が原点: 横の比は 1 字の 2 倍
+        assert_eq!(t.glyphs.g[w].hw, 2.0);
+        let xs: Vec<f64> = t.glyphs.g[w].contours.iter().map(|c| c[0].0).collect();
+        assert_eq!(xs, vec![-2.0, -0.8, 1.0]);
+        let ink = t.glyphs.g[w].contours.iter().flatten().map(|p| p.0.abs()).fold(0.0, f64::max);
+        assert!(ink <= t.glyphs.g[w].hw);
+    }
+
     #[test]
     fn checks_chars() {
         assert_eq!(parse_chars("／＼　").unwrap(), vec!['／', '＼', '\u{3000}']);
@@ -996,6 +1071,17 @@ mod tests {
         assert!(parse_chars("a\tb").unwrap_err().contains("制御文字"));
         assert!(parse_chars(&"x".repeat(65)).is_err());
         assert_eq!(chars_label(&['／', ' ', '\u{3000}']), "／U+0020U+3000");
+    }
+
+    #[test]
+    fn builtin_kaomoji_place_on_apple() {
+        // 組み込みの顔文字の字は、既定のフォントで全部置ける（GDR-FIT-022）
+        if !cfg!(target_vendor = "apple") {
+            return;
+        }
+        let font = defaults().str("font").to_string();
+        let t = Glyphs::load_text(&font, 6, &KAOMOJI.concat()).unwrap();
+        assert!(t.skipped.is_empty(), "{:?}", t.skipped);
     }
 
     #[test]

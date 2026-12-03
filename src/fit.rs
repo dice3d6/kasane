@@ -579,13 +579,16 @@ impl Target {
             Kind::Triangle => Geom::Tri(random_tri(r, x, y, max_r, self.params.min_h)),
             // 数字: 大きさは下限から（下限で切り上げて後半が全部下限ちょうどにならないように。GDR-FIT-016）
             Kind::Digit => {
-                let s = self.params.digit_min + r.f() * max_r;
+                let u = r.f();
                 let a = self.digit_angle(r);
                 let dg = self.digit.as_ref().expect("数字の字形の表がありません");
                 let d = match fixed {
                     Fixed::Glyph(d) => d,
                     _ => dg.pick(r.n(dg.set.len() as u64) as usize),
                 };
+                // 丸ごとの顔文字（横長の字形。GDR-FIT-022）は、大きさの幅を横の比で割る（横幅が 1 字の大きさの幅に入る）
+                let div = if crate::glyph::is_whole(dg.glyphs.chars[d as usize]) { dg.glyphs.g[d as usize].hw.max(1.0) } else { 1.0 };
+                let s = self.params.digit_min + u * max_r / div;
                 self.digit_geom(x, y, s, a, d)
             }
         }

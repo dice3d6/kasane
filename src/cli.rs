@@ -881,8 +881,16 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
                 return Err(format!("--digit-{k} は --digit-order-file と一緒に使います"));
             }
         }
-        if ds.is_given("order-fill") && ds.str("order-fill") != "repeat" {
+        if ds.is_given("order-fill") && !["repeat", "kaomoji"].contains(&ds.str("order-fill")) {
             fill_kinds(ds.str("order-fill"))?;
+        }
+        for k in ["order-fill-kaomoji", "order-fill-kaomoji-whole"] {
+            if ds.is_given(k) && ds.str("order-fill") != "kaomoji" {
+                return Err(format!("--digit-{k} は --digit-order-fill kaomoji と一緒に使います"));
+            }
+        }
+        if ds.is_given("order-fill-kaomoji") && ds.str("order-fill-kaomoji").split_whitespace().next().is_none() {
+            return Err("--digit-order-fill-kaomoji の顔文字の一覧が空です".into());
         }
         if ds.is_given("order-fill") && !(ot || of) {
             return Err("--digit-order-fill は文の順（--digit-order-text・--digit-order-file）と一緒に使います".into());
@@ -1954,9 +1962,17 @@ fn run(o: &Opt) -> Result<(), String> {
         // 文の順（GDR-FIT-020）: 字の組と並びは文から
         let text_order = ds.is_given("order-text") || ds.is_given("order-file");
         let mut oseq = None;
+        let mut kao: Option<usize> = None;
         let g = match (text_order, &chars) {
             (true, _) => {
-                let to = order_glyphs(o, (o.shapes * lv.num / lv.den).max(1), curve)?;
+                let n0 = (o.shapes * lv.num / lv.den).max(1);
+                let mut to = order_glyphs(o, n0, curve)?;
+                // 顔文字で補う（GDR-FIT-022）: 字形の表に顔文字の字と丸ごとの顔文字を足し、並びを図形の数まで延ばす
+                if ds.str("order-fill") == "kaomoji" && to.seq.len() < n0 {
+                    let msg_len = to.seq.len();
+                    to = kaomoji_order(o, to, n0, curve)?;
+                    kao = Some(msg_len);
+                }
                 oseq = Some(to.seq);
                 to.glyphs
             }
@@ -1994,9 +2010,12 @@ fn run(o: &Opt) -> Result<(), String> {
             dg.randomize(n, o.seed);
         }
         if let Some(seq) = oseq {
-            let len = seq.len();
+            let len = kao.unwrap_or(seq.len());
             let fill = ds.str("order-fill");
-            if len >= n {
+            if let Some(m) = kao {
+                let whole = (ds.num("order-fill-kaomoji-whole").round() as usize).min(n - m);
+                say!("文の順の文 {m} 字を置いた後、残りの {} 枚は顔文字で補います（頭の {whole} 枚は顔文字を丸ごと、その後は 1 字ずつ）", n - m);
+            } else if len >= n {
                 say!("文の順の文の頭から、図形の数の {n} 字を置きます");
             } else if fill == "repeat" {
                 say!("文の順の文 {len} 字を {:.1} 回くり返して置きます", n as f64 / len as f64);
@@ -2484,6 +2503,62 @@ fn fill_kinds(s: &str) -> Result<Kinds, String> {
         return Err("--digit-order-fill は ellipse・triangle・rect・mix（カンマで並べる）か repeat です（digit は使えません）".into());
     }
     Ok(k)
+}
+
+/// 顔文字で補う並び（GDR-FIT-022）: 文の字の後に、一覧から乱数で選んだ顔文字を図形の数 n まで並べる。
+/// 頭の --digit-order-fill-kaomoji-whole 枚は丸ごとの字形 1 枚ずつ、その後は顔文字の字を 1 字ずつ
+fn kaomoji_order(o: &Opt, to: glyph::TextOrder, n: usize, curve: usize) -> Result<glyph::TextOrder, String> {
+    let ds = &o.digit_set;
+    let mut list: Vec<String> = if ds.str("order-fill-kaomoji").is_empty() { glyph::KAOMOJI.iter().map(|s| s.to_string()).collect() } else { ds.str("order-fill-kaomoji").split_whitespace().map(String::from).collect() };
+    // 置けない字を含む顔文字は一覧から外す（レビュー A-5）
+    let probe = glyph::Glyphs::load_text(ds.str("font"), curve, &list.concat()).map_err(|_| format!("顔文字の一覧に、フォント {} で置ける字がありません", ds.str("font")))?;
+    let bad: Vec<char> = probe.skipped.iter().map(|x| x.0).collect();
+    let before = list.len();
+    list.retain(|k| !k.chars().any(|c| bad.contains(&c)));
+    if list.len() < before {
+        say!("フォント {} で置けない字を含む顔文字 {} 個は使いません", ds.str("font"), before - list.len());
+    }
+    // 字の表の残りに入るものだけ（文の字 → 顔文字の字 → 丸ごとの字形。255 種まで。レビュー A-4）
+    let mut kinds: Vec<char> = to.glyphs.chars.clone();
+    let mut fit_list = Vec::new();
+    for k in list {
+        let mut add: Vec<char> = Vec::new();
+        for c in glyph::text_chars(&k) {
+            if !kinds.contains(&c) && !add.contains(&c) {
+                add.push(c);
+            }
+        }
+        if kinds.len() + add.len() + fit_list.len() < 255 {
+            kinds.extend(add);
+            fit_list.push(k);
+        }
+    }
+    let list = fit_list;
+    if list.is_empty() {
+        return Err("顔文字の一覧に、置ける顔文字がありません（字の種類が 255 を超えるか、フォントで置けない字があります）".into());
+    }
+    let msg: String = to.seq.iter().map(|&i| to.glyphs.chars[i as usize]).collect();
+    let m = to.seq.len();
+    let whole_n = (ds.num("order-fill-kaomoji-whole").round() as usize).min(n - m);
+    let mut r = fit::Rng::new(o.seed ^ 0x6B61_6F6D_6F6A_6921);
+    let picks: Vec<usize> = (0..whole_n).map(|_| r.n(list.len() as u64) as usize).collect();
+    // 1 字ずつの分: 置く字が残りの数に届くまで顔文字をつなぐ
+    let mut tail = String::new();
+    let need = n - m - whole_n;
+    while glyph::text_chars_count(&tail) < need {
+        tail.push_str(&list[r.n(list.len() as u64) as usize]);
+    }
+    let text = format!("{msg}{tail}");
+    let t = glyph::Glyphs::load_text_whole(ds.str("font"), curve, &text, &list)?;
+    if !t.skipped.is_empty() {
+        let lst: Vec<String> = t.skipped.iter().take(10).map(|(c, k)| format!("「{c}」{k}")).collect();
+        say!("顔文字の字のうち、フォントで置けない字 {} 種（{}）は飛ばします", t.skipped.len(), lst.join("・"));
+    }
+    let mut seq: Vec<u8> = t.seq[..m.min(t.seq.len())].to_vec();
+    seq.extend(picks.iter().filter_map(|&k| t.whole[k]));
+    seq.extend(t.seq[m.min(t.seq.len())..].iter().copied());
+    seq.truncate(n);
+    Ok(glyph::TextOrder { seq, ..t })
 }
 
 fn order_glyphs(o: &Opt, n: usize, curve: usize) -> Result<glyph::TextOrder, String> {
@@ -3553,7 +3628,11 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
                         let ord = if dg.text_len > 0 { "text" } else { ds.str("order") };
                         write!(m, " digit-order={ord} digit-font={} digit-min={} digit-curve={} digit-tilt={} digit-chars={}", ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), ds.num("tilt"), glyph::chars_label(&dg.glyphs.chars)).unwrap();
                         if dg.text_len > 0 {
-                            let fill = if ds.str("order-fill") == "repeat" { "repeat".to_string() } else { fill_kinds(ds.str("order-fill")).map(|k| k.label()).unwrap_or_default() };
+                            let fill = match ds.str("order-fill") {
+                                "repeat" => "repeat".to_string(),
+                                "kaomoji" => format!("kaomoji digit-order-fill-kaomoji-whole={} digit-order-fill-kaomoji={}", ds.num("order-fill-kaomoji-whole").round(), if ds.str("order-fill-kaomoji").is_empty() { "builtin" } else { "custom" }),
+                                f => fill_kinds(f).map(|k| k.label()).unwrap_or_default(),
+                            };
                             write!(m, " digit-order-text={}chars digit-order-fill={fill}", dg.text_len).unwrap();
                             if ds.is_given("order-file") {
                                 write!(m, " digit-order-file-as={}", ds.str("order-file-as")).unwrap();
@@ -3804,6 +3883,14 @@ mod tests {
         err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-fill digit", "digit は使えません");
         err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-fill circle", "--digit-order-fill");
         err("a.png b.svg --shape digit --digit-order pi --digit-order-fill ellipse", "文の順");
+        // 顔文字で補う（GDR-FIT-022）
+        assert!(args("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-fill kaomoji --digit-order-fill-kaomoji-whole 10").is_ok());
+        assert!(parse_args(["a.png", "b.svg", "--shape", "digit", "--digit-order-text", "がんばれ", "--digit-order-fill", "kaomoji", "--digit-order-fill-kaomoji", "(・∀・)　(´∀｀)"].map(String::from).into_iter()).is_ok());
+        err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-fill-kaomoji (・∀・)", "kaomoji と一緒");
+        err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-fill ellipse --digit-order-fill-kaomoji-whole 3", "kaomoji と一緒");
+        err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-fill kaomoji,ellipse", "--digit-order-fill");
+        let e = parse_args(["a.png", "b.svg", "--shape", "digit", "--digit-order-text", "a", "--digit-order-fill", "kaomoji", "--digit-order-fill-kaomoji", " 　"].map(String::from).into_iter()).unwrap_err();
+        assert!(e.contains("一覧が空"), "{e}");
         err("a.mp4 b.svg --video c.mp4 --shape digit --digit-chars ab --digit-order random", "--digit-order");
         err("a.png b.svg --style aa --digit-chars ／／", "重なって");
         err("a.png b.svg --style aa --parts p.mp4 --parts-hype-meter-digits on", "文字の格子");

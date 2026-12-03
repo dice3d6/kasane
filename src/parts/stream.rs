@@ -146,11 +146,6 @@ pub fn plan(n: usize, s: &Set, mark: &[(usize, usize)], vis: usize, fin_need: f6
     Plan { launch, knots, fly, done, photo0, fin, len: (len * FPS).ceil() / FPS, slow }
 }
 
-/// 列の数字の、左の端からの距離（真ん中。円周率は 3 の後に小数点の分を空ける）
-fn slot_x(i: usize, pitch: f64, dot: f64) -> f64 {
-    i as f64 * pitch + if i >= 1 { dot } else { 0.0 }
-}
-
 /// 流れる数字の動画のコマを書く。区切りの時刻の表を返す
 pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Out, Vec<Scene>), String> {
     // 数字の図形なら字形の列（円周率なら小数点・印の桁も）、ほかの図形なら部品をそのままの色で流す
@@ -168,11 +163,27 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     let clip = (ox, oy, ox + pw, oy + ph);
     // 列: 数字の高さの半分・1 桁の幅（字の箱の幅の最大）・小数点の幅
     let half = s.num("size") / 2.0;
+    // 丸ごとの顔文字（GDR-FIT-022）は 1 字の幅に入れず、図形ごとの幅で並べる
+    let whole = |d: usize| dg.is_some_and(|dg| crate::glyph::is_whole(dg.glyphs.chars[d]));
     let pitch = match dg {
-        Some(dg) => (2.0 * dg.glyphs.g.iter().map(|g| g.hw).fold(0.0, f64::max) * half * 1.12).ceil(),
+        Some(dg) => (2.0 * dg.glyphs.g.iter().enumerate().filter(|(d, _)| !whole(*d)).map(|(_, g)| g.hw).fold(0.0, f64::max) * half * 1.12).ceil(),
         None => (2.0 * half * 1.15).ceil(),
     };
     let dot = if pi { pitch * 0.5 } else { 0.0 };
+    // 列の字の真ん中の位置（左の端から）: 字ごとの幅を足していく。丸ごとの顔文字がなければ i × pitch（円周率は小数点の分）
+    let widths: Vec<f64> = inp
+        .shapes
+        .iter()
+        .map(|sh_| match (&sh_.e, dg) {
+            (Geom::Digit { d, .. }, Some(dg)) if whole(*d as usize) => (2.0 * dg.glyphs.g[*d as usize].hw * half * 1.12).ceil(),
+            _ => pitch,
+        })
+        .collect();
+    let mut xs = Vec::with_capacity(widths.len());
+    for i in 0..widths.len() {
+        xs.push(if i == 0 { 0.0 } else { xs[i - 1] + (widths[i - 1] + widths[i]) / 2.0 + if i == 1 { dot } else { 0.0 } });
+    }
+    let slot_x = |i: usize, _pitch: f64, _dot: f64| xs.get(i).copied().unwrap_or(0.0);
     let ty = sh as f64 * s.num("y");
     let vis = (sw as f64 / pitch).ceil() as usize + 1;
     // 図形ごとの形（真ん中が原点・半径か字の高さの半分が 1）と、評価の座標での大きさ・向き
@@ -296,7 +307,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
         if off.is_finite() {
             for i in k..n {
                 let x = slot_x(i, pitch, dot) - off;
-                if x > sw as f64 + pitch {
+                if x > sw as f64 + widths[i] {
                     break;
                 }
                 let c = tick_col(i);
