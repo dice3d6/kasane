@@ -281,6 +281,16 @@ kasane in.png out.svg --style mosaic -n 2000 --parts parts.mp4 --parts-texts qui
   - 値は `--parts-stream-*`: `y`（列の高さ）・`size`（列の部品・数字の高さ）・`look`（数字の列の見た目。`part` 部品の色と向きのままの数字の図形・既定 ／ `text` 同じ色のまっすぐな文字。数字のときだけ）・`color`（数字の `text` のときだけ）・`shadow`・`lead`（最初が飛び立つまで）・`start`（始めの 1 桁の間）・`ramp`（速くなりきるまでの桁の数）・`build`（全部を流しきる秒。スローの分を除く）・`fly`（飛ぶ時間）・`arc`（道の膨らみ）・`mark`・`mark-color`（この 2 つは数字のときだけ。印は演出の台本の近道で、`auto` は src の既定の台本）・`mark-step`（スローの間の 1 桁の秒）・`mark-ease`（スローへ移る桁の数）・`hold`・`fade`（写真へ移る秒）・`end`（完成形で止める秒）
   - 例: `kasane in.png out.svg -a 1 -n 2500 --shape digit --digit-order pi --digit-min 5 --digit-tilt 30 --parts stream.mp4 --parts-ui stream`
   - `shot`（撃ち込む UI）も箱を使いません。照準が次の部品の場所へ動いて止まり、画面の下から部品を弾のように撃ち込みます。はまった所に × 形の命中の印が一瞬出て、照準は撃つたびに少し跳ね上がります。始めは 1 発ずつ狙い、だんだん連射になります。どの図形でも使えます（例 `kasane in.png out.svg -n 2000 --parts shot.mp4 --parts-ui shot`）。値は `--parts-shot-*` です: `lead`（最初の 1 発まで）・`start`（始めの 1 発の間）・`ramp`（連射になりきるまでの発の数）・`build`（撃ちきる秒）・`aim`（照準が動く割合）・`fly`（弾が着くまで）・`crosshair`・`crosshair-color`・`recoil`・`tracer`（弾の筋の色）・`flash`・`hit`・`hit-size`・`hit-color`・`mag`（1 つの弾倉の弾の数。撃ちきると止まって RELOAD。0 でなし）・`reload`（リロードの秒）・`reload-text`・`reload-color`（既定は赤）・`ammo`（右下の「弾倉の残り / 弾倉の数」と「残り何発」。on・off）・`ammo-size`・`ammo-color`・`bang`（撃つ瞬間の擬音の文字。既定 `BANG!`、空で出さない）・`bang-rare`（ときどき代わりに出す文字。既定 `PON!`）・`bang-rare-rate`（その割合。既定 0.08）・`bang-size`・`bang-color`・`bang-time`・`bang-gap`（連射ではこの間ごとに 1 つ）・`hold`・`fade`・`end`。曲（`--parts-music`）と完成形の文字は使えます。効果音・ジングル・`--parts-hype` などの箱の演出とは一緒に使えません
+- **開始時の下地（`--ground`。GDR-FIT-025）:** 図形を置き始める前の絵を選べます。前の動画をそのまま渡すと、その最後の画面から続けて塗り始めるので、動画をつないだときに画面を引き継いだように見えます（一枚絵も渡せます）
+  ```sh
+  kasane 次の絵.png out.svg -n 2000 --parts 続き.mp4 --parts-ui stream --ground 前の動画.mp4          # 前の画面から塗り始め、背景は 10 秒で消える
+  kasane 次の絵.png out.svg -n 2000 --parts 続き.mp4 --parts-ui stream --ground 背景.jpg --ground-fade 0   # 背景を消さずに下地として残す
+  ```
+  - `--ground auto|rrggbb|画像|動画`（既定 `auto` = 今までどおり描く範囲の平均の色）。色はその 1 色を下地に（探索・SVG・動画の地）。画像・動画（`.mp4`・`.mov`・`.m4v`）は、部品箱の動画では画面全体（720×1280・横長 1280×720）に合わせ、始まりのコマを下地そのものにします。動画はどのコマかを `--ground-at end|秒`（既定は最後のコマ）、合わせ方を `--ground-fit cover|contain|stretch`（既定 `cover`）
+  - **背景を消す形（部品箱の動画の既定）:** 背景は `--ground-fade` 秒（既定 10）で、`--ground` を付けないときの地へ移ります（`--ground-fade-start`・`--ground-fade-curve ease|linear`）。遅くとも写真へ移り始めるまでに消えます（縮めたら知らせます）。探索・SVG・`--movie`・`--quiz` には入らず、`--ground` なしと同じです。ストリーム UI・撃ち込む UI の列や照準は、始めの `--ground-ui-in` 秒（既定 0.3）で現れます
+  - **下地を残す形（`--ground-fade 0`。部品箱の動画がないときもこれ）:** 下地の上に重ねる前提で図形を探し、SVG の地にも下地の絵（描く場所の部分。BMP）を埋めます（SVG が数 MB 大きくなります）。部品箱の動画の余白だけは `--ground-margin-fade` 秒（既定 0.7。0 で残す）で今の地の色へ戻します。`--digit-grid`・`-e` とは一緒に使えません
+  - `--parts` を付けるかどうかで形が変わるので、どちらの形になったかを 1 行知らせます。`--layers`・`--no-paper`・`--video`・`--morph`・`--effect`・（画像・動画の下地で）`--parts-reverse` とは一緒に使えません。6 桁の 16 進の名前のファイルは `./abcdef` と書きます
+  - 動画を 1 本につなぐのは kasane の外で（例 `ffmpeg -i 前.mp4 -i 続き.mp4 -filter_complex "[0:v][1:v]concat=n=2:v=1[v]" -map "[v]" 1本.mp4`。音があれば `:a=1` と `[0:a][1:a]` を足す）
 - **題:** `--title "何の絵でしょう？|当ててみて"` で、絵のまわりの余白に題を出します。横長は絵の上と下の余白に 1 行ずつ（絵が縦に長くて余白が狭いときは出しません）、縦長は絵の上に帯を空けて 1 行にします。0.3 秒から現れ、「正解は・・・」の前に消えます。逆向きの型とは一緒に使えません
 - 動画の最後には**元の写真そのもの**が入ります（逆向きの型は最初に）。実在の人の写真や、人の作品を使うときは、著作権と肖像の扱いに気を付けてください
 - 動画と同じ名前の `.txt` に、場面ごとの始まりと終わりの時刻を書きます（動画編集で文言を入れるときに使えます）
