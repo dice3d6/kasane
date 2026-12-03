@@ -2051,7 +2051,7 @@ fn run(o: &Opt) -> Result<(), String> {
         }
         Some(d) if !d.seq.is_empty() => {
             if batch > 1 {
-                let ord = if d.text_len > 0 { "text（文の順）" } else { o.digit_set.str("order") };
+                let ord = if d.text_len > 0 { "text（文の順）".to_string() } else { order_label(o.digit_set.str("order")) };
                 say!("--digit-order {ord} なので、1 ラウンドに 1 枚だけ探します（--batch 1）");
             }
             1
@@ -2491,6 +2491,17 @@ fn message(o: &Opt) -> Result<Option<Msg>, String> {
         }
         None => Msg::Text(t),
     }))
+}
+
+/// 知らせに出す --digit-order の値。長い数字の列は頭の 20 桁と桁の数だけにする（e の 2500 桁などで知らせが埋まらないように）
+fn order_label(ord: &str) -> String {
+    const HEAD: usize = 20;
+    let n = ord.chars().count();
+    if n <= HEAD + 4 {
+        return ord.to_string();
+    }
+    let head: String = ord.chars().take(HEAD).collect();
+    format!("{head}…（{n} 桁）")
 }
 
 /// 文の順（GDR-FIT-020・GDR-FIT-021）の字形と並び。--digit-order-text はそのまま。--digit-order-file は --digit-order-file-as の読み方で:
@@ -3800,6 +3811,15 @@ mod tests {
 
     fn args(s: &str) -> Result<Opt, String> {
         parse_args(s.split_whitespace().map(String::from))
+    }
+
+    /// 知らせの --digit-order は長い列を頭の 20 桁と桁の数に縮める
+    #[test]
+    fn order_label_short() {
+        assert_eq!(order_label("pi"), "pi");
+        assert_eq!(order_label("271828"), "271828");
+        let e = "2718281828459045235360287471352662497757";
+        assert_eq!(order_label(e), "27182818284590452353…（40 桁）");
     }
 
     /// 動画を図形で描く（GDR-ANIM-037）の引数

@@ -253,8 +253,8 @@ kasane in.png out.svg --style mosaic -n 2000 --parts parts.mp4 --parts-texts qui
 - **試作で決めた音の既定:** 曲の音量の既定は 0.8、`--parts-se synth` の作る音は はまる音 0.35・大物 0.9・箱 0.6（`@倍率` で変える）、効果音の間の曲の下げはドラムロール 0.3・ジャジャーン 0.2 です
 - **横長:** `--aspect 16:9` で YouTube の普通の動画の横長（1280×720）になります。絵を左に大きく（最大 800×672）、部品箱をその右に置き、箱は下から入って上へ抜けます。横長の絵に向きます（時刻・文言は縦長と同じ）
 - **逆向き:** `--parts-reverse` で逆向きの型になります。写真 → 図形が集まって描いた絵（止める）→ まとめた箱が入り、雪崩で部品が絵から抜けて箱へ戻る（極小 → 小 → 中の順に重なり、絵の左上から。部品はゆっくり離れて加速して飛び込む）→ 大・特大の箱に戻る → 何も描いていないキャンバスで止めて終わり（50 秒ほど）。文言なし（`--parts-texts` とは一緒に使えません）。雪崩なしにするなら `--no-parts-avalanche`。縦長・横長とも使えます
-- **部品の出し方（`--parts-ui box|stream|shot`）:** 既定の `box`（箱 UI）は箱から部品を運びます。`stream`（ストリーム UI）は箱なしにします。楕円・三角形・長方形では、部品が同じ大きさにそろって自分の色のまま右から流れ、左の端から絵の場所へ飛んで大きさと濃さを変えながらはまります（例 `kasane in.png out.svg -n 2000 --parts stream.mp4 --parts-ui stream`）。数字の図形（`--shape digit`）では次のとおりです。数字の列が右から左へ流れ、左の端で半分切れた数字が、そのまま数字の図形に変わって（向き・大きさ・色が移る）絵の場所へ飛んではまります。列の n 番目の数字が、置いた順の n 番目の図形です。始めはゆっくり、だんだん速くなります。印の桁（既定は円周率のファインマン・ポイント）は赤で、印が右の端に見えてから左の端で飛び立つまで、動画全体をスローにします。最後は写真へ移り、完成形の文字（`--parts-finale-text`）を重ねられます。曲（`--parts-music`）は使えますが、効果音・ジングル・合図の表・`--parts-hype`・箱の型のオプションとは一緒に使えません
-  - 値は `--parts-stream-*`: `y`（列の高さ）・`size`（列の部品・数字の高さ）・`look`（数字の列の見た目。`text` 同じ色のまっすぐな文字・`part` 部品の色と向きのままの数字の図形。数字のときだけ）・`color`（数字の `text` のときだけ）・`shadow`・`lead`（最初が飛び立つまで）・`start`（始めの 1 桁の間）・`ramp`（速くなりきるまでの桁の数）・`build`（全部を流しきる秒。スローの分を除く）・`fly`（飛ぶ時間）・`arc`（道の膨らみ）・`mark`・`mark-color`（この 2 つは数字のときだけ）・`mark-step`（スローの間の 1 桁の秒）・`mark-ease`（スローへ移る桁の数）・`hold`・`fade`（写真へ移る秒）・`end`（完成形で止める秒）
+- **部品の出し方（`--parts-ui box|stream|shot`）:** 既定の `box`（箱 UI）は箱から部品を運びます。`stream`（ストリーム UI）は箱なしにします。楕円・三角形・長方形では、部品が同じ大きさにそろって自分の色のまま右から流れ、左の端から絵の場所へ飛んで大きさと濃さを変えながらはまります（例 `kasane in.png out.svg -n 2000 --parts stream.mp4 --parts-ui stream`）。数字の図形（`--shape digit`）では次のとおりです。数字の列（既定は置くときの色と向きのままの数字の図形。`--parts-stream-look text` なら同じ色のまっすぐな文字）が右から左へ流れ、左の端で半分切れた数字が、そのまま絵の場所へ飛んで大きさを変えながらはまります（`text` では向きと色もここで移ります）。列の n 番目の数字が、置いた順の n 番目の図形です。始めはゆっくり、だんだん速くなります。印の桁（既定は円周率のファインマン・ポイント）は赤で、印が右の端に見えてから左の端で飛び立つまで、動画全体をスローにします。最後は写真へ移り、完成形の文字（`--parts-finale-text`）を重ねられます。曲（`--parts-music`）は使えますが、効果音・ジングル・合図の表・`--parts-hype`・箱の型のオプションとは一緒に使えません
+  - 値は `--parts-stream-*`: `y`（列の高さ）・`size`（列の部品・数字の高さ）・`look`（数字の列の見た目。`part` 部品の色と向きのままの数字の図形・既定 ／ `text` 同じ色のまっすぐな文字。数字のときだけ）・`color`（数字の `text` のときだけ）・`shadow`・`lead`（最初が飛び立つまで）・`start`（始めの 1 桁の間）・`ramp`（速くなりきるまでの桁の数）・`build`（全部を流しきる秒。スローの分を除く）・`fly`（飛ぶ時間）・`arc`（道の膨らみ）・`mark`・`mark-color`（この 2 つは数字のときだけ）・`mark-step`（スローの間の 1 桁の秒）・`mark-ease`（スローへ移る桁の数）・`hold`・`fade`（写真へ移る秒）・`end`（完成形で止める秒）
   - 例: `kasane in.png out.svg -a 1 -n 2500 --shape digit --digit-order pi --digit-min 5 --digit-tilt 30 --parts stream.mp4 --parts-ui stream`
   - `shot`（撃ち込む UI）も箱を使いません。照準が次の部品の場所へ動いて止まり、画面の下から部品を弾のように撃ち込みます。はまった所に × 形の命中の印が一瞬出て、照準は撃つたびに少し跳ね上がります。始めは 1 発ずつ狙い、だんだん連射になります。どの図形でも使えます（例 `kasane in.png out.svg -n 2000 --parts shot.mp4 --parts-ui shot`）。値は `--parts-shot-*` です: `lead`（最初の 1 発まで）・`start`（始めの 1 発の間）・`ramp`（連射になりきるまでの発の数）・`build`（撃ちきる秒）・`aim`（照準が動く割合）・`fly`（弾が着くまで）・`crosshair`・`crosshair-color`・`recoil`・`tracer`（弾の筋の色）・`flash`・`hit`・`hit-size`・`hit-color`・`mag`（1 つの弾倉の弾の数。撃ちきると止まって RELOAD。0 でなし）・`reload`（リロードの秒）・`reload-text`・`reload-color`（既定は赤）・`ammo`（右下の「弾倉の残り / 弾倉の数」と「残り何発」。on・off）・`ammo-size`・`ammo-color`・`bang`（撃つ瞬間の擬音の文字。既定 `BANG!`、空で出さない）・`bang-rare`（ときどき代わりに出す文字。既定 `PON!`）・`bang-rare-rate`（その割合。既定 0.08）・`bang-size`・`bang-color`・`bang-time`・`bang-gap`（連射ではこの間ごとに 1 つ）・`hold`・`fade`・`end`。曲（`--parts-music`）と完成形の文字は使えます。効果音・ジングル・`--parts-hype` などの箱の演出とは一緒に使えません
 - **題:** `--title "何の絵でしょう？|当ててみて"` で、絵のまわりの余白に題を出します。横長は絵の上と下の余白に 1 行ずつ（絵が縦に長くて余白が狭いときは出しません）、縦長は絵の上に帯を空けて 1 行にします。0.3 秒から現れ、「正解は・・・」の前に消えます。逆向きの型とは一緒に使えません
@@ -419,12 +419,12 @@ kasane in.png out.svg --shape digit --digit-order pi --digit-tilt 30 -a 1 -n 250
 数字の代わりに好きな字を、円周率と同じく探して重ねられます（文字の図形。GDR-FIT-020）。`--digit-chars` で字の組を決め、`--digit-order random` で乱数の順に置きます。`--digit-order-text`・`--digit-order-file` では、文（応援メッセージ・歌詞など）の字の順に置きます（文の順。字の組は文から取ります）。文が図形の数より短ければ、残りは図形で補います（GDR-FIT-021。`--digit-order-fill`）。ファイルはどの形式でも字として読めます（`--digit-order-file-as`。絵や実行ファイルを `bytes` で読むと「バイナリっぽい」字の列になります）。
 
 ```
-kasane in.png out.svg --shape digit --digit-chars "ニサ京エカ水日月空鳥心東森" --digit-order random -n 1500 --parts out.mp4 --parts-ui stream --parts-stream-look part
-kasane in.png out.svg --shape digit --digit-order-text "がんばれ！いつも応援してるよ。" -n 1500 --parts out.mp4 --parts-ui stream --parts-stream-look part
+kasane in.png out.svg --shape digit --digit-chars "ニサ京エカ水日月空鳥心東森" --digit-order random -n 1500 --parts out.mp4 --parts-ui stream
+kasane in.png out.svg --shape digit --digit-order-text "がんばれ！いつも応援してるよ。" -n 1500 --parts out.mp4 --parts-ui stream
 kasane in.png out.svg --shape digit --digit-order-file lyrics.lrc -n 3000 --digit-tilt 30 --digit-min 8
 kasane in.png out.svg --shape digit --digit-order-file photo.jpg --digit-order-file-as bytes -n 1500   # 絵のファイルのバイトを字に
 kasane in.png out.svg --shape digit --digit-order-text "がんばれ！" --digit-order-fill ellipse,rect,triangle -n 1500
-kasane in.png out.svg --shape digit --digit-order-text "がんばれ！" --digit-order-fill kaomoji -n 1500 --parts out.mp4 --parts-ui stream --parts-stream-look part
+kasane in.png out.svg --shape digit --digit-order-text "がんばれ！" --digit-order-fill kaomoji -n 1500 --parts out.mp4 --parts-ui stream
 ```
 
 | オプション | 範囲 | 既定 | 意味 |
@@ -442,7 +442,7 @@ kasane in.png out.svg --shape digit --digit-order-text "がんばれ！" --digit
 - 図形で補うとき、文の字は最初の大きな図形として置かれ、後の図形の下になるので、できあがりの絵ではほとんど見えません。部品箱の動画では帯と飛ぶ途中で字が見えます。字の間は 1 ラウンドに 1 枚ずつ、補う図形は `--batch` の数ずつ探します
 - 顔文字で補うとき、顔文字は一覧から乱数（`--seed` で決まる）で選びます。フォントで置けない字を含む顔文字は外します。丸ごとの顔文字は横長なので、大きさは横幅で 1 字と釣り合うように探し、ストリーム UI の帯でも横に長く流れます。カラーの絵文字（😀 など）はフォントに輪郭がないので使えません
 - SVG から置いた字の順は読み戻せます（`hex` ならファイルの頭のバイトそのもの）。秘密の入ったファイルは渡さないでください
-- 字は探して大きさが決まるので、頭の字は画面いっぱいの大きさで、向きも自由です。読ませたいときは `--digit-tilt 30`・`--digit-min` を上げます。ストリーム UI の帯の字は `--parts-stream-look part` で置くときの色と向きのまま流れます
+- 字は探して大きさが決まるので、頭の字は画面いっぱいの大きさで、向きも自由です。読ませたいときは `--digit-tilt 30`・`--digit-min` を上げます。ストリーム UI の帯の字は置くときの色と向きのまま流れます（白いまっすぐな文字にするなら `--parts-stream-look text`）
 - 文の順は `--digit-order`・`--digit-set`・`--digit-chars`・`--digit-grid`・文を埋める（`--digit-message`）と、`random`・文の順は `--video` とは一緒に使えません。`random` は格子では使えません。部品箱のメーターに字は並べません
 - SVG には文そのものは書かず、字の数だけを書きます（作り直すには文のファイルが要ります）
 

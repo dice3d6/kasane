@@ -11,7 +11,7 @@ pub const PREFIX: &str = "--parts-stream-";
 pub const SPECS: &[Spec] = &[
     Spec { name: "y", ty: Ty::Num(0.05, 0.95, 0.86), help: "数字の列の高さ（列の真ん中。画面の高さに対する割合）" },
     Spec { name: "size", ty: Ty::Num(16.0, 240.0, 80.0), help: "列の数字の高さ（画素）" },
-    Spec { name: "look", ty: Ty::Choice(&["text", "part"], "text"), help: "数字の列の見た目（text 同じ色のまっすぐな文字・part 部品の色と向きのままの数字の図形。数字でない図形はいつも part）" },
+    Spec { name: "look", ty: Ty::Choice(&["part", "text"], "part"), help: "数字の列の見た目（part 部品の色と向きのままの数字の図形・text 同じ色のまっすぐな文字。数字でない図形はいつも part）" },
     Spec { name: "color", ty: Ty::Color("ffffff"), help: "列の数字の色（look text のとき）" },
     Spec { name: "shadow", ty: Ty::Num(0.0, 1.0, 0.6), help: "列の数字の影の濃さ（0 でなし）" },
     Spec { name: "lead", ty: Ty::Num(0.0, 10.0, 1.0), help: "最初の数字が左の端に着くまで（秒）" },
