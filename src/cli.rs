@@ -2515,6 +2515,20 @@ fn order_label(ord: &str) -> String {
 }
 
 /// 字の図形（GDR-FIT-016・018〜022・GDR-IO-025〜027）の引数の検査（`parse_args` から。誤りの文と返す順は変えない。GDR-DEV-006）
+/// 部品箱の動画の開始時の下地（GDR-FIT-025）: 画像・動画の下地を画面に合わせ、絵の無い所は描く場所の中を下地の色 avg・外を今の地の色で埋める。
+/// 背景を消す形（--ground-fade が 0 でない）のときだけ。色・auto・残す形は None（今と同じ地。残す形は探索の始めの絵が下地）
+fn ground_of(o: &Opt, gpic: &Option<ground::Pic>, t: &Target, ui: parts::Ui, avg: [f64; 3], title: bool, meter: Option<(hype::MeterPos, f64)>) -> Result<Option<parts::Ground>, String> {
+    let gs = &o.ground_set;
+    let Some(pic) = gpic else { return Ok(None) };
+    if gs.num("fade") <= 0.0 {
+        return Ok(None);
+    }
+    let ((sw, sh), r) = parts::pic_rect(ui, t.w, t.h, o.aspect == Some((16, 9)), title, meter);
+    let scr = ground::place(pic, sw, sh, ground::Fit::parse(gs.str("fit")));
+    say!("下地: {} の{}（{sw}×{sh} に {}）・背景は {} 秒で消えます（SVG・--movie・--quiz には入りません。残すなら --ground-fade 0）", o.ground, if matches!(ground::parse(&o.ground), ground::Src::Video(_)) { "コマ" } else { "絵" }, gs.str("fit"), gs.num("fade"));
+    Ok(Some(parts::Ground { px: ground::screen(&scr, sw, r, avg, parts::PAGE), start: gs.num("fade-start"), fade: gs.num("fade"), ease: gs.str("fade-curve") == "ease", ui_in: gs.num("ui-in") }))
+}
+
 /// 開始時の下地（GDR-FIT-025）の組み合わせ。形は「画像・動画の下地で、部品箱の動画があり --ground-fade が 0 でなければフェードの形・
 /// それ以外は残す形」。効かないオプションを付けたら誤り（直し方を添える）
 fn check_ground(o: &Opt) -> Result<(), String> {
@@ -2528,9 +2542,6 @@ fn check_ground(o: &Opt) -> Result<(), String> {
         }
     }
     let pic = src.is_pic();
-    if pic {
-        return Err("画像・動画の下地（--ground 画像・動画）は作っている途中です（GDR-FIT-025 の段 2・3）".into());
-    }
     if gs.is_given("at") && !matches!(src, ground::Src::Video(_)) {
         return Err("--ground-at は動画の下地（--ground 動画.mp4）と一緒に使います".into());
     }
@@ -2554,6 +2565,9 @@ fn check_ground(o: &Opt) -> Result<(), String> {
     }
     if gs.is_given("margin-fade") && fade {
         return Err("--ground-margin-fade は下地を残すとき（--ground-fade 0）に使います（背景を消すときは余白も一緒に消える）".into());
+    }
+    if pic && !fade {
+        return Err("下地を残す形（画像・動画の下地で --ground-fade 0 か --parts なし）は作っている途中です（GDR-FIT-025 の段 3）".into());
     }
     if pic && o.parts_reverse {
         return Err("画像・動画の下地は --parts-reverse と一緒に使えません（逆向きの型は写真から始まる）".into());
@@ -3267,6 +3281,8 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
     };
 
     let o = cm.o;
+    // 開始時の下地の絵（GDR-FIT-025）: 読めない画像・動画で長い探索を無駄にしないよう、探索の前に読む
+    let gpic = ground::load(&ground::parse(&o.ground), o.ground_set.str("at"))?;
     let mut d_palette = String::new();
     // パレット（GDR-FIT-007）: 指定の色か、穴を埋めた後の絵の描いてよい画素から選んだ色。下地もパレットの色
     let pal: Vec<[f64; 3]> = match (&ly.palette, ly.colors) {
@@ -3488,7 +3504,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
         if o.parts_shot {
             // 撃ち込む UI（箱なし。照準を合わせて部品を撃ち込む。GDR-FIT-016 の追記）
-            let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts: None, pause: 0.0, avalanche: false, landscape: o.aspect == Some((16, 9)), full_finale: false, hi: None, reverse: false, burst: false, hype: None, extra: 0.0, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: None, digit: t.digit.clone(), script: None };
+            let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts: None, pause: 0.0, avalanche: false, landscape: o.aspect == Some((16, 9)), full_finale: false, hi: None, reverse: false, burst: false, hype: None, extra: 0.0, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: None, digit: t.digit.clone(), script: None, ground: ground_of(o, &gpic, &t, parts::Ui::Shot, avg, false, None)? };
             let scenes = parts::shot::write(&inp, &o.shot_set, movie::open_with_audio(mp4, audio_fn(o, &[], &placed, w, h)))?.1;
             let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
             let txt = iocheck::sidecar(mp4, ".txt");
@@ -3496,7 +3512,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
             say!("→ {mp4}（部品箱の動画・撃ち込む UI。{:.1} 秒）・{txt}（区切りの時刻）", scenes.last().map_or(0.0, |s| s.end));
         } else if o.parts_stream {
             // ストリーム UI（箱なし。数字の図形のほか、楕円・三角形・長方形も。GDR-FIT-016 の追記）
-            let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts: None, pause: 0.0, avalanche: false, landscape: o.aspect == Some((16, 9)), full_finale: false, hi: None, reverse: false, burst: false, hype: None, extra: 0.0, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: None, digit: t.digit.clone(), script: script_lines(o)? };
+            let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts: None, pause: 0.0, avalanche: false, landscape: o.aspect == Some((16, 9)), full_finale: false, hi: None, reverse: false, burst: false, hype: None, extra: 0.0, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: None, digit: t.digit.clone(), script: script_lines(o)?, ground: ground_of(o, &gpic, &t, parts::Ui::Stream, avg, false, None)? };
             let scenes = parts::stream::write(&inp, &o.stream_set, movie::open_with_audio(mp4, audio_fn(o, &[], &placed, w, h)))?.1;
             let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
             let txt = iocheck::sidecar(mp4, ".txt");
@@ -3521,7 +3537,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
                 }
             }
         }
-        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), hype: o.hype.then(|| hype::Hype::from(&o.hype_set)), extra, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) }, digit: t.digit.clone(), script: script_lines(o)? };
+        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), hype: o.hype.then(|| hype::Hype::from(&o.hype_set)), extra, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) }, digit: t.digit.clone(), script: script_lines(o)?, ground: ground_of(o, &gpic, &t, parts::Ui::Box, avg, o.title.is_some() && !o.parts_reverse, o.hype.then(|| hype::Hype::from(&o.hype_set)).filter(|h| h.meter).map(|h| (h.meter_pos, h.meter_h)))? };
         // 印の桁のスロー（GDR-FIT-016 の追記）: 合図の時刻も動画の時刻にずらす
         let mut q = q;
         if let Some(st) = parts::stretch(&inp)? {

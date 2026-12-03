@@ -44,7 +44,7 @@ const BOXES: [(&str, [f64; 3]); 6] = [
     ("ラベンダー", [204.0, 196.0, 228.0]),
 ];
 /// 画面の地の色
-const PAGE: [f64; 3] = [24.0, 26.0, 31.0];
+pub(crate) const PAGE: [f64; 3] = [24.0, 26.0, 31.0];
 /// 箱ごとの、運ぶ長さ（秒）・飛ぶ時間（秒）
 const SPAN: [f64; G] = [7.0, 8.0, 8.0, 8.0, 10.0, 10.0];
 const FLY: [f64; G] = [1.6, 1.3, 1.0, 0.8, 0.7, 0.6];
@@ -519,6 +519,8 @@ pub struct Input<'a> {
     pub digit: Option<std::sync::Arc<crate::digit::Digits>>,
     /// 演出の台本の行（`--parts-script`。None は書かなかった = 既定の台本と近道に任せる。GDR-ANIM-040）
     pub script: Option<Vec<crate::scenario::Line>>,
+    /// 開始時の下地（画像・動画。GDR-FIT-025）。None は今と同じ地
+    pub ground: Option<Ground>,
 }
 
 /// はじけないときの区切りの表の名前（時刻は同じ。GDR-ANIM-022）
@@ -962,6 +964,41 @@ fn layout(iw: usize, ih: usize, landscape: bool, title: bool) -> Layout {
 }
 
 /// 配置。meter はメーターの場所と帯の高さ（top・bottom は帯を取って箱を縮める。overlay は絵の下の端に重ねる。GDR-ANIM-028）
+/// 開始時の下地（GDR-FIT-025）: 画面の大きさの RGB（絵の無い所は、描く場所の中は下地の色・外は今の地の色）と、背景の消え方
+#[derive(Clone, Debug)]
+pub struct Ground {
+    pub px: Vec<f64>,
+    /// 背景が消え始める時刻と長さ（秒。動画の時刻）・3 次のなめらかか
+    pub start: f64,
+    pub fade: f64,
+    pub ease: bool,
+    /// UI の重ねを現す長さ（秒。ストリーム UI・撃ち込む UI）
+    pub ui_in: f64,
+}
+
+impl Ground {
+    /// 写真へ移り始める時刻 end までに消えるように縮めた長さ（縮めたら知らせる）
+    pub fn fade_until(&self, end: f64) -> f64 {
+        let (l, note) = crate::ground::fit_fade(self.start, self.fade, end);
+        if let Some(n) = note {
+            eprintln!("{n}");
+        }
+        l
+    }
+
+    /// 2 枚の絵 a（下地の上）と b（今の地の上）を、背景の濃さ k で混ぜて out に書く
+    pub fn mix(out: &mut [f64], a: &[f64], b: &[f64], k: f64) {
+        for ((o, x), y) in out.iter_mut().zip(a).zip(b) {
+            *o = x * k + y * (1.0 - k);
+        }
+    }
+
+    /// UI の重ねの濃さ（始めの ui_in 秒で 0 から 1。3 次のなめらか）
+    pub fn ui(&self, v: f64) -> f64 {
+        1.0 - crate::ground::weight(v, 0.0, self.ui_in, true)
+    }
+}
+
 /// 部品箱の動画の UI（GDR-FIT-025 の画面の求め方に使う）
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ui {
@@ -1586,11 +1623,16 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     // メーターの列だけ遅らせる区間（meter の型。印のオプションの範囲は全部・台本は時間の効果のある区間。始めの順）
     let mut mark_idx: Vec<BoxZone> = hyp.map_or(Vec::new(), |h| box_zones(&marks, h, true));
     mark_idx.sort_by_key(|z| (z.a, z.e));
-    for f in 0..total {
-        // 逆向きの型は、今の型の時刻を後ろから辿る（終わりは止める。GDR-ANIM-014）
-        // 動画の時刻 → 実際の時刻（スローの間はゆっくり進む）
+    // 動画の時刻 → 実際の時刻（スローの間はゆっくり進む）と、場面の時刻（逆向きの型は今の型の時刻を後ろから辿る。終わりは止める。GDR-ANIM-014）
+    let time_of = |f: usize| -> (f64, f64) {
         let fu = slow_mo.as_ref().map_or(f as f64 / FPS, |s| s.to_real(f as f64 / FPS));
-        let t = if inp.reverse { rv.a - warp(fu, &rv.stops, pause).min(rv.end) } else { warp(fu, &p.stops, pause) };
+        (fu, if inp.reverse { rv.a - warp(fu, &rv.stops, pause).min(rv.end) } else { warp(fu, &p.stops, pause) })
+    };
+    // 開始時の下地（GDR-FIT-025）: 背景は、はじける・写真へ移り始める時刻までに消える
+    let g_len = inp.ground.as_ref().map(|g| g.fade_until((0..total).find(|&f| time_of(f).1 >= p.t_sc).unwrap_or(total) as f64 / FPS));
+    let mut bg = Vec::new();
+    for f in 0..total {
+        let (fu, t) = time_of(f);
         for q in buf.chunks_exact_mut(3) {
             q.copy_from_slice(&PAGE);
         }
@@ -1609,6 +1651,17 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         let ba = ((t - 0.2) / 0.7).clamp(0.0, 1.0);
         let su = ((t - p.t_sc) / SCATTER).clamp(0.0, 1.0);
         rect(&mut buf, dim, clip.0, clip.1, clip.2, clip.3, inp.base, ba);
+        // 開始時の下地（GDR-FIT-025）: 今の地と下地の絵を背景の濃さで混ぜる（図形はその上に重ねる）。描いてはいけない所もこの地に戻す
+        let gk = match (&inp.ground, g_len) {
+            (Some(g), Some(l)) => crate::ground::weight(f as f64 / FPS, g.start, l, g.ease),
+            _ => 0.0,
+        };
+        if let Some(g) = inp.ground.as_ref().filter(|_| gk > 0.0) {
+            for (o, x) in buf.iter_mut().zip(&g.px) {
+                *o = x * gk + *o * (1.0 - gk);
+            }
+            bg.clone_from(&buf);
+        }
         if su > 0.0 && !inp.burst {
             // はじけない: 描き終えた絵と写真を 1 枚ずつとして混ぜる（図形は動かない。時刻は同じ。GDR-ANIM-022）
             for i in 0..n {
@@ -1682,7 +1735,11 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
             for (q, &hh) in hd.iter().enumerate() {
                 if hh && su < 1.0 {
                     let o = ((oy as usize + q / pwi) * sw + ox as usize + q % pwi) * 3;
-                    buf[o..o + 3].copy_from_slice(&PAGE);
+                    if gk > 0.0 {
+                        buf[o..o + 3].copy_from_slice(&bg[o..o + 3]);
+                    } else {
+                        buf[o..o + 3].copy_from_slice(&PAGE);
+                    }
                 }
             }
         }

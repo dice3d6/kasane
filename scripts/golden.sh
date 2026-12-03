@@ -93,6 +93,13 @@ case_ mark_box "$img" a.svg "${c[@]}" "${b[@]}" --parts-hype-meter-digits-mark 2
 case_ mark_box_vals "$img" a.svg "${c[@]}" "${b[@]}" --parts-hype-meter-digits-mark 20-25 --parts-hype-meter-digits-mark-step 0.1 --parts-hype-meter-digits-mark-hold 0.5 --parts-hype-meter-digits-mark-scroll 0.05 --parts-hype-meter-digits-mark-color 00ff00
 case_ mark_box_two "$img" a.svg "${c[@]}" "${b[@]}" --parts-hype-meter-digits-mark 20-25,40-42
 case_ mark_box_meter "$img" a.svg "${c[@]}" "${b[@]}" --parts-hype-meter-digits-mark 20-25,40-42 --parts-hype-meter-digits-mark-slow meter
+# 開始時の下地（GDR-FIT-025）: 色の下地・画像の下地の背景のフェード（3 つの UI・短く書いた組と、既定の 10 秒が縮む組）
+case_ ground_color "$img" a.svg "${c[@]}" -n 40 --ground 102030
+gs=(-n 40 -s 200 --parts p.mp4 --ground "$img")
+case_ ground_stream "$img" a.svg "${gs[@]}" --parts-ui stream --parts-stream-build 2 --parts-stream-hold 0 --parts-stream-fade 0 --parts-stream-end 0 --ground-fade 1 --ground-fade-start 0.5
+case_ ground_stream_default "$img" a.svg "${gs[@]}" --parts-ui stream --parts-stream-build 2 --parts-stream-hold 0 --parts-stream-fade 0 --parts-stream-end 0
+case_ ground_shot "$img" a.svg "${gs[@]}" --parts-ui shot --ground-fade 1 --ground-ui-in 0.5
+case_ ground_box "$img" a.svg "${gs[@]}" --ground-fade 2 --ground-fade-curve linear
 # 読み戻し
 "$k" "$img" "$work/m.svg" --style binary --digit-grid 24 --digit-message かさね > /dev/null 2>&1
 echo "read_back $("$k" --digit-read "$work/m.svg" 2>&1 | shasum -a 256 | cut -d' ' -f1)" >> "$sums"

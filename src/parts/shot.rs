@@ -233,6 +233,10 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
         q.copy_from_slice(&PAGE);
     }
     rect(&mut canvas, dim, clip.0, clip.1, clip.2, clip.3, inp.base, 1.0);
+    // 開始時の下地（GDR-FIT-025）: 消えきるまで、下地の絵の上に重ねた 2 枚目を持つ（図形は両方へ同じに描き、背景の濃さで混ぜる）
+    let g_len = inp.ground.as_ref().map(|g| g.fade_until(pl.photo0));
+    let mut gcanvas: Option<Vec<f64>> = inp.ground.as_ref().map(|g| g.px.clone());
+    let mut under = Vec::new();
     let mut painted = 0usize;
     let mut mov = open(sw, sh, total).map_err(|e| format!("撃ち込む部品: {e}"))?;
     let mut bytes = vec![0u8; sw * sh * 3];
@@ -277,9 +281,22 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
         let t = f as f64 / FPS;
         while painted < n && pl.fire[painted] + pl.fly <= t {
             fill_shape(&mut canvas, dim, &landed(painted), inp.shapes[painted].color, al, Some(clip), 0.0);
+            if let Some(gc) = gcanvas.as_mut() {
+                fill_shape(gc, dim, &landed(painted), inp.shapes[painted].color, al, Some(clip), 0.0);
+            }
             painted += 1;
         }
-        buf.copy_from_slice(&canvas);
+        let gk = match (&inp.ground, g_len) {
+            (Some(g), Some(l)) => crate::ground::weight(t, g.start, l, g.ease),
+            _ => 0.0,
+        };
+        match gcanvas.as_ref() {
+            Some(gc) if gk > 0.0 => super::Ground::mix(&mut buf, gc, &canvas, gk),
+            _ => {
+                buf.copy_from_slice(&canvas);
+                gcanvas = None;
+            }
+        }
         // 写真へ移る
         let su = if s.num("fade") > 0.0 { ((t - pl.photo0) / s.num("fade")).clamp(0.0, 1.0) } else { 0.0 };
         if su > 0.0 {
@@ -292,6 +309,11 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
                     }
                 }
             }
+        }
+        // UI の重ねを始めに現す（GDR-FIT-025）: ここまでの絵を取っておき、重ねた後に濃さで混ぜる
+        let ui = inp.ground.as_ref().map_or(1.0, |g| g.ui(t));
+        if ui < 1.0 {
+            under.clone_from(&buf);
         }
         let k = pl.fire.partition_point(|&a| a <= t);
         // 飛んでいる弾: 銃口から一直線に。小さく出て、着くと部品の大きさ。後ろに筋
@@ -393,6 +415,11 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
                 }
                 let kk = 1.0 + r.pulse * (PI * ft.pulse_speed * e).sin().powi(2);
                 blit_scaled(&mut buf, dim, o, sw, sw as f64 / 2.0, y + hh / 2.0, kk, a);
+            }
+        }
+        if ui < 1.0 {
+            for (o, u) in buf.iter_mut().zip(&under) {
+                *o = *o * ui + u * (1.0 - ui);
             }
         }
         for (o, v) in bytes.iter_mut().zip(&buf) {
