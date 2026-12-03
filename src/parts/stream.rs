@@ -150,7 +150,7 @@ pub fn plan(n: usize, s: &Set, mark: &[(usize, usize)], vis: usize, fin_need: f6
 pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Out, Vec<Scene>), String> {
     // 数字の図形なら字形の列（円周率なら小数点・印の桁も）、ほかの図形なら部品をそのままの色で流す
     let dg = inp.digit.as_deref();
-    let pi = dg.is_some_and(|d| d.pi);
+    let pi = dg.is_some_and(|d| d.order.pi);
     let n = inp.shapes.len();
     let (sw, sh) = if inp.landscape { (H, W) } else { (W, H) };
     let dim = (sw, sh);

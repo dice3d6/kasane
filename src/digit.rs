@@ -2,6 +2,7 @@
 //! 数字の図形のオプションの表（`--digit-*`。GDR-FIT-016）を持つ。引数 `Opt` と知らせの文は知らない（組み立ては `src/cli.rs`）。
 
 use crate::glyph::Glyphs;
+use crate::order::Order;
 use crate::opts::{Set, Spec, Ty};
 
 /// 数字の図形のオプション（表から読む。GDR-FIT-016）
@@ -48,43 +49,26 @@ pub fn defaults() -> Set {
     Set::new(PREFIX, SPECS)
 }
 
-/// 数字の図形の設定（`Target` が持つ。GDR-FIT-016）
+/// 数字の図形の設定（`Target` が持つ。GDR-FIT-016）。字形の表・置いてよい数字・並びの束ね（GDR-DEV-006）
 #[derive(Clone, Debug, PartialEq)]
 pub struct Digits {
     pub glyphs: Glyphs,
-    /// 置く順の数字（空なら数字も探す = free）
-    pub seq: Vec<u8>,
-    /// 円周率の順か（メーターで 3 の後に小数点を書く）
-    pub pi: bool,
     /// 置いてよい数字（小さい順。既定は 0〜9。GDR-FIT-018）
     pub set: Vec<u8>,
-    /// 埋めた文のバイトの数（埋めていなければ 0。並び seq は文のビット。GDR-IO-025）
-    pub msg_bytes: usize,
-    /// 時刻付きの歌詞（--video ではコマの時刻の行を埋める。GDR-IO-025）
-    pub lyrics: Option<crate::bits::Lyrics>,
-    /// 文の順の文の字の数（文の順でなければ 0。GDR-FIT-020）
-    pub text_len: usize,
-    /// 並びを置き終えたら埋める図形の種類（None なら並びを繰り返す。GDR-FIT-021）
-    pub fill: Option<crate::geom::Kinds>,
+    /// 並び（何番目に何を置くか。GDR-DEV-006）
+    pub order: Order,
 }
 
 impl Digits {
     /// `--digit-order` を読む: free・pi・数字の列。n は図形の数（pi の桁の数）
     pub fn new(glyphs: Glyphs, order: &str, n: usize) -> Result<Digits, String> {
-        let seq = match order {
-            "free" => Vec::new(),
-            "pi" => crate::glyph::pi_digits(n.max(1)),
-            "random" => Vec::new(),
-            s if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => s.bytes().map(|b| b - b'0').collect(),
-            s => return Err(format!("--digit-order は free・pi・数字の列（0〜9）です: {s}")),
-        };
-        Ok(Digits { glyphs, seq, pi: order == "pi", set: (0..10).collect(), msg_bytes: 0, lyrics: None, text_len: 0, fill: None })
+        Ok(Digits { glyphs, set: (0..10).collect(), order: Order::new(order, n)? })
     }
 
     /// 置いてよい数字を絞る（GDR-FIT-018）。並びの縛りの字はすべてこの中に、円周率は 10 字全部のときだけ
     pub fn with_set(mut self, set: Vec<u8>) -> Result<Digits, String> {
-        crate::glyph::check_order(if self.pi { "pi" } else { "" }, &set)?;
-        if let Some(d) = self.seq.iter().find(|d| !set.contains(d)) {
+        crate::order::check_order(if self.order.pi { "pi" } else { "" }, &set)?;
+        if let Some(d) = self.order.seq.iter().find(|d| !set.contains(d)) {
             return Err(format!("--digit-order の字 {d} が --digit-set にありません"));
         }
         self.set = set;
@@ -93,23 +77,12 @@ impl Digits {
 
     /// 置く順を乱数で決める（置いてよい字から n 個。seed で決まる）
     pub fn randomize(&mut self, n: usize, seed: u64) {
-        let mut r = crate::fit::Rng::new(seed ^ 0x9E37_79B9_7F4A_7C15);
-        self.seq = (0..n.max(1)).map(|_| self.set[r.n(self.set.len() as u64) as usize]).collect();
+        self.order.randomize(&self.set, n, seed);
     }
 
     /// 乱択の数字（置いてよい数字から。10 字全部なら今までと同じ乱数の使い方）
     pub fn pick(&self, k: usize) -> u8 {
         self.set[k]
-    }
-
-    /// 置いた数 placed の次の縛り: 並びがなければ Free・並びの中なら Glyph・埋める種類があり並びを置き終えたら Kind（GDR-FIT-021）
-    pub fn fixed(&self, placed: usize) -> crate::fit::Fixed {
-        use crate::fit::Fixed;
-        match (self.seq.is_empty(), self.fill) {
-            (true, _) => Fixed::Free,
-            (false, Some(k)) if placed >= self.seq.len() => Fixed::Fill(k),
-            _ => Fixed::Glyph(self.seq[placed % self.seq.len()]),
-        }
     }
 }
 
@@ -125,25 +98,25 @@ mod tests {
         let g = Glyphs::parse_text(&out, "F", 1, "がが", &['が'], &[]).unwrap().glyphs;
         // 文の字を置き終えたら、埋める種類（並びの縛りの後）
         let mut d = Digits::new(g.clone(), "free", 5).unwrap();
-        d.seq = vec![0, 0];
-        assert_eq!(d.fixed(1), crate::fit::Fixed::Glyph(0));
-        assert_eq!(d.fixed(2), crate::fit::Fixed::Glyph(0));
+        d.order.seq = vec![0, 0];
+        assert_eq!(d.order.fixed(1), crate::order::Fixed::Glyph(0));
+        assert_eq!(d.order.fixed(2), crate::order::Fixed::Glyph(0));
         let k = crate::geom::Kinds::parse("ellipse,rect").unwrap();
-        d.fill = Some(k);
-        assert_eq!(d.fixed(2), crate::fit::Fixed::Fill(k));
+        d.order.fill = Some(k);
+        assert_eq!(d.order.fixed(2), crate::order::Fixed::Fill(k));
         // 乱数の並びは種で決まる
         let mut d = Digits::new(g.clone(), "random", 5).unwrap().with_set(vec![0]).unwrap();
         d.randomize(5, 1);
-        assert_eq!(d.seq, vec![0; 5]);
+        assert_eq!(d.order.seq, vec![0; 5]);
         let mut a = Digits::new(Glyphs { chars: ('0'..='9').collect(), ..g.clone() }, "random", 50).unwrap();
         a.set = vec![0, 1];
         let mut b = a.clone();
         a.randomize(50, 7);
         b.randomize(50, 7);
-        assert_eq!(a.seq, b.seq);
+        assert_eq!(a.order.seq, b.order.seq);
         b.randomize(50, 8);
-        assert_ne!(a.seq, b.seq);
-        assert!(a.seq.contains(&0) && a.seq.contains(&1));
+        assert_ne!(a.order.seq, b.order.seq);
+        assert!(a.order.seq.contains(&0) && a.order.seq.contains(&1));
     }
 
     #[test]

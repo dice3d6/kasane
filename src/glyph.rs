@@ -5,19 +5,6 @@
 
 use std::fmt::Write;
 
-/// `--digit-order` と `--digit-set` の照らし: 円周率は 10 字全部のときだけ・数字の列の字はすべて使う数字の中
-pub fn check_order(order: &str, set: &[u8]) -> Result<(), String> {
-    if order == "pi" && set.len() < 10 {
-        return Err("--digit-order pi は --digit-set が 10 字全部のときだけ使えます".into());
-    }
-    if order != "pi"
-        && let Some(d) = order.bytes().map(|b| b.wrapping_sub(b'0')).find(|d| !set.contains(d))
-    {
-        return Err(format!("--digit-order の字 {d} が --digit-set にありません"));
-    }
-    Ok(())
-}
-
 /// 置く字か（空白・改行・制御文字でない字。文の順・文の源で数える字。GDR-DEV-006）
 pub fn is_text_char(c: char) -> bool {
     !c.is_whitespace() && !c.is_control()
@@ -543,95 +530,9 @@ pub fn spans(edges: &[(f64, f64, f64, f64)], yc: f64, xs: &mut Vec<(f64, i32)>, 
     }
 }
 
-/// 円周率の最初の n 桁（3, 1, 4, 1, 5, …。小数点なし）。Machin の式 π = 16·atan(1/5) − 4·atan(1/239) を 10^9 進の固定小数で求める
-pub fn pi_digits(n: usize) -> Vec<u8> {
-    const B: u64 = 1_000_000_000;
-    let limbs = n / 9 + 4; // 保護の桁（27 桁ほど）
-    // a[0] が整数の部分、a[1..] が小数の 9 桁ずつ
-    fn div(a: &mut [u64], d: u64, from: usize) {
-        let mut r = 0u64;
-        for v in a[from..].iter_mut() {
-            let cur = r * B + *v;
-            *v = cur / d;
-            r = cur % d;
-        }
-    }
-    fn add(a: &mut [u64], b: &[u64], sub: bool) {
-        let mut c = 0i64;
-        for i in (0..a.len()).rev() {
-            let mut v = a[i] as i64 + if sub { -(b[i] as i64) } else { b[i] as i64 } + c;
-            c = 0;
-            if v < 0 {
-                v += B as i64;
-                c = -1;
-            } else if v >= B as i64 {
-                v -= B as i64;
-                c = 1;
-            }
-            a[i] = v as u64;
-        }
-    }
-    let atan_inv = |x: u64| {
-        let mut sum = vec![0u64; limbs];
-        let mut term = vec![0u64; limbs];
-        term[0] = 1;
-        div(&mut term, x, 0);
-        let mut t = vec![0u64; limbs];
-        let mut k = 0u64;
-        let mut lead = 0;
-        loop {
-            while lead < limbs && term[lead] == 0 {
-                lead += 1;
-            }
-            if lead == limbs {
-                break;
-            }
-            t[..lead].fill(0);
-            t[lead..].copy_from_slice(&term[lead..]);
-            div(&mut t, 2 * k + 1, lead);
-            add(&mut sum, &t, k % 2 == 1);
-            div(&mut term, x * x, lead);
-            k += 1;
-        }
-        sum
-    };
-    let (a5, a239) = (atan_inv(5), atan_inv(239));
-    let mul = |a: &[u64], m: u64| {
-        let mut out = vec![0u64; limbs];
-        let mut c = 0u64;
-        for i in (0..limbs).rev() {
-            let v = a[i] * m + c;
-            out[i] = v % B;
-            c = v / B;
-        }
-        out[0] += c * B;
-        out
-    };
-    let mut pi = mul(&a5, 16);
-    add(&mut pi, &mul(&a239, 4), true);
-    let mut s = pi[0].to_string();
-    for v in &pi[1..] {
-        write!(s, "{v:09}").unwrap();
-    }
-    s.bytes().take(n).map(|b| b - b'0').collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn pi_matches_known_digits() {
-        let known = "3141592653589793238462643383279502884197169399375105820974944592307816406286208998628034825342117067";
-        let d: String = pi_digits(100).iter().map(|v| (b'0' + v) as char).collect();
-        assert_eq!(d, known);
-        // 長く求めても頭は変わらない（保護の桁が足りている）
-        let long = pi_digits(5000);
-        assert_eq!(long.len(), 5000);
-        assert_eq!(&long[..100], &pi_digits(100)[..]);
-        // 小数 762 桁目からの「999999」（ファインマン・ポイント）
-        assert_eq!(&long[762..768], &[9, 9, 9, 9, 9, 9]);
-    }
 
     fn square_ring() -> String {
         // 10 字とも「外の四角と、逆向きの内の四角（穴）」。曲線を 1 つ含める

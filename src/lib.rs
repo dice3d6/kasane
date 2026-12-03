@@ -24,6 +24,7 @@ mod mask;
 mod morph;
 mod movie;
 mod opts;
+mod order;
 mod palette;
 mod parts;
 mod platform;

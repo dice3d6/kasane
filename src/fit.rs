@@ -6,6 +6,7 @@
 
 pub use crate::geom::{Ellipse, Geom, Kind, Kinds};
 use crate::geom::{centroid, min_height};
+use crate::order::Fixed;
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -28,14 +29,6 @@ pub fn mix(mut z: u64) -> u64 {
 pub fn seed_for(seed: u64, n: u64, s: u64) -> u64 {
     let v = mix(mix(mix(seed) ^ n) ^ s);
     if v == 0 { 1 } else { v }
-}
-
-/// 1 ラウンドに探す図形の縛り（GDR-FIT-016・GDR-FIT-021）: なし・この字（並びの縛り）・この種類（文の順を置き終えて図形で埋める）
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Fixed {
-    Free,
-    Glyph(u8),
-    Fill(Kinds),
 }
 
 /// xorshift64。外部の crate を使わないための小さな乱数
@@ -675,7 +668,7 @@ impl Target {
             Geom::Rect(e) => Some(Geom::Rect(step(e, r))),
             Geom::Digit { e, d } => {
                 // 位置・大きさ・向き（楕円と同じ）と、並びの縛りがないときだけ数字を替える（GDR-FIT-016）
-                let free = self.digit.as_ref().is_some_and(|g| g.seq.is_empty());
+                let free = self.digit.as_ref().is_some_and(|g| g.order.seq.is_empty());
                 let (mut x, mut y, mut s, mut a, mut d) = (e.x, e.y, e.ry, e.a, d);
                 match r.n(if free { 4 } else { 3 }) {
                     0 => {
@@ -804,7 +797,7 @@ impl Target {
         // 文の順を置き終えたら、埋める種類で今までどおりの数を探す（GDR-FIT-021）
         let mut n0 = 1;
         while n0 <= plan.shapes {
-            let fixed = self.digit.as_ref().map_or(Fixed::Free, |g| g.fixed(st.placed));
+            let fixed = self.digit.as_ref().map_or(Fixed::Free, |g| g.order.fixed(st.placed));
             let m = if matches!(fixed, Fixed::Glyph(_)) { 1 } else { plan.batch.max(1) };
             let len = m.min(plan.shapes - n0 + 1);
             let ns: Vec<usize> = (n0..n0 + len).collect();
@@ -1609,7 +1602,7 @@ mod tests {
             t.params.kinds = Kinds::parse("digit").unwrap();
             t.params.digit_min = 2.0;
             let mut d = (*odd_digits("314")).clone();
-            d.fill = Some(Kinds::parse("rect,triangle").unwrap());
+            d.order.fill = Some(Kinds::parse("rect,triangle").unwrap());
             t.digit = Some(std::sync::Arc::new(d));
             let mut out = Vec::new();
             let mut cur = vec![128.0; 48 * 32 * 3];

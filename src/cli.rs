@@ -1,7 +1,7 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
 
 use crate::effect::Fx as _;
-use crate::{anim, audio, bmp, camera, dgrid, digit, effect, finale, fit, glyph, grain, hype, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, synth, textsrc};
+use crate::{anim, audio, bmp, camera, dgrid, digit, effect, finale, fit, glyph, order, grain, hype, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, synth, textsrc};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -974,7 +974,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         if !chars_on {
             let set = digit::parse_set(o.digit_set.str("set"))?;
             if ord != "free" && ord != "random" {
-                glyph::check_order(ord, &set)?;
+                order::check_order(ord, &set)?;
             }
         }
         digit_grid_check(&o)?;
@@ -2021,20 +2021,20 @@ fn run(o: &Opt) -> Result<(), String> {
                 say!("文の順の文 {len} 字を {:.1} 回くり返して置きます", n as f64 / len as f64);
             } else {
                 let k = fill_kinds(fill)?;
-                dg.fill = Some(k);
+                dg.order.fill = Some(k);
                 say!("文の順の文 {len} 字を置いた後、残りの {} 枚は {} で補います", n - len, k.label());
             }
-            dg.text_len = len;
-            dg.seq = seq;
+            dg.order.text_len = len;
+            dg.order.seq = seq;
         }
         if let Some(l) = lyrics {
-            dg.msg_bytes = l.all().len();
-            dg.lyrics = Some(l);
+            dg.order.msg_bytes = l.all().len();
+            dg.order.lyrics = Some(l);
         }
         if let Some(t) = &text {
-            dg.msg_bytes = t.len();
-            if dg.seq.len() > n {
-                say!("埋める文が入りきりません（{} バイト中 {} バイト。区切りを含めて {} 個のビットに {} 個の図形）", t.len(), (n / 8).min(t.len()), dg.seq.len(), n);
+            dg.order.msg_bytes = t.len();
+            if dg.order.seq.len() > n {
+                say!("埋める文が入りきりません（{} バイト中 {} バイト。区切りを含めて {} 個のビットに {} 個の図形）", t.len(), (n / 8).min(t.len()), dg.order.seq.len(), n);
             }
         }
         Some(std::sync::Arc::new(dg))
@@ -2043,15 +2043,15 @@ fn run(o: &Opt) -> Result<(), String> {
     };
     // 並びの縛りがあれば 1 ラウンドに 1 枚。図形で補うときは、文の字の間だけ 1 枚ずつ（GDR-FIT-021）
     let batch = match digit.as_deref() {
-        Some(d) if !d.seq.is_empty() && d.fill.is_some() => {
+        Some(d) if !d.order.seq.is_empty() && d.order.fill.is_some() => {
             if batch > 1 {
                 say!("文の順の字の間は 1 ラウンドに 1 枚ずつ、補う図形は {batch} 枚ずつ探します");
             }
             batch
         }
-        Some(d) if !d.seq.is_empty() => {
+        Some(d) if !d.order.seq.is_empty() => {
             if batch > 1 {
-                let ord = if d.text_len > 0 { "text（文の順）".to_string() } else { order_label(o.digit_set.str("order")) };
+                let ord = if d.order.text_len > 0 { "text（文の順）".to_string() } else { order_label(o.digit_set.str("order")) };
                 say!("--digit-order {ord} なので、1 ラウンドに 1 枚だけ探します（--batch 1）");
             }
             1
@@ -2096,7 +2096,7 @@ fn run(o: &Opt) -> Result<(), String> {
         let ly = Layer { n: scale(ly.n), ..ly.clone() };
         let d = draw(&cm, &work, &ly, started)?;
         let label = if d.name.is_empty() { String::new() } else { format!("層 {}: ", d.name) };
-        let mix = if cm.digit.as_ref().is_some_and(|d| d.fill.is_some()) {
+        let mix = if cm.digit.as_ref().is_some_and(|d| d.order.fill.is_some()) {
             format!("。字 {}・楕円 {}・三角形 {}・長方形 {}", d.by_kind[3], d.by_kind[0], d.by_kind[1], d.by_kind[2])
         } else if ly.kinds.only().is_some() {
             String::new()
@@ -2400,7 +2400,7 @@ impl GridVideo {
         let full = ds.num("grid") as usize;
         // いちばん細かい格子で字の大きさを確かめる（粗い段は字が大きい）
         let lay = grid_layout(cm, dg, w, h, full)?;
-        if let Some(l) = &dg.lyrics {
+        if let Some(l) = &dg.order.lyrics {
             let over = l.lines.iter().filter(|x| x.1.as_ref().is_some_and(|s| crate::bits::bits(s).len() > lay.len())).count();
             if over > 0 {
                 say!("歌詞の {over} 行は、いちばん細かい数字の格子（{} マス）にも入りきりません", lay.len());
@@ -2437,9 +2437,9 @@ impl GridVideo {
         let lay = grid_layout(cm, &self.dg, t.w, t.h, cols)?;
         let cur: Vec<f64> = (0..t.w * t.h * 3).map(|i| avg[i % 3]).collect();
         // 歌詞はその時刻の行（文なしは 0 の画面）・並びの縛り・埋めた文
-        let seq: Option<Vec<u8>> = match &self.dg.lyrics {
+        let seq: Option<Vec<u8>> = match &self.dg.order.lyrics {
             Some(l) => Some(l.at(at + self.offset).map_or(vec![0], crate::bits::bits)),
-            None => (!self.dg.seq.is_empty()).then(|| self.dg.seq.clone()),
+            None => (!self.dg.order.seq.is_empty()).then(|| self.dg.order.seq.clone()),
         };
         let (mut ds, v) = dgrid::choose(t, &cur, &lay, &self.order, seq.as_deref(), self.pick, self.rank, avg, cm.o.threads);
         self.changed = if seq.is_none() && cols == self.cols && self.prev.len() == ds.len() {
@@ -2818,7 +2818,7 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         let ds = &o.digit_set;
         let lay = grid_layout(cm, dg, w, h, gcols)?;
         let order = dgrid::by_ink(&dg.set, |d| dg.glyphs.ink(d as usize));
-        let seq = (!dg.seq.is_empty()).then_some(dg.seq.as_slice());
+        let seq = (!dg.order.seq.is_empty()).then_some(dg.order.seq.as_slice());
         let (digits, _) = dgrid::choose(&t, &cur, &lay, &order, seq, grid_pick(ds, dg, false), ds.str("grid-norm") == "rank", avg, o.threads);
         // 文字の格子は空白のマスに図形を作らないので、置いた字の数で確かめる（GDR-FIT-019）
         if o.parts.is_some() && !dg.glyphs.cell && lay.len() > parts::MAX_SHAPES {
@@ -3623,15 +3623,15 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
                     Some(dg) if dg.glyphs.cell && ds.num("grid") > 0.0 => write!(m, " digit-font={} digit-min={} digit-curve={} digit-chars={}", ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), glyph::chars_label(&dg.glyphs.chars)).unwrap(),
                     // 文字の図形・文の順（GDR-FIT-020）: 使う数字は書かない。文の順は文そのものは書かず字の数だけ
                     Some(dg) if dg.glyphs.cell => {
-                        let ord = if dg.text_len > 0 { "text" } else { ds.str("order") };
+                        let ord = if dg.order.text_len > 0 { "text" } else { ds.str("order") };
                         write!(m, " digit-order={ord} digit-font={} digit-min={} digit-curve={} digit-tilt={} digit-chars={}", ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), ds.num("tilt"), glyph::chars_label(&dg.glyphs.chars)).unwrap();
-                        if dg.text_len > 0 {
+                        if dg.order.text_len > 0 {
                             let fill = match ds.str("order-fill") {
                                 "repeat" => "repeat".to_string(),
                                 "kaomoji" => format!("kaomoji digit-order-fill-kaomoji-whole={} digit-order-fill-kaomoji={}", ds.num("order-fill-kaomoji-whole").round(), if ds.str("order-fill-kaomoji").is_empty() { "builtin" } else { "custom" }),
                                 f => fill_kinds(f).map(|k| k.label()).unwrap_or_default(),
                             };
-                            write!(m, " digit-order-text={}chars digit-order-fill={fill}", dg.text_len).unwrap();
+                            write!(m, " digit-order-text={}chars digit-order-fill={fill}", dg.order.text_len).unwrap();
                             if ds.is_given("order-file") {
                                 write!(m, " digit-order-file-as={}", ds.str("order-file-as")).unwrap();
                             }
@@ -3644,9 +3644,9 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
                 }
                 // 埋めた文は書かない（絵の字だけに文がある。GDR-IO-025）
                 if let Some(dg) = &cm.digit
-                    && dg.msg_bytes > 0
+                    && dg.order.msg_bytes > 0
                 {
-                    write!(m, " digit-message={}bytes", dg.msg_bytes).unwrap();
+                    write!(m, " digit-message={}bytes", dg.order.msg_bytes).unwrap();
                 }
             }
             if let Some(st) = o.style {
