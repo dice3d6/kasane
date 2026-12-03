@@ -32,6 +32,7 @@ mod platform;
 mod prep;
 mod quiz;
 mod scenario;
+mod silhouette;
 mod synth;
 mod textsrc;
 
