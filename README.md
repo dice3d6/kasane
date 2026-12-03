@@ -139,6 +139,7 @@ kasane in.jpg out.svg --shape triangle
 | `colorpencil` | 色鉛筆（白い紙に色の線を重ねる） | 白い紙に寄せて元の色を残し、細長い線を薄く重ねる・3500 枚 | 4 秒 | 0.28MB |
 | `pixelart` | ピクセルアート（升目にそろった四角の色・ドット絵） | 長い辺を 64 升に分け、升目にそろえた長方形・16 色・不透明・3000 枚 | 3 秒 | 0.13MB |
 | `binary` | 0/1 の画面（黒地に 0 と 1 が整然と並び、色で絵が浮かぶ） | 数字の格子 96 列・0 と 1（Menlo-Bold）・誤差拡散のディザ・不透明・評価 960 | 0.1 秒 | 0.39MB |
+| `aa` | 線の AA（字の線で輪郭をなぞる。`--digit-text` でテキストにも） | 線画にし、文字の格子 60 列・全角の空白と `／＼｜＿ー（）ノ丶ヽ〉〈⌒`（HiraginoSans-W3）から合う字・白と墨・評価 1200 | 0.2 秒 | 0.14MB |
 | `neon` | ネオン（暗い地に光る色の線） | 写真から線を取り出し、暗い地に明るい色の線とにじみ・3000 枚 | 6 秒 | 0.23MB |
 
 - スタイルは既定を決めるだけで、`--shape`・`-n`・`-a`・`--colors`・`--palette`・`-s`・`--batch`・`--pow` を指定するとそれが勝ちます。`-q` の倍率は図形の数にかかります。`--layers` とは一緒に使えません
@@ -187,7 +188,7 @@ kasane in.mp4 out.svg --video out.mp4 --style sketch                            
 - **区間と大きさ:** `--video-start 秒`・`--video-len 秒`（既定は終わりまで。600 秒まで）。評価の大きさの既定は長い辺 480（`-s` で変えられる）、書き出す画面の長い辺は `--video-size`（既定 1280。図形から描き直すのでぼけません）。図形の数の既定は 12000（`-n`・作風の数があればそちら）
 - **音:** 使う区間の動画の音を入れます（`--video-audio off` で入れない。`--video-volume`・`--video-audio-fade-in`・`fade-out`）
 - **時間:** 34 秒・720×1280 の動画が、既定で 2 分ほど（10 スレッド）
-- **使える設定:** 図形の種類・`--alpha`・`-n`・`-q`・`-s`・`-k`・`--batch`・`--pow`・`--seed`・`--palette`（決まった色の組）。作風は lowpoly・mosaic・abstract・brush・placeholder・sketch・pencil・pointillism・watercolor・mono・sepia・blueprint・chalk・popart・colorpencil・neon（下ごしらえはコマごと。GDR-ANIM-038）と binary（数字の格子。GDR-FIT-018）。poster・woodcut・icon・comic は `--palette` で色を決めれば使えます。`--colors`・pixelart・stainedglass・`--no-paper`・`--layers`・`--region`・`--aspect`・ほかの動画の出口とは一緒に使えません。SVG は最後のコマの図形です
+- **使える設定:** 図形の種類・`--alpha`・`-n`・`-q`・`-s`・`-k`・`--batch`・`--pow`・`--seed`・`--palette`（決まった色の組）。作風は lowpoly・mosaic・abstract・brush・placeholder・sketch・pencil・pointillism・watercolor・mono・sepia・blueprint・chalk・popart・colorpencil・neon（下ごしらえはコマごと。GDR-ANIM-038）と binary（数字の格子。GDR-FIT-018）・aa（文字の格子。GDR-FIT-019）。poster・woodcut・icon・comic は `--palette` で色を決めれば使えます。`--colors`・pixelart・stainedglass・`--no-paper`・`--layers`・`--region`・`--aspect`・ほかの動画の出口とは一緒に使えません。SVG は最後のコマの図形です
 - **地の色:** パレットがあって下地のない作風（popart・`--palette`）は、地の色をコマの平均にいちばん近いパレットの色にし、前のコマの色を保ちます（`--video-ground-hold`。既定 0.2。0 でコマごと・1 で最初のコマの色のまま）
 
 ## クイズ
@@ -437,6 +438,28 @@ kasane in.jpg out.svg --shape digit --digit-grid 64 --digit-order pi -a 1 -s 120
 - 並びの縛り（`--digit-order`）・埋める文（下）があれば、マスの順（上の行から、行の中は左から右へ）にその字を置き、色だけを合わせます
 - `-n`・`-k`・`--batch`・`--pow`・`--seed`・`--digit-tilt`・`--movie`・`--quiz`・`-e`・`--region`・`--holes` とは一緒に使えません。`--video` とは使えます（粒度で列を 2 で割っていき、格子が段ごとに 2 倍ずつ細かくなる）
 - 部品箱の動画（`--parts`）とも使えます（GDR-ANIM-039）。ストリーム UI（`--parts-ui stream`）・撃ち込む UI では、0/1 の列が流れ、マスの順（上の行から）に 1 字ずつはまって画面が印字のように埋まります。文を埋めると、流れる列が文のビットになります。箱 UI は今の箱の決まり（面積で箱に分ける）です。マスは 6000 までなので列を指定します（例 `--style binary --digit-grid 48 --parts out.mp4 --parts-ui stream`。超えると、その絵で入るいちばん大きい列を出します）。透明のある絵では、透明なマスの字も部品として飛びます
+
+#### 文字の格子・線の AA（`--digit-chars`・`--style aa`・`--digit-text`）
+
+数字の格子に、数字の代わりに好きな字を置けます（GDR-FIT-019）。字はフォントの字の枠の中の位置のまま置くので、`＿` は下・`ー` は真ん中・`⌒` は上に並びます。`--style aa` は、絵を線画にしてから、線の字の中からマスの線に合う字を選ぶ「線の AA」の組です。`--digit-text` で、格子をそのまま行ごとのテキストに書き出せます（GDR-IO-026）。
+
+```
+kasane in.png out.svg --style aa --digit-text out.txt
+kasane in.png out.svg --style aa --digit-chars "　／＼｜＿ー（）ノ丶ヽ〉〈⌒くし" --digit-grid 80
+kasane in.jpg out.svg --style binary --digit-text bits.txt      # 0 と 1 のテキスト
+```
+
+| オプション | 範囲 | 既定 | 意味 |
+|---|---|---|---|
+| `--digit-chars` | 1〜64 字 | 空（使わない） | 数字の代わりに置く字。半角・全角の空白は「何も置かない」候補（線の AA では入れる） |
+| `--digit-text` | ファイル | 空（書かない） | 格子の字を行ごとのテキストに書く（UTF-8・LF。空白の字と、色が地と同じ見えない字は空白。字が全角なら全角の空白） |
+
+- 線の AA は、輪郭のはっきりした絵（イラスト・画面・ロゴ）に向きます。細かい模様の多い写真では線が散らばります
+- 字は送り幅がすべて同じであること（等幅のフォントか、全角の字だけ）。違うと誤りになります。`--digit-font` で字のフォントを変えられます
+- `--digit-grid` が要ります。`--digit-order`・`--digit-set`・文を埋める（`--digit-message`）とは一緒に使えません。選び方の `auto` は `delta`（合う字）で、`--video` では前の字と新しい字の残りの差で字を保ちます（`--digit-grid-hold`）
+- 何も置かないマスは図形を作りません。部品箱の動画（`--parts`）は置いた字の数で 6000 までを確かめます。部品箱のメーターに字は並べません
+- テキストは等幅のフォントで見ると絵と同じ行と列に並びます（縦横の比は表示する側の行の高さで変わります）。`--video` とは一緒に使えません
+- `kasane --digit-read` は文字の格子の SVG を読みません
 
 #### 文・歌詞を 0/1 に埋める（`--digit-message`・`--digit-read`）
 
