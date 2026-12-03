@@ -1351,15 +1351,53 @@ fn usage() -> String {
 /// 引数（コマンドの名前を除く）で kasane を走らせる。戻り値は終了コード（0 成功・1 失敗・2 使い方の誤り）と、
 /// 標準エラーに出す文（なければ空）。CLI とアプリの入口（`kasane_run`）が共に使う（GDR-DEV-003）
 pub fn run_args(args: impl Iterator<Item = String>) -> (i32, String) {
-    let o = match parse_args(args) {
+    // オプションのファイル（GDR-CLI-006）: 書いた場所に語を差し込む（コマンドに書いたのと同じ扱い）
+    let (args, files) = match expand_args(args) {
+        Ok(v) => v,
+        Err(e) => return (2, format!("{e}\n\n{}", usage())),
+    };
+    let o = match parse_args(args.into_iter()) {
         Ok(o) => o,
         Err(e) if e.is_empty() => return (0, usage()),
+        Err(e) if !files.is_empty() => return (2, format!("{e}（--args で読んだ {} の中身を含みます）\n\n{}", files.join("・"), usage())),
         Err(e) => return (2, format!("{e}\n\n{}", usage())),
     };
     match run(&o) {
         Ok(()) => (0, String::new()),
         Err(e) => (1, e),
     }
+}
+
+/// オプションのファイル `--args ファイル`（GDR-CLI-006）を、書いた場所に語の並びとして差し込む。語の切り方は台本と同じ
+/// （`opts::split_lines`）。引用符で囲んでいない語の頭の `~/` は HOME から開く（シェルを通らないため）。ファイルの中の `--args` は誤り。
+/// 返すのは引数の列と、読んだファイルの名前
+fn expand_args(args: impl Iterator<Item = String>) -> Result<(Vec<String>, Vec<String>), String> {
+    let (mut out, mut files) = (Vec::new(), Vec::new());
+    let mut it = args;
+    while let Some(a) = it.next() {
+        if a != "--args" {
+            out.push(a);
+            continue;
+        }
+        let path = it.next().ok_or("--args に値がありません")?;
+        let b = std::fs::read(&path).map_err(|e| format!("--args {path}: {e}"))?;
+        let t = String::from_utf8(b).map_err(|_| format!("--args {path} は UTF-8 として読めません"))?;
+        for (no, words) in opts::split_lines(&t).map_err(|e| format!("--args {path} の {e}"))? {
+            for w in words {
+                if w.text == "--args" {
+                    return Err(format!("--args {path} の {no} 行目: ファイルの中の --args は使えません（入れ子にしない）"));
+                }
+                if !w.quoted && let Some(rest) = w.text.strip_prefix("~/") {
+                    let home = std::env::var("HOME").map_err(|_| format!("--args {path} の {no} 行目: ~/ を開く HOME がありません"))?;
+                    out.push(format!("{}/{rest}", home.trim_end_matches('/')));
+                } else {
+                    out.push(w.text);
+                }
+            }
+        }
+        files.push(path);
+    }
+    Ok((out, files))
 }
 
 /// CLI の入口（src/main.rs から呼ぶ）
@@ -4165,6 +4203,23 @@ mod tests {
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-stream-build 30").unwrap_err().contains("--parts-ui stream"));
         // 演出の台本（GDR-ANIM-040）
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui stream --parts-script pi-feynman --parts-script none").is_ok());
+        // オプションのファイル（GDR-CLI-006）
+        let f = std::env::temp_dir().join(format!("kasane_args_{}.txt", std::process::id()));
+        std::fs::write(&f, "\u{feff}# e の見本\n--shape digit   # 数字\n-n 600\n--parts-stream-mark-color \"#ff3b30\" #ffffff は語の頭の # なのでコメント\n--title \"何の絵？ ~/x\" ~/out.mp4 \"~/q\"\n").unwrap();
+        let fp = f.to_str().unwrap().to_string();
+        let (v, files) = expand_args(["a.png".to_string(), "--args".into(), fp.clone(), "b.svg".into()].into_iter()).unwrap();
+        let home = std::env::var("HOME").unwrap();
+        assert_eq!(v, ["a.png", "--shape", "digit", "-n", "600", "--parts-stream-mark-color", "#ff3b30", "--title", "何の絵？ ~/x", &format!("{home}/out.mp4"), "~/q", "b.svg"]);
+        assert_eq!(files, [fp.clone()]);
+        std::fs::write(&f, "--args x.txt\n").unwrap();
+        assert!(expand_args(["--args".to_string(), fp.clone()].into_iter()).unwrap_err().contains("入れ子"));
+        std::fs::write(&f, "--title \"x\n").unwrap();
+        assert!(expand_args(["--args".to_string(), fp.clone()].into_iter()).unwrap_err().contains("1 行目"));
+        // コマンドと同じ扱い: 同じ表のオプションを 2 回書けば誤り
+        std::fs::write(&f, "--shape digit --digit-font HiraginoSans-W8\n").unwrap();
+        let (code, msg) = run_args(["a.png".to_string(), "b.svg".into(), "--args".into(), fp.clone(), "--digit-font".into(), "X".into()].into_iter());
+        assert!(code == 2 && msg.contains("2 回") && msg.contains("--args で読んだ"), "{msg}");
+        std::fs::remove_file(&f).unwrap();
         assert!(args("a b.svg -n 2000 --parts-script pi-feynman").unwrap_err().contains("--parts と一緒"));
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui shot --parts-script pi-feynman").unwrap_err().contains("撃ち込む UI"));
         assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-script ./ない台本.txt").unwrap_err().contains("pi-feynman"));

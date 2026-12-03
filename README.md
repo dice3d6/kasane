@@ -95,6 +95,28 @@ kasane in.jpg out.svg --shape triangle
 | `--grow N` | 穴を広げる幅（元の絵の画素）。埋める色を輪郭の線から取らないため | 3 |
 | `--layers FILE` | 層の設定ファイル。層を順に描き、1 つの SVG と層ごとの SVG を書く | なし |
 | `--preview FILE` | 層を重ねて動かして見る HTML を書く（`--layers` と一緒に使う） | なし |
+| `--args FILE` | オプションのファイル。書いた語をその場所に差し込む（下） | なし |
+
+**オプションのファイル（`--args`。GDR-CLI-006）:** 長いコマンドをファイルに書いて `kasane --args e.args` のように使えます。何回でも書け、コマンドに直に書いたオプションと混ぜられます。
+
+```text
+# e.args（語の頭の # から行末はコメント。1 行に 1 つのオプションを勧めます）
+examples/in_00.jpg
+out.svg
+--shape digit
+-n 2500
+--digit-order-file e.txt
+--digit-order-file-as digits
+--parts out.mp4
+--parts-ui stream
+--parts-stream-mark-color "#ff3b30"   # # から始まる値は引用符で囲む（囲まないとコメント）
+--parts-finale-text "当ててみて！"
+```
+
+- 語の切り方は演出の台本と同じです（空白で区切る・`"…"` で囲めば空白も字・中の逃がしは `\"` と `\\`・頭の BOM は読み飛ばす）。引用符は行をまたぎません
+- コマンドに書いたのと同じ扱いです。同じオプションを 2 回書けば誤りになるので、ファイルの値をコマンドで上書きはできません（ファイルを直します）
+- ファイルの中の相対パスは、そのファイルからではなく今の作業の場所から（コマンドを書き写したものなので）。引用符で囲んでいない語の頭の `~/` は `HOME` から開きます（`"~/…"` は開かない。アプリでは `HOME` がサンドボックスの中です）
+- ファイルの中の `--args` は誤り（入れ子にしない）。`--digit-read` はオプションのファイルには書けません。JSON・YAML は読みません
 
 ## 精度の段階
 
@@ -562,6 +584,8 @@ kasane mv.mp4 out.svg --video out.mp4 --style binary --digit-message-file lyrics
 - `curve.sh`: 枚数と画質のグラフ・途中の絵
 - `cutout.py`: 主役の範囲の白黒の絵を作る
 - `styles.py`: 全作風を描いて名前付きの一覧の 1 枚にする
+- `digits.sh`: 無理数などの桁（pi・e・phi・sqrt2・ln2）を数字だけの src のファイルにする（`--digit-order-file-as digits` で渡す）
+- `golden.sh`: 振る舞いを変えない整理の前後比べ（開発）
 
 ## 向くもの・向かないもの
 
