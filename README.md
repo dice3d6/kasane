@@ -402,7 +402,7 @@ kasane in.png out.svg --shape digit --digit-order pi --digit-tilt 30 -a 1 -n 250
 
 | オプション | 範囲 | 既定 | 意味 |
 |---|---|---|---|
-| `--digit-order` | `free`・`pi`・数字の列 | `free` | 置く順の数字の縛り（`free` は数字も探す。数字の列はそれを繰り返す。`free` 以外は 1 ラウンドに 1 枚だけ探すので遅くなる） |
+| `--digit-order` | `free`・`pi`・`random`・数字の列 | `free` | 置く順の数字の縛り（`free` は数字も探す。`random` は置いてよい字から乱数で並びを作る（`--seed` で決まる）。数字の列はそれを繰り返す。`free` 以外は 1 ラウンドに 1 枚だけ探すので遅くなる） |
 | `--digit-font` | PostScript 名 | `HiraginoSans-W8` | 字形を取るフォント |
 | `--digit-min` | 0.5〜100 | 4 | 字の高さの半分の下限（評価の画素）。上げると数字が読みやすい |
 | `--digit-curve` | 1〜32 | 6 | 字の曲線を折れ線に分ける数 |
@@ -413,6 +413,27 @@ kasane in.png out.svg --shape digit --digit-order pi --digit-tilt 30 -a 1 -n 250
 - 部品箱の動画（`--parts`）でも数字の形で飛びます。メーター（`--parts-hype`）は割合と数の文字の代わりに、着いた数だけ数字を右から詰めて並べ、あふれたら左から消えます（`--digit-order pi` なら 3.14159…。`--parts-hype-meter-digits off` で今までの文字）。ファインマン・ポイント（小数 762〜767 桁の 999999）は赤で、そこだけ動画全体をスローにして 1 桁ずつ出し、1 秒止め、左の端で切れるまでゆっくり流します（`--parts-hype-meter-digits-mark`・`-mark-color`・`-mark-step`・`-mark-hold`・`-mark-scroll`。`--parts-hype-meter-digits-mark-slow meter` なら動画は遅くせずメーターの列だけ遅らせ、後で `--parts-hype-meter-digits-catch` の速さで追いつく）
 - 箱を使わないストリーム UI（`--parts-ui stream`）では、数字の列が右から流れ、左の端で数字の図形に変わってはまります（部品箱の動画の節）
 - `--layers`・`--morph`・`--effect`・縁の線や格子の作風（`stainedglass`・`pixelart`）とは一緒に使えません
+
+#### 好きな字・文で描く（文字の図形・`--digit-order-text`）
+
+数字の代わりに好きな字を、円周率と同じく探して重ねられます（文字の図形。GDR-FIT-020）。`--digit-chars` で字の組を決め、`--digit-order random` で乱数の順に置きます。`--digit-order-text`・`--digit-order-file` では、文（応援メッセージ・歌詞など）の字の順に置き、使い切ったら頭から繰り返します（文の順。字の組は文から取ります）。
+
+```
+kasane in.png out.svg --shape digit --digit-chars "ニサ京エカ水日月空鳥心東森" --digit-order random -n 1500 --parts out.mp4 --parts-ui stream --parts-stream-look part
+kasane in.png out.svg --shape digit --digit-order-text "がんばれ！いつも応援してるよ。" -n 1500 --parts out.mp4 --parts-ui stream --parts-stream-look part
+kasane in.png out.svg --shape digit --digit-order-file lyrics.lrc -n 3000 --digit-tilt 30 --digit-min 8
+```
+
+| オプション | 範囲 | 既定 | 意味 |
+|---|---|---|---|
+| `--digit-order-text` | 文 | 空（使わない） | この文の字の順に置く。空白・改行は飛ばす |
+| `--digit-order-file` | ファイル | 空（使わない） | 文の順の文のファイル（UTF-8）。時刻付きの歌詞（LRC）なら、時刻の印のない行を読まず、行を時刻の順に並べ、行の中の時刻（`<分:秒.xx>`）を外す |
+
+- 字は字の枠の位置のまま置きます（ストリーム UI の帯で文として読めます）。全角と半角が混ざっていてもかまいません
+- フォントにない字（絵文字など）・輪郭のない字は飛ばし、種類と数を知らせます。文の字は 255 種まで、`--digit-chars` は 64 字までです
+- 字は探して大きさが決まるので、頭の字は画面いっぱいの大きさで、向きも自由です。読ませたいときは `--digit-tilt 30`・`--digit-min` を上げます。ストリーム UI の帯の字は `--parts-stream-look part` で置くときの色と向きのまま流れます
+- 文の順は `--digit-order`・`--digit-set`・`--digit-chars`・`--digit-grid`・文を埋める（`--digit-message`）と、`random`・文の順は `--video` とは一緒に使えません。`random` は格子では使えません。部品箱のメーターに字は並べません
+- SVG には文そのものは書かず、字の数だけを書きます（作り直すには文のファイルが要ります）
 
 #### 数字の格子・0/1 の画面（`--digit-grid`・`--style binary`）
 
@@ -451,12 +472,12 @@ kasane in.jpg out.svg --style binary --digit-text bits.txt      # 0 と 1 のテ
 
 | オプション | 範囲 | 既定 | 意味 |
 |---|---|---|---|
-| `--digit-chars` | 1〜64 字 | 空（使わない） | 数字の代わりに置く字。半角・全角の空白は「何も置かない」候補（線の AA では入れる） |
+| `--digit-chars` | 1〜64 字 | 空（使わない） | 数字の代わりに置く字。格子では半角・全角の空白は「何も置かない」候補（線の AA では入れる）。格子なしなら文字の図形（上の節） |
 | `--digit-text` | ファイル | 空（書かない） | 格子の字を行ごとのテキストに書く（UTF-8・LF。空白の字と、色が地と同じ見えない字は空白。字が全角なら全角の空白） |
 
 - 線の AA は、輪郭のはっきりした絵（イラスト・画面・ロゴ）に向きます。細かい模様の多い写真では線が散らばります
-- 字は送り幅がすべて同じであること（等幅のフォントか、全角の字だけ）。違うと誤りになります。`--digit-font` で字のフォントを変えられます
-- `--digit-grid` が要ります。`--digit-order`・`--digit-set`・文を埋める（`--digit-message`）とは一緒に使えません。選び方の `auto` は `delta`（合う字）で、`--video` では前の字と新しい字の残りの差で字を保ちます（`--digit-grid-hold`）
+- 格子では、字は送り幅がすべて同じであること（等幅のフォントか、全角の字だけ）。違うと誤りになります。`--digit-font` で字のフォントを変えられます
+- 格子では `--digit-order`・`--digit-set`・文を埋める（`--digit-message`）とは一緒に使えません。選び方の `auto` は `delta`（合う字）で、`--video` では前の字と新しい字の残りの差で字を保ちます（`--digit-grid-hold`）
 - 何も置かないマスは図形を作りません。部品箱の動画（`--parts`）は置いた字の数で 6000 までを確かめます。部品箱のメーターに字は並べません
 - テキストは等幅のフォントで見ると絵と同じ行と列に並びます（縦横の比は表示する側の行の高さで変わります）。`--video` では最後のコマの格子を書きます（GDR-IO-027。例 `kasane in.mp4 out.svg --video out.mp4 --style aa --digit-text out.txt`。最後のコマの粒度が 0 なら空のテキスト）
 - `kasane --digit-read` は文字の格子の SVG を読みません
