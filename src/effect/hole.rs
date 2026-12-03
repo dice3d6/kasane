@@ -36,7 +36,22 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "glow", ty: Ty::Num(0.0, 3.0, 0.8), help: "輪のまわりのにじみの広さ（穴の半径に対する割合。0 でなし）" },
     Spec { name: "ring-color", ty: Ty::Color("8f7bff"), help: "縁の光の輪と腕の色" },
     Spec { name: "color", ty: Ty::Color("000000"), help: "穴の色" },
+    Spec { name: "trail", ty: Ty::Choice(&["none", "spiral", "golden"], "none"), help: "穴のまわりの軌跡（spiral 黄金螺旋の線・golden 黄金長方形の正方形の区切り付き。GDR-ANIM-042）" },
+    Spec { name: "trail-size", ty: Ty::Num(2.0, 40.0, 9.0), help: "外の長方形の横（穴の半径に対する倍率）" },
+    Spec { name: "trail-squares", ty: Ty::Num(2.0, 20.0, 10.0), help: "正方形の数（整数）" },
+    Spec { name: "trail-in", ty: Ty::Num(0.0, 10.0, 1.5), help: "軌跡が描かれる長さ（秒。0 で穴が開くと同時に全部）" },
+    Spec { name: "trail-rotate", ty: Ty::Choice(&["on", "off"], "on"), help: "軌跡が穴と一緒に回るか" },
+    Spec { name: "trail-flip", ty: Ty::Choice(&["on", "off"], "off"), help: "巻く向きを逆にする（off は穴の回る向きと逆に巻く・on は同じ向き）" },
+    Spec { name: "trail-angle", ty: Ty::Num(-360.0, 360.0, 0.0), help: "軌跡の図の向き（度。反時計回り）" },
+    Spec { name: "trail-color", ty: Ty::Color("e8e0ff"), help: "軌跡の線の色" },
+    Spec { name: "trail-width", ty: Ty::Num(0.005, 0.3, 0.06), help: "軌跡の線の太さ（穴の半径に対する割合。1 画素より細くしない）" },
+    Spec { name: "trail-alpha", ty: Ty::Num(0.0, 1.0, 0.9), help: "螺旋の線の不透明さ" },
+    Spec { name: "trail-grid", ty: Ty::Num(0.0, 1.0, 0.6), help: "枠と区切りの線の不透明さ（螺旋に対する割合。golden のときだけ）" },
+    Spec { name: "trail-shadow", ty: Ty::Num(0.0, 1.0, 0.7), help: "溝の影の濃さ（右下に 1 画素。0 でなし）" },
 ];
+
+/// 軌跡の値の名前（trail が none のまま付けたら誤り）
+const TRAIL_KEYS: [&str; 12] = ["trail-size", "trail-squares", "trail-in", "trail-rotate", "trail-flip", "trail-angle", "trail-color", "trail-width", "trail-alpha", "trail-grid", "trail-shadow", "trail"];
 
 /// 既定の値の表
 pub fn defaults() -> Set {
@@ -71,6 +86,25 @@ pub struct Params {
     pub glow: f64,
     pub ring_color: [f64; 3],
     pub color: [f64; 3],
+    pub trail: Trail,
+}
+
+/// 軌跡の値（GDR-ANIM-042）
+#[derive(Clone, Debug)]
+pub struct Trail {
+    /// none・spiral・golden
+    pub kind: String,
+    pub size: f64,
+    pub squares: f64,
+    pub t_in: f64,
+    pub rotate: bool,
+    pub flip: bool,
+    pub angle: f64,
+    pub color: [f64; 3],
+    pub width: f64,
+    pub alpha: f64,
+    pub grid: f64,
+    pub shadow: f64,
 }
 
 impl Params {
@@ -97,7 +131,29 @@ impl Params {
             glow: s.num("glow"),
             ring_color: s.color("ring-color"),
             color: s.color("color"),
+            trail: Trail {
+                kind: s.str("trail").to_string(),
+                size: s.num("trail-size"),
+                squares: s.num("trail-squares"),
+                t_in: s.num("trail-in"),
+                rotate: s.str("trail-rotate") == "on",
+                flip: s.str("trail-flip") == "on",
+                angle: s.num("trail-angle"),
+                color: s.color("trail-color"),
+                width: s.num("trail-width"),
+                alpha: s.num("trail-alpha"),
+                grid: s.num("trail-grid"),
+                shadow: s.num("trail-shadow"),
+            },
         }
+    }
+
+    /// 軌跡の値を、trail が none のまま付けたか（付けた名前）
+    pub fn trail_without(s: &Set) -> Option<String> {
+        if s.str("trail") != "none" {
+            return None;
+        }
+        TRAIL_KEYS[..11].iter().find(|k| s.is_given(k)).map(|k| format!("{PREFIX}{k}"))
     }
 
     /// 吸い込まれ始めの幅（秒）。0.5 より短ければ誤り
@@ -109,6 +165,12 @@ impl Params {
     pub fn check(&self, len: f64) -> Result<(), String> {
         if self.arms.fract() != 0.0 {
             return Err(format!("--effect-hole-arms は 0〜8 の整数です: {}", self.arms));
+        }
+        if self.trail.squares.fract() != 0.0 {
+            return Err(format!("--effect-hole-trail-squares は 2〜20 の整数です: {}", self.trail.squares));
+        }
+        if self.trail.kind != "none" && self.trail.t_in > len - MORPH - self.close - self.hold {
+            return Err(format!("--effect-hole-trail-in {} 秒が長すぎます（長さ {len} 秒 − 2 − close {} − hold {} 以下に）", self.trail.t_in, self.close, self.hold));
         }
         if self.span(len) < 0.5 {
             let need = len - self.span(len) + 0.5;
@@ -143,6 +205,90 @@ pub struct BlackHole<'a> {
     spin: Vec<f64>,
     total: f64,
     reverse: bool,
+    /// 軌跡の形（目を原点にした単位の座標。外の長方形の横が φ）
+    shape: Option<Golden>,
+}
+
+/// 黄金螺旋と黄金長方形の区切り（GDR-ANIM-042）
+#[derive(Clone, Debug)]
+pub struct Golden {
+    /// 螺旋の折れ線（外の端から内へ）と、各点までの弧の長さ
+    pub spiral: Vec<(f64, f64)>,
+    pub len: Vec<f64>,
+    /// 外の長方形の枠と区切りの線
+    pub grid: Vec<((f64, f64), (f64, f64))>,
+}
+
+/// 黄金の比
+pub const PHI: f64 = 1.618_033_988_749_895;
+
+impl Golden {
+    /// 横 φ・縦 1 の長方形から、正方形を 左 → 上 → 右 → 下 の順に n 枚切り取り、各正方形に 4 分の 1 円の弧を描く。
+    /// 40 回切って残る長方形の中心（目）を原点にする。mirror で上下を返す（左 → 下 → 右 → 上）
+    pub fn new(n: usize, mirror: bool) -> Golden {
+        let (mut x, mut y, mut w, mut h) = (0.0f64, 0.0f64, PHI, 1.0f64);
+        let mut spiral: Vec<(f64, f64)> = Vec::new();
+        let mut grid = vec![((0.0, 0.0), (PHI, 0.0)), ((PHI, 0.0), (PHI, 1.0)), ((PHI, 1.0), (0.0, 1.0)), ((0.0, 1.0), (0.0, 0.0))];
+        let mut eye = (0.0, 0.0);
+        for k in 0..40 {
+            let (c, a, b, line, next) = match k % 4 {
+                0 => {
+                    let s = h;
+                    ((x + s, y + s), (x, y + s), (x + s, y), ((x + s, y), (x + s, y + h)), (x + s, y, w - s, h))
+                }
+                1 => {
+                    let s = w;
+                    ((x, y + s), (x, y), (x + s, y + s), ((x, y + s), (x + w, y + s)), (x, y + s, w, h - s))
+                }
+                2 => {
+                    let s = h;
+                    ((x + w - s, y), (x + w, y), (x + w - s, y + s), ((x + w - s, y), (x + w - s, y + h)), (x, y, w - s, h))
+                }
+                _ => {
+                    let s = w;
+                    ((x + s, y + h - s), (x + s, y + h), (x, y + h - s), ((x, y + h - s), (x + w, y + h - s)), (x, y, w, h - s))
+                }
+            };
+            if k < n {
+                let r = (a.0 - c.0).hypot(a.1 - c.1);
+                let a0 = (a.1 - c.1).atan2(a.0 - c.0);
+                let mut d = (b.1 - c.1).atan2(b.0 - c.0) - a0;
+                while d > std::f64::consts::PI {
+                    d -= TAU;
+                }
+                while d < -std::f64::consts::PI {
+                    d += TAU;
+                }
+                for j in (if spiral.is_empty() { 0 } else { 1 })..=24 {
+                    let th = a0 + d * j as f64 / 24.0;
+                    spiral.push((c.0 + r * th.cos(), c.1 + r * th.sin()));
+                }
+                if k + 1 < n {
+                    grid.push(line);
+                }
+            }
+            (x, y, w, h) = next;
+            eye = (x + w / 2.0, y + h / 2.0);
+        }
+        let m = if mirror { -1.0 } else { 1.0 };
+        let mv = |p: (f64, f64)| (p.0 - eye.0, m * (p.1 - eye.1));
+        let spiral: Vec<(f64, f64)> = spiral.into_iter().map(mv).collect();
+        let grid = grid.into_iter().map(|(a, b)| (mv(a), mv(b))).collect();
+        let mut len = vec![0.0];
+        for i in 1..spiral.len() {
+            let (a, b) = (spiral[i - 1], spiral[i]);
+            len.push(len[i - 1] + (b.0 - a.0).hypot(b.1 - a.1));
+        }
+        Golden { spiral, len, grid }
+    }
+}
+
+/// 線分 a–b からの距離
+fn seg_dist(px: f64, py: f64, a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 > 0.0 { (((px - a.0) * dx + (py - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    (px - a.0 - t * dx).hypot(py - a.1 - t * dy)
 }
 
 impl<'a> BlackHole<'a> {
@@ -177,7 +323,9 @@ impl<'a> BlackHole<'a> {
         let start = q.iter().map(|q| s0 + span * q.powf(1.0 / p.accel)).collect();
         let spin = (0..n).map(|i| Rng(o.seed, i as u64, 137).r(-2.0, 2.0)).collect();
         let r0 = p.radius * t0.w.min(t0.h) as f64;
-        BlackHole { alpha: t.params.alpha, t, shapes, photo, canvas, full, scr, p, g, r0, start, spin, total, reverse: name == "blackhole-build" }
+        // 既定は穴の回る向きと逆に巻く（spin ≥ 0 の反時計回りなら、外から内へ時計回り = 返さない）
+        let shape = (p.trail.kind != "none").then(|| Golden::new(p.trail.squares as usize, (p.spin < 0.0) != p.trail.flip));
+        BlackHole { alpha: t.params.alpha, t, shapes, photo, canvas, full, scr, p, g, r0, start, spin, total, reverse: name == "blackhole-build", shape }
     }
 
     /// 流れの時刻 tt の穴の半径
@@ -247,6 +395,96 @@ impl<'a> BlackHole<'a> {
         cur
     }
 
+    /// 軌跡を画面に描く（GDR-ANIM-042）。線は画素ごとに覆いの最大をとって 1 回で混ぜ、影は右下に 1 画素
+    fn trail(&self, buf: &mut [u8], tt: f64) {
+        let Some(gd) = &self.shape else { return };
+        let tr = &self.p.trail;
+        let k = self.radius(tt) / self.r0;
+        if k <= 0.0 {
+            return;
+        }
+        let frac = if tr.t_in <= 0.0 { 1.0 } else { ((tt - MORPH) / tr.t_in).clamp(0.0, 1.0) };
+        let (fw, fh) = (self.scr.fw, self.scr.fh);
+        let (cx, cy) = (self.g.0 + self.scr.ox as f64, self.g.1 + self.scr.oy as f64);
+        // 単位の座標 → 画面: φ を r0 × size に。角度は反時計回りが正（画面は y が下向きなので符号を返す）
+        let sc = self.r0 * tr.size / PHI;
+        let th = -(tr.angle.to_radians() + if tr.rotate { self.p.spin * TAU * tt } else { 0.0 });
+        let (si, co) = th.sin_cos();
+        let to = |p: (f64, f64)| (cx + sc * (p.0 * co - p.1 * si), cy + sc * (p.0 * si + p.1 * co));
+        // 描く線分（線分と不透明さ）
+        let mut segs: Vec<((f64, f64), (f64, f64), f64)> = Vec::new();
+        let total = gd.len.last().copied().unwrap_or(0.0);
+        let upto = total * frac;
+        let a_sp = tr.alpha * k;
+        for i in 1..gd.spiral.len() {
+            if gd.len[i - 1] >= upto {
+                break;
+            }
+            let (a, mut b) = (gd.spiral[i - 1], gd.spiral[i]);
+            if gd.len[i] > upto {
+                let f = (upto - gd.len[i - 1]) / (gd.len[i] - gd.len[i - 1]);
+                b = (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f);
+            }
+            segs.push((to(a), to(b), a_sp));
+        }
+        if tr.kind == "golden" {
+            let a_gr = tr.alpha * tr.grid * k * frac;
+            for &(a, b) in &gd.grid {
+                segs.push((to(a), to(b), a_gr));
+            }
+        }
+        if segs.is_empty() {
+            return;
+        }
+        let hw = (tr.width * self.r0).max(1.0) / 2.0;
+        // 覆い（不透明さ込み）の最大
+        let mut cov = vec![0.0f32; fw * fh];
+        let (mut bx0, mut by0, mut bx1, mut by1) = (fw, fh, 0usize, 0usize);
+        for &(a, b, al) in &segs {
+            let pad = hw + 2.0;
+            let x0 = (a.0.min(b.0) - pad).floor().max(0.0) as usize;
+            let y0 = (a.1.min(b.1) - pad).floor().max(0.0) as usize;
+            let x1 = ((a.0.max(b.0) + pad).ceil().max(0.0) as usize).min(fw.saturating_sub(1));
+            let y1 = ((a.1.max(b.1) + pad).ceil().max(0.0) as usize).min(fh.saturating_sub(1));
+            if x0 > x1 || y0 > y1 {
+                continue;
+            }
+            (bx0, by0, bx1, by1) = (bx0.min(x0), by0.min(y0), bx1.max(x1), by1.max(y1));
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let d = seg_dist(x as f64 + 0.5, y as f64 + 0.5, a, b);
+                    let c = ((hw + 0.5 - d).clamp(0.0, 1.0) * al) as f32;
+                    let v = &mut cov[y * fw + x];
+                    if c > *v {
+                        *v = c;
+                    }
+                }
+            }
+        }
+        if bx0 > bx1 {
+            return;
+        }
+        // 影（右下に 1 画素）→ 線
+        if tr.shadow > 0.0 {
+            for y in (by0 + 1)..=(by1 + 1).min(fh - 1) {
+                for x in (bx0 + 1)..=(bx1 + 1).min(fw - 1) {
+                    let c = cov[(y - 1) * fw + x - 1] as f64 * tr.shadow;
+                    if c > 0.0 {
+                        draw::blend(buf, (y * fw + x) * 3, [0.0; 3], c);
+                    }
+                }
+            }
+        }
+        for y in by0..=by1 {
+            for x in bx0..=bx1 {
+                let c = cov[y * fw + x] as f64;
+                if c > 0.0 {
+                    draw::blend(buf, (y * fw + x) * 3, tr.color, c);
+                }
+            }
+        }
+    }
+
     /// 穴を画面に描く（回る腕・縁の光の輪・にじみ）
     fn hole(&self, buf: &mut [u8], tt: f64) {
         let r = self.radius(tt);
@@ -305,6 +543,7 @@ impl Fx for BlackHole<'_> {
         let tt = if self.reverse { self.total - t } else { t };
         let img = self.scr.render(&self.picture(tt));
         buf.copy_from_slice(&img);
+        self.trail(buf, tt);
         self.hole(buf, tt);
     }
     fn note(&self) -> String {
@@ -377,6 +616,56 @@ mod tests {
     }
 
     #[test]
+    fn golden_trail() {
+        // 区切りの線の片方の端は弧の端（正方形の角）に乗る（もう片方は弧の中心）・目は原点・外の長方形は横 φ
+        let g = Golden::new(10, false);
+        assert_eq!(g.spiral.len(), 10 * 24 + 1);
+        let close = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) < 1e-9;
+        for &(a, b) in &g.grid[4..] {
+            assert!(g.spiral.iter().any(|&p| close(p, a)) != g.spiral.iter().any(|&p| close(p, b)));
+        }
+        let xs: Vec<f64> = g.grid[..4].iter().map(|l| l.0 .0).collect();
+        let w = xs.iter().cloned().fold(f64::MIN, f64::max) - xs.iter().cloned().fold(f64::MAX, f64::min);
+        assert!((w - PHI).abs() < 1e-9);
+        // 目は外の長方形の中（横 72.4% の所）・螺旋は内へ近づく
+        let left = g.grid[0].0 .0;
+        assert!(((0.0 - left) / PHI - 0.7236).abs() < 1e-3);
+        let (a, b) = (g.spiral[0], *g.spiral.last().unwrap());
+        assert!(b.0.hypot(b.1) < 0.02 * a.0.hypot(a.1));
+        // 上下を返すと y の符号が逆
+        let m = Golden::new(10, true);
+        assert!(g.spiral.iter().zip(&m.spiral).all(|(p, q)| (p.0 - q.0).abs() < 1e-12 && (p.1 + q.1).abs() < 1e-12));
+        // 描く: none は軌跡なし・golden は穴の外の線の所が変わる・spin の符号で巻く向きが替わる
+        let (w, h) = (120, 80);
+        let t = Target { w, h, px: vec![0.0; w * h * 3], mask: vec![true; w * h], params: FitParams::default(), palette: Vec::new(), digit: None };
+        let shapes: Vec<Shape> = vec![sh(10.0, 10.0, 3.0, PINK)];
+        let photo = vec![100.0; w * h * 3];
+        let (scr, _, _) = place(w, h, None);
+        let o = Opts { len: 12.0, ..Opts::default() };
+        let mk = |kv: &[(&str, &str)]| {
+            let mut s = defaults();
+            for (k, v) in kv {
+                s.force(k, v).unwrap();
+            }
+            let p = Params::from(&s);
+            p.check(12.0).unwrap();
+            BlackHole::new("blackhole-away", &t, &shapes, &photo, [100.0; 3], scr, (60.0, 40.0), &o, p)
+        };
+        let draw = |b: &BlackHole, tt: f64| {
+            let mut buf = vec![0u8; scr.fw * scr.fh * 3];
+            b.draw(&mut buf, tt);
+            buf
+        };
+        let none = mk(&[]);
+        assert!(none.shape.is_none());
+        let gold = mk(&[("trail", "golden")]);
+        assert!(draw(&gold, 6.0) != draw(&none, 6.0));
+        assert!(draw(&gold, 1.5) == draw(&none, 1.5));
+        assert!(mk(&[("trail", "spiral"), ("spin", "-0.1")]).shape.unwrap().spiral[3].1 * gold.shape.as_ref().unwrap().spiral[3].1 < 0.0);
+        assert!(mk(&[("trail", "spiral"), ("trail-flip", "on")]).shape.unwrap().spiral[3].1 * gold.shape.as_ref().unwrap().spiral[3].1 < 0.0);
+    }
+
+    #[test]
     fn length_check() {
         let p = Params::from(&defaults());
         assert!(p.check(10.0).is_ok());
@@ -385,5 +674,16 @@ mod tests {
         assert!(Params::from(&s).check(10.0).is_err() && Params::from(&s).check(15.0).is_ok());
         s.force("arms", "2.5").unwrap();
         assert!(Params::from(&s).check(30.0).is_err());
+        // 軌跡: none のまま値を付けたら誤り・正方形は整数・描かれる長さは長さの内
+        let mut s = defaults();
+        s.force("trail-size", "5").unwrap();
+        assert!(Params::trail_without(&s).as_deref() == Some("--effect-hole-trail-size"));
+        s.force("trail", "golden").unwrap();
+        assert!(Params::trail_without(&s).is_none());
+        s.force("trail-squares", "3.5").unwrap();
+        assert!(Params::from(&s).check(15.0).is_err());
+        s.force("trail-squares", "4").unwrap();
+        s.force("trail-in", "10").unwrap();
+        assert!(Params::from(&s).check(12.0).is_err() && Params::from(&s).check(15.0).is_ok());
     }
 }

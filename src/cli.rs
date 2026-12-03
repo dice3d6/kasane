@@ -1040,6 +1040,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             return Err(format!("{k} は --effect-type blackhole-away・blackhole-build と一緒に使います"));
         }
         if name.starts_with("blackhole") {
+            if let Some(k) = effect::HoleParams::trail_without(&o.hole_set) {
+                return Err(format!("{k} は --effect-hole-trail spiral・golden と一緒に使います"));
+            }
             effect::HoleParams::from(&o.hole_set).check(effect::Opts { len: o.effect_len.unwrap_or(15.0), ..effect::Opts::default() }.frames().1)?;
         }
         if o.effect_ats.len() > 1 && !name.starts_with("wildfire") {
@@ -5080,6 +5083,8 @@ mod tests {
         assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-build --effect-len 10 --effect-hole-fade 8").is_err());
         assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type blackhole-away").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-away --effect-hole-color 112233 --effect-hole-order far").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-away --effect-hole-trail golden --effect-hole-trail-angle 30").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-away --effect-hole-trail-angle 30").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type tornado --effect-at 30,40").is_ok());
         assert!(args("a b.svg --effect e.mp4 --effect-type sakura --effect-at 30,40").unwrap_err().contains("--effect-at"));
         assert!(args("a b.svg --effect e.mp4 --effect-type tornado-build --effect-at 30").is_err());
