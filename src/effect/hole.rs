@@ -39,7 +39,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "move", ty: Ty::Num(0.5, 10.0, 2.5), help: "穴が動く長さ（秒。blackhole-move のときだけ。GDR-ANIM-043）" },
     Spec { name: "move-spin", ty: Ty::Choice(&["reverse", "same"], "reverse"), help: "blackhole-move で組み上げる間の回る向き（reverse 逆・same 同じ）" },
     Spec { name: "flow", ty: Ty::Choice(&["overlap", "sequential"], "overlap"), help: "blackhole-move の流れ（overlap 穴が動きながら吸い込み、吸い込みと組み上げが重なる・sequential 吸い込む → 動く → 組み上げる。GDR-ANIM-044）" },
-    Spec { name: "lag", ty: Ty::NumOr(1.0, 60.0, "(T − 2 × (2 + open)) ÷ 3 と 2 × fade の大きい方"), help: "overlap で、図形が吸い込まれ始めてから元の場所に戻り終わるまで（秒。短いほど重なりが長い）" },
+    Spec { name: "lag", ty: Ty::NumOr(1.0, 60.0, "(T − 2 × (2 + open)) ÷ 3（2 枚の絵では × 0.6）と 2 × fade の大きい方"), help: "overlap で、図形が吸い込まれ始めてから元の場所に戻り終わるまで（秒。短いほど重なりが長い）" },
     Spec { name: "path", ty: Ty::Choice(&["snake", "straight"], "snake"), help: "blackhole-move の穴の動く道筋（snake 蛇のようにうねる・straight まっすぐ）" },
     Spec { name: "snake-amp", ty: Ty::Num(0.0, 0.5, 0.12), help: "うねりの幅（絵の短い辺に対する割合）" },
     Spec { name: "snake-waves", ty: Ty::Num(0.5, 6.0, 1.5), help: "うねりの波の数" },
@@ -110,6 +110,8 @@ pub struct Params {
     pub lag: f64,
     /// 2 枚の絵の 1 枚目の窓の割合（付けなければ NaN。GDR-ANIM-046）
     pub suck: f64,
+    /// 組み上がる 2 枚目があるか（`to` が空でない。lag の既定が変わる）
+    pub two: bool,
     pub snake: bool,
     pub snake_amp: f64,
     pub snake_waves: f64,
@@ -166,6 +168,7 @@ impl Params {
             overlap: s.str("flow") == "overlap",
             lag: s.num("lag"),
             suck: s.num("suck"),
+            two: !s.str("to").trim().is_empty(),
             snake: s.str("path") == "snake",
             snake_amp: s.num("snake-amp"),
             snake_waves: s.num("snake-waves"),
@@ -213,7 +216,9 @@ impl Params {
     pub fn overlap_times(&self, total: f64) -> (f64, f64, f64) {
         let s0 = MORPH + self.open;
         let e1 = total - s0;
-        let lag = if self.lag.is_nan() { ((e1 - s0) / 3.0).max(2.0 * self.fade) } else { self.lag };
+        // 既定: 1 枚の絵は窓の 3 分の 1、2 枚の絵は 0.6（2 枚目を遅く出す。ユーザーの「lag11がいいかも」。T 24 で 10.8 秒）
+        let k = if self.two { 0.6 } else { 1.0 / 3.0 };
+        let lag = if self.lag.is_nan() { ((e1 - s0) * k).max(2.0 * self.fade) } else { self.lag };
         (s0, e1, lag)
     }
 
@@ -229,7 +234,14 @@ impl Params {
                 return Err(format!("--effect-hole-trail-in {} 秒が長すぎます（長さ {len} 秒 ÷ 2 − 2 以下に）", self.trail.t_in));
             }
             if e1 - lag - s0 < 0.5 {
-                let need = if self.lag.is_nan() { 2.0 * s0 + 2.0 * self.fade + 0.5 } else { 2.0 * s0 + lag + 0.5 };
+                let need = if !self.lag.is_nan() {
+                    2.0 * s0 + lag + 0.5
+                } else if self.two {
+                    // (L − 0.6 L) ≥ 0.5 と 0.6 L ≥ 2 × fade（L = T − 2 × S0）
+                    2.0 * s0 + (0.5 / 0.4f64).max(2.0 * self.fade / 0.6)
+                } else {
+                    2.0 * s0 + 2.0 * self.fade + 0.5
+                };
                 return Err(format!(
                     "黒い穴の吸い込む時間が足りません（長さ {len} − 2 × (2 + open {}) − lag {lag:.1} が 0.5 秒より短い）。--effect-len を {:.1} 秒以上にするか、--effect-hole-lag・open を短く",
                     self.open, need.ceil()
@@ -1362,6 +1374,12 @@ mod tests {
         assert!(Params::from(&s).check(10.0).is_err() && Params::from(&s).check(15.0).is_ok());
         s.force("arms", "2.5").unwrap();
         assert!(Params::from(&s).check(30.0).is_err());
+        // 2 枚の絵の lag の既定は窓の 0.6（T 24 で 10.8 秒）
+        let mut s2 = defaults();
+        s2.force("to", "b.png").unwrap();
+        let p2 = Params::from(&s2);
+        assert!((p2.overlap_times(24.0).2 - 10.8).abs() < 1e-9 && (p.overlap_times(24.0).2 - 6.0).abs() < 1e-9);
+        assert!(p2.check_move(24.0).is_ok() && p2.check_suck(24.0).is_ok());
         // 軌跡: none のまま値を付けたら誤り・正方形は整数・描かれる長さは長さの内
         let mut s = defaults();
         s.force("trail-size", "5").unwrap();
