@@ -23,6 +23,8 @@ pub enum Rule {
     List,
     /// 置いてよい字から乱数で（`--digit-order random`。GDR-FIT-020）
     Random,
+    /// 埋めた文のビット（GDR-IO-025）: 文のバイトの数と、時刻付きの歌詞（--video ではコマの時刻の行を埋め、並びには入れない）
+    Bits { bytes: usize, lyrics: Option<crate::bits::Lyrics> },
 }
 
 /// メーター・流れる列の数字の書き方（GDR-FIT-016）
@@ -45,10 +47,6 @@ pub struct Order {
     pub seq: Vec<u8>,
     /// 図形の数（円周率の桁の数・格子ならマスの数）
     pub n: usize,
-    /// 埋めた文のバイトの数（埋めていなければ 0。並び seq は文のビット。GDR-IO-025）
-    pub msg_bytes: usize,
-    /// 時刻付きの歌詞（--video ではコマの時刻の行を埋める。GDR-IO-025）
-    pub lyrics: Option<crate::bits::Lyrics>,
     /// 文の順の文の字の数（文の順でなければ 0。GDR-FIT-020）
     pub text_len: usize,
     /// 並びを置き終えたら埋める図形の種類（None なら並びを繰り返す。GDR-FIT-021）
@@ -65,12 +63,28 @@ impl Order {
             s if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => (Rule::List, s.bytes().map(|b| b - b'0').collect()),
             s => return Err(format!("--digit-order は free・pi・数字の列（0〜9）です: {s}")),
         };
-        Ok(Order { rule, seq, n, msg_bytes: 0, lyrics: None, text_len: 0, fill: None })
+        Ok(Order { rule, seq, n, text_len: 0, fill: None })
     }
 
     /// 自由か（並びの縛りがなく、字も探す）
     pub fn is_free(&self) -> bool {
         self.seq.is_empty()
+    }
+
+    /// 時刻付きの歌詞（埋めた文が歌詞で、--video でコマごとに引くとき）
+    pub fn lyrics(&self) -> Option<&crate::bits::Lyrics> {
+        match &self.rule {
+            Rule::Bits { lyrics, .. } => lyrics.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// metadata の埋めた文の鍵（文そのものは書かずバイトの数だけ。0 バイトなら書かない）
+    pub fn meta_message(&self) -> Option<String> {
+        match self.rule {
+            Rule::Bits { bytes, .. } if bytes > 0 => Some(format!(" digit-message={bytes}bytes")),
+            _ => None,
+        }
     }
 
     /// メーター・流れる列の数字の書き方（円周率は「3.」と小数の桁の番号・ファインマン・ポイント）

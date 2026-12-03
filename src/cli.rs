@@ -2181,7 +2181,7 @@ impl GridVideo {
         let full = ds.num("grid") as usize;
         // いちばん細かい格子で字の大きさを確かめる（粗い段は字が大きい）
         let lay = grid_layout(cm, dg, w, h, full)?;
-        if let Some(l) = &dg.order.lyrics {
+        if let Some(l) = dg.order.lyrics() {
             let over = l.lines.iter().filter(|x| x.1.as_ref().is_some_and(|s| crate::bits::bits(s).len() > lay.len())).count();
             if over > 0 {
                 say!("歌詞の {over} 行は、いちばん細かい数字の格子（{} マス）にも入りきりません", lay.len());
@@ -2218,7 +2218,7 @@ impl GridVideo {
         let lay = grid_layout(cm, &self.dg, t.w, t.h, cols)?;
         let cur: Vec<f64> = (0..t.w * t.h * 3).map(|i| avg[i % 3]).collect();
         // 歌詞はその時刻の行（文なしは 0 の画面）・並びの縛り・埋めた文
-        let seq: Option<Vec<u8>> = match &self.dg.order.lyrics {
+        let seq: Option<Vec<u8>> = match self.dg.order.lyrics() {
             Some(l) => Some(l.at(at + self.offset).map_or(vec![0], crate::bits::bits)),
             None => (!self.dg.order.is_free()).then(|| self.dg.order.seq.clone()),
         };
@@ -2500,11 +2500,10 @@ fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std::sync::Arc
             dg.order.seq = seq;
         }
         if let Some(l) = lyrics {
-            dg.order.msg_bytes = l.all().len();
-            dg.order.lyrics = Some(l);
+            dg.order.rule = order::Rule::Bits { bytes: l.all().len(), lyrics: Some(l) };
         }
         if let Some(t) = &text {
-            dg.order.msg_bytes = t.len();
+            dg.order.rule = order::Rule::Bits { bytes: t.len(), lyrics: None };
             if dg.order.seq.len() > n {
                 say!("埋める文が入りきりません（{} バイト中 {} バイト。区切りを含めて {} 個のビットに {} 個の図形）", t.len(), (n / 8).min(t.len()), dg.order.seq.len(), n);
             }
@@ -3654,10 +3653,8 @@ fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
                     write!(m, " digit-grid={} digit-grid-gap={} digit-grid-pick={} digit-grid-norm={}", ds.num("grid"), ds.num("grid-gap"), ds.str("grid-pick"), ds.str("grid-norm")).unwrap();
                 }
                 // 埋めた文は書かない（絵の字だけに文がある。GDR-IO-025）
-                if let Some(dg) = &cm.digit
-                    && dg.order.msg_bytes > 0
-                {
-                    write!(m, " digit-message={}bytes", dg.order.msg_bytes).unwrap();
+                if let Some(t) = cm.digit.as_ref().and_then(|dg| dg.order.meta_message()) {
+                    m.push_str(&t);
                 }
             }
             if let Some(st) = o.style {
