@@ -23,6 +23,8 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "grid-hold", ty: Ty::Num(0.0, 1.0, 0.1), help: "--video で前のコマの字を保つ度合い（0 = コマごとに選び直す・1 = 最初の字のまま）" },
     Spec { name: "message", ty: Ty::Text(""), help: "0/1 の並びに埋める文（UTF-8 のビット。GDR-IO-025）" },
     Spec { name: "message-file", ty: Ty::Text(""), help: "埋める文のファイル（UTF-8。時刻付きの歌詞 LRC なら動画のその時刻の行）" },
+    Spec { name: "chars", ty: Ty::Text(""), help: "数字の代わりに置く字（1〜64 字。半角・全角の空白は何も置かない候補。--digit-grid と一緒に。文字の格子。GDR-FIT-019）" },
+    Spec { name: "text", ty: Ty::Text(""), help: "数字の格子の字を行ごとのテキストに書き出すファイル（GDR-IO-026）" },
     Spec { name: "message-offset", ty: Ty::Num(-600.0, 600.0, 0.0), help: "時刻付きの文を動画に合わせるずれ（秒。正の値で早く出る）" },
 ];
 
@@ -50,6 +52,36 @@ pub fn parse_set(s: &str) -> Result<Vec<u8>, String> {
     Ok(v)
 }
 
+/// 空白と扱う字（半角・全角。GDR-FIT-019）
+pub fn is_space(c: char) -> bool {
+    c == ' ' || c == '\u{3000}'
+}
+
+/// `--digit-chars` を読む: 1〜64 字（Unicode のスカラー値）・制御文字なし・重なりなし・空白だけは誤り（GDR-FIT-019）
+pub fn parse_chars(s: &str) -> Result<Vec<char>, String> {
+    let v: Vec<char> = s.chars().collect();
+    if v.is_empty() || v.len() > 64 {
+        return Err(format!("--digit-chars は 1〜64 字です（{} 字）", v.len()));
+    }
+    if let Some(c) = v.iter().find(|c| c.is_control()) {
+        return Err(format!("--digit-chars に制御文字（U+{:04X}）があります", *c as u32));
+    }
+    for (i, c) in v.iter().enumerate() {
+        if v[..i].contains(c) {
+            return Err(format!("--digit-chars の字「{c}」が重なっています"));
+        }
+    }
+    if v.iter().all(|&c| is_space(c)) {
+        return Err("--digit-chars が空白だけです".into());
+    }
+    Ok(v)
+}
+
+/// metadata に書く字の列（空白は U+0020・U+3000 と書く）
+pub fn chars_label(v: &[char]) -> String {
+    v.iter().map(|&c| if is_space(c) { format!("U+{:04X}", c as u32) } else { c.to_string() }).collect::<Vec<_>>().join("")
+}
+
 pub fn defaults() -> Set {
     Set::new(PREFIX, SPECS)
 }
@@ -63,12 +95,28 @@ pub struct Glyph {
     pub hw: f64,
 }
 
-/// 0〜9 の字形の表（フォントと曲線を分ける数ごとに作る。`Target` が持つ）
+/// 0〜9 の字形の表（フォントと曲線を分ける数ごとに作る。`Target` が持つ）。
+/// 文字の格子（GDR-FIT-019）では `--digit-chars` の字の表で、字の番号は `--digit-chars` の何番目か
 #[derive(Clone, Debug, PartialEq)]
 pub struct Glyphs {
     pub g: Vec<Glyph>,
     pub font: String,
     pub curve: usize,
+    /// 字（数字なら '0'〜'9'）
+    pub chars: Vec<char>,
+    /// 文字の格子か（字の枠の位置のまま置く・字形の id は kc）
+    pub cell: bool,
+    /// 送り幅がフォントの大きさの 0.75 倍以上（テキストの空白を全角にする。GDR-IO-026）
+    pub wide: bool,
+}
+
+/// Swift の層の列（F の行の上の高さと下の深さ・字の列）
+type RawText = (Option<(f64, f64)>, Vec<RawGlyph>);
+
+/// Swift の層の列から読んだ 1 字（送り幅と、フォントの座標の輪郭）
+struct RawGlyph {
+    adv: Option<f64>,
+    contours: Vec<Vec<(f64, f64)>>,
 }
 
 /// 字の高さを 2 にしたときの座標の丸め（0.001）
@@ -84,14 +132,21 @@ impl Glyphs {
         Glyphs::parse(&text, font, curve)
     }
 
-    /// Swift の層の輪郭の列を読む（書式は platform/swift/Glyph.swift の頭）
-    pub fn parse(text: &str, font: &str, curve: usize) -> Result<Glyphs, String> {
-        let n = curve.max(1);
-        let mut raw: Vec<Vec<Vec<(f64, f64)>>> = Vec::new();
+    /// フォントから `--digit-chars` の字形を取る（文字の格子。GDR-FIT-019）
+    pub fn load_chars(font: &str, curve: usize, chars: &[char]) -> Result<Glyphs, String> {
+        let s: String = chars.iter().collect();
+        let text = crate::platform::glyph_outline(font, &s)?;
+        Glyphs::parse_chars(&text, font, curve, chars)
+    }
+
+    /// Swift の層の列を字ごとに読む（曲線は n 等分の折れ線。F の行の上の高さと下の深さも返す）
+    fn read_raw(text: &str, n: usize) -> Result<RawText, String> {
+        let mut frame = None;
+        let mut raw: Vec<RawGlyph> = Vec::new();
         let mut cur: Vec<(f64, f64)> = Vec::new();
-        let close = |cur: &mut Vec<(f64, f64)>, g: &mut Vec<Vec<(f64, f64)>>| {
+        let close = |cur: &mut Vec<(f64, f64)>, g: &mut RawGlyph| {
             if cur.len() >= 3 {
-                g.push(std::mem::take(cur));
+                g.contours.push(std::mem::take(cur));
             } else {
                 cur.clear();
             }
@@ -103,12 +158,14 @@ impl Glyphs {
             let bad = || format!("字の輪郭が読めません: {line}");
             let last = |cur: &Vec<(f64, f64)>| cur.last().copied().ok_or_else(bad);
             match op {
+                "F" if v.len() == 2 => frame = Some((v[0], v[1])),
                 "G" => {
                     if let Some(g) = raw.last_mut() {
                         close(&mut cur, g);
                     }
-                    raw.push(Vec::new());
+                    raw.push(RawGlyph { adv: None, contours: Vec::new() });
                 }
+                "A" if v.len() == 1 => raw.last_mut().ok_or_else(bad)?.adv = Some(v[0]),
                 "M" if v.len() == 2 => {
                     let g = raw.last_mut().ok_or_else(bad)?;
                     close(&mut cur, g);
@@ -145,6 +202,14 @@ impl Glyphs {
         if let Some(g) = raw.last_mut() {
             close(&mut cur, g);
         }
+        Ok((frame, raw))
+    }
+
+    /// Swift の層の輪郭の列を読む（書式は platform/swift/Glyph.swift の頭）。0〜9 の字を、字の箱の真ん中に置く（F・A の行は読まない）
+    pub fn parse(text: &str, font: &str, curve: usize) -> Result<Glyphs, String> {
+        let n = curve.max(1);
+        let (_, raw) = Glyphs::read_raw(text, n)?;
+        let raw: Vec<Vec<Vec<(f64, f64)>>> = raw.into_iter().map(|g| g.contours).collect();
         if raw.len() != 10 || raw.iter().any(|g| g.is_empty()) {
             return Err(format!("フォント {font} から 0〜9 の字形を取れません"));
         }
@@ -190,7 +255,78 @@ impl Glyphs {
                 Glyph { contours, hw }
             })
             .collect();
-        Ok(Glyphs { g, font: font.to_string(), curve: n })
+        Ok(Glyphs { g, font: font.to_string(), curve: n, chars: ('0'..='9').collect(), cell: false, wide: false })
+    }
+
+    /// 文字の格子の字形（GDR-FIT-019）: 字の枠（横 0〜送り幅・縦は下の深さ〜上の高さ）の真ん中を原点にし、枠の高さを 2 に縮める（字は枠の中の位置のまま）。
+    /// 空白（U+0020・U+3000）は輪郭なし・送り幅の検査から外す。ほかの字は輪郭があり、送り幅がすべて同じ
+    pub fn parse_chars(text: &str, font: &str, curve: usize, chars: &[char]) -> Result<Glyphs, String> {
+        let n = curve.max(1);
+        let (frame, raw) = Glyphs::read_raw(text, n)?;
+        if raw.len() != chars.len() {
+            return Err(format!("フォント {font} から字の数（{}）だけの字形を取れません（{} 字。結合した字は使えません）", chars.len(), raw.len()));
+        }
+        let (asc, desc) = frame.ok_or_else(|| format!("フォント {font} の字の枠を取れません"))?;
+        let hgt = asc + desc;
+        if hgt.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+            return Err(format!("フォント {font} の字の枠の高さが 0 です"));
+        }
+        let mut adv: Option<(char, f64)> = None;
+        for (&c, g) in chars.iter().zip(&raw) {
+            if is_space(c) {
+                continue;
+            }
+            if g.contours.is_empty() {
+                return Err(format!("フォント {font} の字「{c}」に輪郭がありません"));
+            }
+            let a = g.adv.ok_or_else(|| format!("フォント {font} の字「{c}」の送り幅を取れません"))?;
+            match adv {
+                None => adv = Some((c, a)),
+                Some((c0, a0)) if (a - a0).abs() > 0.01 => {
+                    return Err(format!("文字の格子の字は送り幅がすべて同じです（「{c0}」は {}・「{c}」は {}）。等幅のフォントか、全角の字だけにしてください", r3(a0), r3(a)));
+                }
+                _ => {}
+            }
+        }
+        let a = adv.map(|x| x.1).ok_or("--digit-chars が空白だけです")?;
+        let k = 2.0 / hgt;
+        let (cx, cy) = (a / 2.0, (asc - desc) / 2.0);
+        let hw = r3(a / hgt);
+        let g = raw
+            .iter()
+            .map(|g| {
+                let contours: Vec<Vec<(f64, f64)>> = g
+                    .contours
+                    .iter()
+                    .map(|c| {
+                        let mut out: Vec<(f64, f64)> = Vec::with_capacity(c.len());
+                        for &(x, y) in c {
+                            let p = (r3((x - cx) * k), r3(-(y - cy) * k));
+                            if out.last() != Some(&p) {
+                                out.push(p);
+                            }
+                        }
+                        while out.len() > 1 && out.first() == out.last() {
+                            out.pop();
+                        }
+                        out
+                    })
+                    .filter(|c| c.len() >= 3)
+                    .collect();
+                Glyph { contours, hw }
+            })
+            .collect();
+        Ok(Glyphs { g, font: font.to_string(), curve: n, chars: chars.to_vec(), cell: true, wide: a >= 750.0 })
+    }
+
+    /// 字 d が空白か（文字の格子の空白の字。置かない）
+    pub fn is_blank(&self, d: u8) -> bool {
+        self.cell && is_space(self.chars[d as usize])
+    }
+
+    /// 字形の id の頭（数字は kd・文字の格子は kc。GDR-FIT-019）
+    pub fn id(&self) -> &'static str {
+        if self.cell { "kc" } else { "kd" }
     }
 
     /// 字 d の SVG の path の d（M・L・Z の折れ線だけ）
@@ -460,6 +596,43 @@ mod tests {
         assert_eq!(out, vec![(0.0, 10.0)]);
     }
 
+    /// 文字の格子の字形（GDR-FIT-019）: 字の枠の位置のまま・空白は送り幅の検査から外す・送り幅が違えば誤り
+    #[test]
+    fn parses_chars_in_frame() {
+        // 枠: 上の高さ 800・下の深さ 200（高さ 1000）・送り幅 1000。＿ は下の端・ー は真ん中の横棒・全角の空白は輪郭なし（半角の幅 333）
+        let sq = |x0: f64, y0: f64, x1: f64, y1: f64| format!("M {x0} {y0}\nL {x1} {y0}\nL {x1} {y1}\nL {x0} {y1}\nZ\n");
+        let text = format!("F 800 200\nG ＿\nA 1000\n{}G ー\nA 1000\n{}G  \nA 333\n", sq(0.0, -200.0, 1000.0, -150.0), sq(100.0, 275.0, 900.0, 325.0));
+        let g = Glyphs::parse_chars(&text, "F", 1, &['＿', 'ー', '\u{3000}']).unwrap();
+        assert!(g.cell && g.wide && g.is_blank(2) && !g.is_blank(0));
+        assert_eq!(g.id(), "kc");
+        // 枠の真ん中は (500, 300)、高さを 2 に縮める: ＿ は y 0.9〜1（下向き）、ー は y −0.05〜0.05
+        let ys = |d: usize| g.g[d].contours[0].iter().map(|p| p.1).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), y| (a.min(y), b.max(y)));
+        assert_eq!(ys(0), (0.9, 1.0));
+        assert_eq!(ys(1), (-0.05, 0.05));
+        assert!(g.g.iter().all(|x| x.hw == 1.0));
+        assert!(g.g[2].contours.is_empty());
+        // 送り幅の違う字は誤り
+        let bad = format!("F 800 200\nG ＿\nA 1000\n{}G a\nA 600\n{}", sq(0.0, -200.0, 1000.0, -150.0), sq(0.0, 0.0, 500.0, 500.0));
+        assert!(Glyphs::parse_chars(&bad, "F", 1, &['＿', 'a']).unwrap_err().contains("送り幅"));
+        // 字の数が合わない・空白でない字に輪郭がない
+        assert!(Glyphs::parse_chars(&text, "F", 1, &['＿', 'ー']).unwrap_err().contains("字の数"));
+        let nolines = "F 800 200\nG x\nA 1000\n";
+        assert!(Glyphs::parse_chars(nolines, "F", 1, &['x']).unwrap_err().contains("輪郭がありません"));
+        // 数字の読み方は F・A の行を読み飛ばす
+        assert!(Glyphs::parse("F 1 1\nG 0\nA 5\n", "F", 1).is_err());
+    }
+
+    #[test]
+    fn checks_chars() {
+        assert_eq!(parse_chars("／＼　").unwrap(), vec!['／', '＼', '\u{3000}']);
+        assert!(parse_chars("").is_err());
+        assert!(parse_chars("　 ").unwrap_err().contains("空白だけ"));
+        assert!(parse_chars("／／").unwrap_err().contains("重なって"));
+        assert!(parse_chars("a\tb").unwrap_err().contains("制御文字"));
+        assert!(parse_chars(&"x".repeat(65)).is_err());
+        assert_eq!(chars_label(&['／', ' ', '\u{3000}']), "／U+0020U+3000");
+    }
+
     #[test]
     fn loads_font_on_apple() {
         if !crate::platform::AVAILABLE {
@@ -470,5 +643,10 @@ mod tests {
         // 0 には穴がある（輪郭が 2 つ）
         assert_eq!(g.g[0].contours.len(), 2);
         assert!(Glyphs::load("NoSuchFont-Zzz", 6).is_err());
+        // 文字の格子: 作風 aa の字は HiraginoSans-W3 でどれも送り幅が同じ（全角）。空白は輪郭なし（GDR-FIT-019）
+        let c: Vec<char> = "　／＼｜＿ー（）ノ丶ヽ〉〈⌒".chars().collect();
+        let g = Glyphs::load_chars("HiraginoSans-W3", 6, &c).unwrap();
+        assert!(g.wide && g.is_blank(0) && g.g[0].contours.is_empty() && g.g[1..].iter().all(|x| !x.contours.is_empty()));
+        assert!(Glyphs::load_chars("HiraginoSans-W3", 6, &['／', '∨']).unwrap_err().contains("送り幅"));
     }
 }

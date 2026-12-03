@@ -393,9 +393,13 @@ impl Target {
     fn cover_rows_digit<F: FnMut(usize, usize, usize, usize, usize, &[(f64, f64)])>(&self, e: &Ellipse, d: u8, mut f: F) {
         let dg = self.digit.as_ref().expect("数字の字形の表がありません");
         let ed = crate::glyph::edges(&dg.glyphs.g[d as usize], e.x, e.y, e.ry, e.a);
-        let b = Geom::Digit { e: *e, d }.bbox();
-        let y0 = (b[1].floor() as i64).max(0);
-        let y1 = (b[3].ceil() as i64).min(self.h as i64);
+        // 行の範囲は字の辺から取る（文字の格子の字は墨が枠から出ることがある。数字は外接の箱の中なので同じ。GDR-FIT-019）
+        let (lo, hi) = ed.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q.1).min(q.3), b.max(q.1).max(q.3)));
+        if ed.is_empty() {
+            return;
+        }
+        let y0 = (lo.floor() as i64).max(0);
+        let y1 = (hi.ceil() as i64).min(self.h as i64);
         let w = self.w as i64;
         let (mut row, mut xs, mut iv) = (Vec::new(), Vec::new(), Vec::new());
         for y in y0..y1 {

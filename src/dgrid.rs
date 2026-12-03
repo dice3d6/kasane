@@ -204,33 +204,111 @@ pub fn hold(new: &mut [u8], v: &[f64], prev: &[u8], base: &mut [f64], levels: us
 /// マスごとの字を決める: 並び seq があればマスの順にその字（繰り返し）、なければ選び方で。
 /// order は使う数字を墨の少ない順に並べたもの。返すのは字と値 v（Delta と seq のときも v は求める。動画で字を保つのに使う）
 #[allow(clippy::too_many_arguments)]
-pub fn choose(t: &crate::fit::Target, cur: &[f64], lay: &Layout, order: &[u8], seq: Option<&[u8]>, pick: Pick, rank: bool, ground: [f64; 3]) -> (Vec<u8>, Vec<f64>) {
+pub fn choose(t: &crate::fit::Target, cur: &[f64], lay: &Layout, order: &[u8], seq: Option<&[u8]>, pick: Pick, rank: bool, ground: [f64; 3], threads: usize) -> (Vec<u8>, Vec<f64>) {
     let v = values(&t.px, t.w, t.h, lay, ground, rank);
     let ds: Vec<u8> = match seq {
         Some(q) if !q.is_empty() => (0..lay.len()).map(|i| q[i % q.len()]).collect(),
-        _ if pick == Pick::Delta => (0..lay.len())
-            .map(|i| {
+        _ if pick == Pick::Delta => {
+            // マスはスレッドで分けて評価する（結果は順に依らない）
+            let blank = |d: u8| t.digit.as_ref().is_some_and(|dg| dg.glyphs.is_blank(d));
+            let mut set = order.to_vec();
+            // 同じ誤差なら空白 → 番号の小さい字（GDR-FIT-019）
+            set.sort_by_key(|&d| (!blank(d), d));
+            let best = |i: usize| {
                 let (x, y) = lay.center(i);
                 let mut best = (f64::INFINITY, 0u8);
-                let mut set = order.to_vec();
-                set.sort();
-                for d in set {
-                    let sh = t.digit_fixed(cur, x, y, lay.s, d);
-                    if sh.delta < best.0 {
-                        best = (sh.delta, d);
+                for &d in &set {
+                    // 空白は Δ = 0。字は空白より BLANK_EPS 以上良いときだけ（白い地に白い字の計算の端数で字を置かない）
+                    let dl = if blank(d) { 0.0 } else { t.digit_fixed(cur, x, y, lay.s, d).delta };
+                    let lim = if best.0.is_finite() && blank(best.1) { best.0 - BLANK_EPS } else { best.0 };
+                    if dl < lim {
+                        best = (dl, d);
                     }
                 }
                 best.1
-            })
-            .collect(),
+            };
+            let n = lay.len();
+            let th = threads.max(1).min(n.max(1));
+            let chunk = n.div_ceil(th);
+            let mut out = Vec::with_capacity(n);
+            std::thread::scope(|sc| {
+                let hs: Vec<_> = (0..th).map(|k| sc.spawn(move || (k * chunk..((k + 1) * chunk).min(n)).map(best).collect::<Vec<u8>>())).collect();
+                for h in hs {
+                    out.extend(h.join().unwrap());
+                }
+            });
+            out
+        }
         _ => levels(&v, lay, order.len(), pick).into_iter().map(|l| order[l]).collect(),
     };
     (ds, v)
 }
 
+/// 字が空白より良いとみなす Δ の差（差の 2 乗の和の単位。GDR-FIT-019）
+const BLANK_EPS: f64 = 1e-3;
+
+/// マス i の残りの差（絵と今の色の差の 2 乗の和。描いてよい画素だけ。`delta` の字の保ち方に使う）
+fn cell_err(t: &crate::fit::Target, cur: &[f64], lay: &Layout, i: usize) -> f64 {
+    let (x0, x1, y0, y1) = lay.rect(i, t.w, t.h);
+    let mut e = 0.0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = y * t.w + x;
+            if t.mask[p] {
+                e += (0..3).map(|q| (t.px[p * 3 + q] - cur[p * 3 + q]).powi(2)).sum::<f64>();
+            }
+        }
+    }
+    e
+}
+
+/// 動画で `delta` の字を保つ（GDR-FIT-019。GDR-FIT-018 の決定にあった形）: 前のコマと同じ割り付けのとき、
+/// 新しい字の残り（マスの差 + 字の Δ）が（1 − h）× 前の字の残り より小さいときだけ入れ替える。h ≥ 1 は最初の字のまま。入れ替わった字の数を返す
+pub fn hold_delta(t: &crate::fit::Target, cur: &[f64], lay: &Layout, new: &mut [u8], prev: &[u8], h: f64) -> usize {
+    let mut changed = 0;
+    for i in 0..new.len() {
+        if new[i] == prev[i] {
+            continue;
+        }
+        if h >= 1.0 {
+            new[i] = prev[i];
+            continue;
+        }
+        let (x, y) = lay.center(i);
+        let e = cell_err(t, cur, lay, i);
+        let rn = e + t.digit_fixed(cur, x, y, lay.s, new[i]).delta;
+        let rp = e + t.digit_fixed(cur, x, y, lay.s, prev[i]).delta;
+        if rn < (1.0 - h) * rp {
+            changed += 1;
+        } else {
+            new[i] = prev[i];
+        }
+    }
+    changed
+}
+
+/// 行ごとのテキスト（GDR-IO-026）: マスの字を行に並べ、空白の字と見えない字（visible が false）は空白（wide なら全角）。行の終わりの空白は切り、最後の行にも LF
+pub fn text(lay: &Layout, ds: &[u8], chars: &[char], visible: &[bool], wide: bool) -> String {
+    let sp = if wide { '\u{3000}' } else { ' ' };
+    let mut out = String::new();
+    for r in 0..lay.rows {
+        let line: String = (0..lay.cols)
+            .map(|c| {
+                let i = r * lay.cols + c;
+                let ch = chars[ds[i] as usize];
+                if visible[i] && !crate::glyph::is_space(ch) { ch } else { sp }
+            })
+            .collect();
+        out.push_str(line.trim_end_matches(sp));
+        out.push('\n');
+    }
+    out
+}
+
 /// 決めた字を置く: マスごとに色を合わせ（地の色の上で。間が 0 より大きければマスは重ならない）、並べる順（上の行から、行の中は左から）に返す。
 /// マスはスレッドで分けて評価する（結果は順に依らない）
-pub fn paint(t: &crate::fit::Target, cur: &[f64], lay: &Layout, ds: &[u8], threads: usize) -> Vec<crate::fit::Shape> {
+/// 空白の字（文字の格子。GDR-FIT-019）のマスは None（図形を作らない）
+pub fn paint(t: &crate::fit::Target, cur: &[f64], lay: &Layout, ds: &[u8], threads: usize) -> Vec<Option<crate::fit::Shape>> {
     let n = lay.len();
     let th = threads.max(1).min(n.max(1));
     let chunk = n.div_ceil(th);
@@ -241,8 +319,9 @@ pub fn paint(t: &crate::fit::Target, cur: &[f64], lay: &Layout, ds: &[u8], threa
                 sc.spawn(move || {
                     (k * chunk..((k + 1) * chunk).min(n))
                         .map(|i| {
+                            let blank = t.digit.as_ref().is_some_and(|dg| dg.glyphs.is_blank(ds[i]));
                             let (x, y) = lay.center(i);
-                            t.digit_fixed(cur, x, y, lay.s, ds[i])
+                            (!blank).then(|| t.digit_fixed(cur, x, y, lay.s, ds[i]))
                         })
                         .collect::<Vec<_>>()
                 })
@@ -258,6 +337,18 @@ pub fn paint(t: &crate::fit::Target, cur: &[f64], lay: &Layout, ds: &[u8], threa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// テキスト（GDR-IO-026）: 空白の字と見えない字は空白・行の終わりを切る・字のない行は空・最後にも LF
+    #[test]
+    fn text_rows() {
+        let lay = Layout { cols: 3, rows: 3, s: 1.0, cw: 2.0, ch: 2.0, ox: 0.0, oy: 0.0 };
+        let chars = ['\u{3000}', '／', '＿'];
+        let ds = [1, 0, 2, 0, 0, 0, 2, 1, 1];
+        let vis = [true, true, true, true, true, true, true, false, true];
+        assert_eq!(text(&lay, &ds, &chars, &vis, true), "／\u{3000}＿\n\n＿\u{3000}／\n");
+        assert_eq!(text(&lay, &[1, 0, 0, 0, 0, 0, 0, 0, 1], &['0', '1', '2'], &[true; 9], false), "100\n000\n001\n");
+        assert_eq!(text(&lay, &[1, 0, 0, 0, 0, 0, 0, 0, 1], &[' ', '1'], &[true; 9], false), "1\n\n  1\n");
+    }
 
     #[test]
     fn layout_fits_and_centers() {

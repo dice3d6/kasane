@@ -1,8 +1,10 @@
 // kasane の Swift の層: 字の輪郭（GDR-FIT-016）。フォントの字の輪郭を、そのまま文字の列にして返す。
-// 判断は持たない（折れ線にする・縮める・真ん中にそろえるのは Rust）。
+// 判断は持たない（折れ線にする・縮める・真ん中にそろえる・輪郭のない字を空白とみなすかは Rust）。
 //
 // 返す列（1 行に 1 つ。数は空白で区切る。フォントの大きさ 1000 の単位で、y は上向き = フォントの座標のまま）:
+//   F 上の高さ 下の深さ … フォントの字の枠（CTFontGetAscent・CTFontGetDescent。行間は入れない。列の頭に 1 回。GDR-FIT-019）
 //   G 文字          … 次の字の始まり（文字は 1 つ）
+//   A 送り幅        … その字の送り幅（G の次。GDR-FIT-019）
 //   M x y           … 輪郭の始まり
 //   L x y           … 線
 //   Q cx cy x y     … 2 次の曲線
@@ -26,13 +28,16 @@ public func kp_glyph_outline(_ name: UnsafePointer<CChar>, _ chars: UnsafePointe
     let font = CTFontCreateWithName(fname as CFString, 1000, nil)
     // 無い名前は別のフォントで代わるので、名前を照らす
     guard CTFontCopyPostScriptName(font) as String == fname else { return fail("フォント \(fname) がありません") }
-    var s = ""
+    var s = "F \(CTFontGetAscent(font)) \(CTFontGetDescent(font))\n"
     for ch in String(cString: chars) {
         var u = Array(String(ch).utf16)
         var g = [CGGlyph](repeating: 0, count: u.count)
         guard CTFontGetGlyphsForCharacters(font, &u, &g, u.count), g[0] != 0 else { return fail("フォント \(fname) に字「\(ch)」がありません") }
-        guard let path = CTFontCreatePathForGlyph(font, g[0], nil), !path.isEmpty else { return fail("フォント \(fname) の字「\(ch)」に輪郭がありません") }
-        s += "G \(ch)\n"
+        var adv = CGSize.zero
+        CTFontGetAdvancesForGlyphs(font, .horizontal, &g, &adv, 1)
+        s += "G \(ch)\nA \(adv.width)\n"
+        // 輪郭のない字（空白など）は G と A だけ（GDR-FIT-019）
+        guard let path = CTFontCreatePathForGlyph(font, g[0], nil), !path.isEmpty else { continue }
         path.applyWithBlock { e in
             let p = e.pointee.points
             switch e.pointee.type {

@@ -1106,7 +1106,8 @@ impl Stretch {
 /// 着いた数が印の始めに来てから、印の終わりが左の端で切れるまで（見える桁の数から数える）: 印の桁は 1 桁ごとに step 秒・出そろったら hold 秒止める・その後は 1 桁ごとに scroll 秒
 pub fn stretch(inp: &Input) -> Option<Stretch> {
     let h = inp.hype.as_ref().filter(|h| h.meter && h.meter_mark_video && h.meter_digits != Some(false) && !inp.reverse)?;
-    let dg = inp.digit.as_ref()?;
+    // 文字の格子はメーターに字を並べない（GDR-FIT-019）
+    let dg = inp.digit.as_ref().filter(|d| !d.glyphs.cell)?;
     let (a, e) = *mark_index(&mark_of(h, dg), dg.pi).first()?;
     let grp = groups(inp.shapes, inp.w, inp.h);
     let (w, hh) = (inp.w as f64, inp.h as f64);
@@ -1673,7 +1674,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                 let (bx_0, bx_1, by_1) = (mx0 + pad, mx1 - pad, my1 - pad.min(4.0));
                 rect(&mut buf, dim, bx_0, by_1 - h.meter_bar, bx_1, by_1, [70.0, 72.0, 80.0], ma);
                 rect(&mut buf, dim, bx_0, by_1 - h.meter_bar, bx_0 + (bx_1 - bx_0) * frac.min(1.0), by_1, h.meter_color, ma);
-                if let (Some(gl), Some(dg)) = (&glyphs, inp.digit.as_ref().filter(|_| h.meter_digits != Some(false))) {
+                if let (Some(gl), Some(dg)) = (&glyphs, inp.digit.as_ref().filter(|d| h.meter_digits != Some(false) && !d.glyphs.cell)) {
                     // 数字を並べる（GDR-FIT-016）: 着いた数字を右から詰め、あふれたら左から消す（折り返さない）
                     let tgt = landed.len();
                     let slow = hyp.map_or(0.0, |h| h.meter_mark_step);
