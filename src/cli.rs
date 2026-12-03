@@ -69,7 +69,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
                     lightning 雷・sparkle 光の粒・stars 星空・moon 月・sun 太陽・butterflies 蝶 ／ 揺らす: mirage 蜃気楼・ripple 波紋 ／
                     崩す（一度きり）: tornado-away 竜巻で崩れる・tornado-build 竜巻が組み上げる・sand 砂になって描いた絵へ・sand-away 砂になって消える・
                     wildfire 野火で描いた絵へ・wildfire-away 野火で燃え尽きる（値は --effect-fire-*。使い方の終わり）・
-                    blackhole-away 黒い穴に吸い込まれる・blackhole-build 黒い穴から組み上がる（値は --effect-hole-*。使い方の終わり））
+                    blackhole-away 黒い穴に吸い込まれる・blackhole-build 黒い穴から組み上がる・blackhole-move 黒い穴が動いて組み上げ直す（値は --effect-hole-*。使い方の終わり））
       --effect-under FILE  野火で下に現れる絵（描いた絵・焼け野原の代わり。写真の縦横比に真ん中で切り抜く。--effect-alpha とは使えない）。
                     何回でも書け、書いた順に 写真 → 1 枚目 → 2 枚目 … と燃え継ぐ（8 枚まで。最後の絵は残す。燃やすなら --effect-fire-last burn）。
                     段ごとの火の付く所は --effect-at を段の数だけ（書かなければ 下の真ん中 → 左下 → 右下 を回す）
@@ -89,7 +89,8 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
                     （既定 tol=48・amp=1・speed=1・near=0.022。region はその組だけの範囲で --region と同じ形（いくつでも。region= の繰り返しでもよい。どれかの中なら選ぶ）。
                     --effect-region は全部の組の範囲。--effect-color 色 だけでも 1 組になる）
       --effect-at X,Y  竜巻の足元・砂の崩れの始まり・野火の火の付く所・黒い穴の中心（元の絵の座標。tornado・tornado-away・tornado-build・sand・sand-away・wildfire・wildfire-away・
-                    blackhole-away・blackhole-build。既定は種類ごと。竜巻は下の端の真ん中・砂と黒い穴は真ん中・野火は横 0.5・縦 0.9）
+                    blackhole-away・blackhole-build・blackhole-move。既定は種類ごと。竜巻は下の端の真ん中・砂と黒い穴は真ん中・野火は横 0.5・縦 0.9。
+                    blackhole-move は 2 回まで: 吸い込む穴・組み上げる穴（既定は横 30% と、それを左右に返した所）
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。digit は数字の形で単独。既定 ellipse）
       --colors N     絵から N 色（2〜64）を選び、図形の色をその中から選ぶ
       --palette 色   図形の色を指定の色から選ぶ（rrggbb をカンマで並べる。# は付けなくてよい）
@@ -966,7 +967,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     if let Some(k) = o.hole_set.given()
         && o.effect.is_none()
     {
-        return Err(format!("{k} は --effect と一緒に使います（--effect-type blackhole-away・blackhole-build）"));
+        return Err(format!("{k} は --effect と一緒に使います（--effect-type blackhole-away・blackhole-build・blackhole-move）"));
     }
     if let Some(k) = o.fire_set.given()
         && o.effect.is_none()
@@ -1037,19 +1038,29 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         if let Some(k) = o.hole_set.given()
             && !name.starts_with("blackhole")
         {
-            return Err(format!("{k} は --effect-type blackhole-away・blackhole-build と一緒に使います"));
+            return Err(format!("{k} は --effect-type blackhole-away・blackhole-build・blackhole-move と一緒に使います"));
+        }
+        if name != "blackhole-move"
+            && let Some(k) = ["move", "move-spin"].iter().find(|k| o.hole_set.is_given(k))
+        {
+            return Err(format!("--effect-hole-{k} は --effect-type blackhole-move と一緒に使います"));
         }
         if name.starts_with("blackhole") {
             if let Some(k) = effect::HoleParams::trail_without(&o.hole_set) {
                 return Err(format!("{k} は --effect-hole-trail spiral・golden と一緒に使います"));
             }
-            effect::HoleParams::from(&o.hole_set).check(effect::Opts { len: o.effect_len.unwrap_or(15.0), ..effect::Opts::default() }.frames().1)?;
+            let len = effect::Opts { len: o.effect_len.unwrap_or(effect::hole::default_len(name)), ..effect::Opts::default() }.frames().1;
+            let hp = effect::HoleParams::from(&o.hole_set);
+            if name == "blackhole-move" { hp.check_move(len)? } else { hp.check(len)? }
         }
-        if o.effect_ats.len() > 1 && !name.starts_with("wildfire") {
+        if name == "blackhole-move" && o.effect_ats.len() > 2 {
+            return Err("blackhole-move の --effect-at は 2 回まで（吸い込む穴・組み上げる穴）です".into());
+        }
+        if o.effect_ats.len() > 1 && !name.starts_with("wildfire") && name != "blackhole-move" {
             return Err(format!("--effect-at を何回も書けるのは野火（段ごとの火の付く所）だけです: {name}"));
         }
         if o.effect_at.is_some() && !effect::uses_at(name) {
-            return Err(format!("{name} は --effect-at を使いません（竜巻の足元・砂の崩れの始まり・野火の火の付く所・黒い穴の中心。tornado・tornado-away・tornado-build・sand・sand-away・wildfire・wildfire-away・blackhole-away・blackhole-build）"));
+            return Err(format!("{name} は --effect-at を使いません（竜巻の足元・砂の崩れの始まり・野火の火の付く所・黒い穴の中心。tornado・tornado-away・tornado-build・sand・sand-away・wildfire・wildfire-away・blackhole-away・blackhole-build・blackhole-move）"));
         }
         if !o.effect_sway.is_empty() && name != "sway" {
             return Err(format!("{name} は --effect-sway を使いません（そよぐ色の組。sway）"));
@@ -3792,7 +3803,7 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
     // 崩す族: 評価の大きさで、描いた図形を全部使う（GDR-ANIM-020）
     if inf.family == effect::Family::Sweep {
         let photo = photo0();
-        let opts = effect::Opts { wind: 180.0, amount: 1.0, len: o.effect_len.unwrap_or(15.0), seed: o.seed, dim: 0.0 };
+        let opts = effect::Opts { wind: 180.0, amount: 1.0, len: o.effect_len.unwrap_or(effect::hole::default_len(name)), seed: o.seed, dim: 0.0 };
         let (scr, pl, region) = effect::sweep_place(w, h, o.aspect);
         let base = scr.render(&photo);
         // 野火（GDR-ANIM-031）: 写真に 1 点から火が付いて燃え広がり、描いた絵（wildfire）か焼け野原（wildfire-away）が現れる。長い辺 1280 で描く
@@ -3984,12 +3995,21 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
             say!("エフェクト: {}で動かす図形がないので、動画は書きません", if name.starts_with("blackhole") { "黒い穴" } else { "竜巻" });
             return Ok(());
         }
-        // 黒い穴（GDR-ANIM-041）: 穴の中心は既定で絵の真ん中
+        // 黒い穴（GDR-ANIM-041）: 穴の中心は既定で絵の真ん中。blackhole-move（GDR-ANIM-043）は書いた順に 吸い込む穴・組み上げる穴
+        //（既定は横 30%・縦 50% と、それを左右に返した所）
         if name.starts_with("blackhole") {
-            let g = o.effect_at.map_or((0.5 * w as f64, 0.5 * h as f64), |(x, y)| (x * k, y * k));
-            let fx = effect::BlackHole::new(name, t, placed, &photo, avg, scr, g, &opts, effect::HoleParams::from(&o.hole_set));
+            let ats: Vec<(f64, f64)> = o.effect_ats.iter().map(|&(x, y)| (x * k, y * k)).collect();
+            let mvg = name == "blackhole-move";
+            let g = ats.first().copied().unwrap_or(if mvg { (0.3 * w as f64, 0.5 * h as f64) } else { (0.5 * w as f64, 0.5 * h as f64) });
+            let fx = effect::BlackHole::with_move(name, t, placed, &photo, avg, scr, g, ats.get(1).copied(), &opts, effect::HoleParams::from(&o.hole_set));
             let mut unused = Vec::new();
-            for (given, n) in [(o.effect_wind.is_some(), "--effect-wind"), (o.effect_amount.is_some(), "--effect-amount"), (o.effect_dim.is_some(), "--effect-dim")] {
+            for (given, n) in [
+                (o.effect_wind.is_some(), "--effect-wind"),
+                (o.effect_amount.is_some(), "--effect-amount"),
+                (o.effect_dim.is_some(), "--effect-dim"),
+                (mvg && o.hole_set.is_given("close"), "--effect-hole-close"),
+                (mvg && o.hole_set.is_given("hold"), "--effect-hole-hold"),
+            ] {
                 if given {
                     unused.push(n);
                 }
@@ -5085,6 +5105,12 @@ mod tests {
         assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-away --effect-hole-color 112233 --effect-hole-order far").is_ok());
         assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-away --effect-hole-trail golden --effect-hole-trail-angle 30").is_ok());
         assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-away --effect-hole-trail-angle 30").is_err());
+        // 動いて組み上げ直す（GDR-ANIM-043）: --effect-at は 2 回まで・move はこの種類だけ・既定の長さ 24 で通り、10 では足りない
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-at 10,20 --effect-at 50,20 --effect-hole-move 3").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-at 10,20 --effect-at 50,20 --effect-at 5,5").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-away --effect-at 10,20 --effect-at 50,20").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-away --effect-hole-move 3").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-len 10").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type tornado --effect-at 30,40").is_ok());
         assert!(args("a b.svg --effect e.mp4 --effect-type sakura --effect-at 30,40").unwrap_err().contains("--effect-at"));
         assert!(args("a b.svg --effect e.mp4 --effect-type tornado-build --effect-at 30").is_err());

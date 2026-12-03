@@ -36,6 +36,8 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "glow", ty: Ty::Num(0.0, 3.0, 0.8), help: "輪のまわりのにじみの広さ（穴の半径に対する割合。0 でなし）" },
     Spec { name: "ring-color", ty: Ty::Color("8f7bff"), help: "縁の光の輪と腕の色" },
     Spec { name: "color", ty: Ty::Color("000000"), help: "穴の色" },
+    Spec { name: "move", ty: Ty::Num(0.5, 10.0, 2.5), help: "穴が動く長さ（秒。blackhole-move のときだけ。GDR-ANIM-043）" },
+    Spec { name: "move-spin", ty: Ty::Choice(&["reverse", "same"], "reverse"), help: "blackhole-move で組み上げる間の回る向き（reverse 逆・same 同じ）" },
     Spec { name: "trail", ty: Ty::Choice(&["none", "spiral", "golden"], "none"), help: "穴のまわりの軌跡（spiral 黄金螺旋の線・golden 黄金長方形の正方形の区切り付き。GDR-ANIM-042）" },
     Spec { name: "trail-size", ty: Ty::NumOr(2.0, 400.0, "画面全体"), help: "外の長方形の横（穴の半径に対する倍率）。付けなければ、図が回ってもいつも画面全体を覆う大きさにし、螺旋が穴に届くまで正方形を増やす" },
     Spec { name: "trail-squares", ty: Ty::Num(2.0, 40.0, 10.0), help: "正方形の数（整数。画面全体のときは穴に届く数より少なければ増やす）" },
@@ -87,6 +89,9 @@ pub struct Params {
     pub ring_color: [f64; 3],
     pub color: [f64; 3],
     pub trail: Trail,
+    /// 穴が動く長さ（秒）と、組み上げる間に逆に回るか（GDR-ANIM-043）
+    pub mv: f64,
+    pub mv_reverse: bool,
 }
 
 /// 軌跡の値（GDR-ANIM-042）
@@ -131,6 +136,8 @@ impl Params {
             glow: s.num("glow"),
             ring_color: s.color("ring-color"),
             color: s.color("color"),
+            mv: s.num("move"),
+            mv_reverse: s.str("move-spin") == "reverse",
             trail: Trail {
                 kind: s.str("trail").to_string(),
                 size: s.num("trail-size"),
@@ -161,14 +168,42 @@ impl Params {
         total - MORPH - self.open - self.fade - self.close - self.hold
     }
 
-    /// 長さの検査（描く前に）
-    pub fn check(&self, len: f64) -> Result<(), String> {
+    /// blackhole-move の前半の長さ Ta と、吸い込まれ始めの幅
+    pub fn move_half(&self, total: f64) -> (f64, f64) {
+        let ta = (total - self.mv) / 2.0;
+        (ta, ta - MORPH - self.open - self.fade)
+    }
+
+    /// blackhole-move の長さの検査（描く前に。GDR-ANIM-043）
+    pub fn check_move(&self, len: f64) -> Result<(), String> {
+        self.check_common()?;
+        let (ta, span) = self.move_half(len);
+        if self.trail.kind != "none" && self.trail.t_in > ta - MORPH {
+            return Err(format!("--effect-hole-trail-in {} 秒が長すぎます（前半 {ta:.1} 秒 − 2 以下に）", self.trail.t_in));
+        }
+        if span < 0.5 {
+            let need = 2.0 * (MORPH + self.open + self.fade + 0.5) + self.mv;
+            return Err(format!(
+                "黒い穴の吸い込む時間が足りません（前半 (長さ {len} − move {}) ÷ 2 − 2 − open {} − fade {} が 0.5 秒より短い）。--effect-len を {:.1} 秒以上にするか、--effect-hole-fade・open・move を短く",
+                self.mv, self.open, self.fade, need.ceil()
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_common(&self) -> Result<(), String> {
         if self.arms.fract() != 0.0 {
             return Err(format!("--effect-hole-arms は 0〜8 の整数です: {}", self.arms));
         }
         if self.trail.squares.fract() != 0.0 {
             return Err(format!("--effect-hole-trail-squares は 2〜40 の整数です: {}", self.trail.squares));
         }
+        Ok(())
+    }
+
+    /// 長さの検査（描く前に）
+    pub fn check(&self, len: f64) -> Result<(), String> {
+        self.check_common()?;
         if self.trail.kind != "none" && self.trail.t_in > len - MORPH - self.close - self.hold {
             return Err(format!("--effect-hole-trail-in {} 秒が長すぎます（長さ {len} 秒 − 2 − close {} − hold {} 以下に）", self.trail.t_in, self.close, self.hold));
         }
@@ -181,6 +216,30 @@ impl Params {
         }
         Ok(())
     }
+}
+
+/// 種類ごとの長さの既定（秒）。blackhole-move だけ 24
+pub fn default_len(name: &str) -> f64 {
+    if name == "blackhole-move" {
+        24.0
+    } else {
+        15.0
+    }
+}
+
+/// 穴が動く形（GDR-ANIM-043）
+struct Move {
+    /// 組み上げる穴の中心（評価の座標）・前半の長さ
+    g2: (f64, f64),
+    ta: f64,
+}
+
+/// ある時刻の様子: 前半か後半か（後半は 1）・その半分の中の時刻（動く間は None）・穴の中心・回った角度（ラジアン）
+struct St {
+    half: usize,
+    lt: Option<f64>,
+    c: (f64, f64),
+    rot: f64,
 }
 
 fn smooth(x: f64) -> f64 {
@@ -200,8 +259,10 @@ pub struct BlackHole<'a> {
     /// 穴の中心（評価の座標）と開いた時の半径（画素）
     g: (f64, f64),
     r0: f64,
-    /// 図形ごとの吸い込まれ始めの時刻・回る速さ
-    start: Vec<f64>,
+    /// 半分ごと（動く形では前半・後半）の、図形ごとの吸い込まれ始めの時刻と渦の向き
+    start: Vec<Vec<f64>>,
+    dirs: Vec<f64>,
+    mv: Option<Move>,
     spin: Vec<f64>,
     total: f64,
     reverse: bool,
@@ -297,7 +358,14 @@ fn seg_dist(px: f64, py: f64, a: (f64, f64), b: (f64, f64)) -> f64 {
 impl<'a> BlackHole<'a> {
     /// t0 は評価の大きさの描く道具・g は穴の中心（評価の座標）
     #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn new(name: &str, t0: &Target, shapes: &'a [Shape], photo: &'a [f64], base: [f64; 3], scr: Screen, g: (f64, f64), o: &Opts, p: Params) -> BlackHole<'a> {
+        Self::with_move(name, t0, shapes, photo, base, scr, g, None, o, p)
+    }
+
+    /// g2 は blackhole-move の組み上げる穴の中心（評価の座標）
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_move(name: &str, t0: &Target, shapes: &'a [Shape], photo: &'a [f64], base: [f64; 3], scr: Screen, g: (f64, f64), g2: Option<(f64, f64)>, o: &Opts, p: Params) -> BlackHole<'a> {
         let canvas: Vec<f64> = (0..t0.w * t0.h * 3).map(|i| base[i % 3]).collect();
         // 吸い込まれる図形は範囲・透明な所で切り抜かない
         let t = Target { w: t0.w, h: t0.h, px: Vec::new(), mask: vec![true; t0.w * t0.h], params: t0.params.clone(), palette: Vec::new(), digit: t0.digit.clone() };
@@ -307,7 +375,8 @@ impl<'a> BlackHole<'a> {
         }
         let total = o.frames().1;
         let n = shapes.len();
-        let q: Vec<f64> = match p.order.as_str() {
+        let order = |g: (f64, f64)| -> Vec<f64> {
+            match p.order.as_str() {
             "far" => order_w(shapes, g, p.order_size).iter().map(|q| 1.0 - q).collect(),
             "random" => {
                 let mut idx: Vec<(f64, usize)> = (0..n).map(|i| (Rng(o.seed, i as u64, 173).f(), i)).collect();
@@ -319,11 +388,20 @@ impl<'a> BlackHole<'a> {
                 q
             }
             _ => order_w(shapes, g, p.order_size),
+            }
         };
         let s0 = MORPH + p.open;
-        let span = p.span(total).max(0.0);
-        // 始めは少なく後で多く（accel > 1 で後に詰まる）
-        let start = q.iter().map(|q| s0 + span * q.powf(1.0 / p.accel)).collect();
+        let mv = (name == "blackhole-move").then(|| Move { g2: g2.unwrap_or((t0.w as f64 - g.0, g.1)), ta: p.move_half(total).0 });
+        let span = match &mv { Some(_) => p.move_half(total).1, None => p.span(total) }.max(0.0);
+        // 始めは少なく後で多く（accel > 1 で後に詰まる）。動く形の後半は 2 つ目の場所で計算し直す
+        let sched = |q: Vec<f64>| -> Vec<f64> { q.iter().map(|q| s0 + span * q.powf(1.0 / p.accel)).collect() };
+        // 渦の向き（画面の角度の増える向き。y が下向きなので、正の spin = 反時計回り = 角度が減る）
+        let d0 = if p.spin < 0.0 { 1.0 } else { -1.0 };
+        let (start, dirs) = match &mv {
+            None => (vec![sched(order(g))], vec![d0]),
+            // 後半: reverse は時間の逆でそのまま逆に回って見える。same は spin を負にした away の逆（渦も穴の向きに）
+            Some(m) => (vec![sched(order(g)), sched(order(m.g2))], vec![d0, if p.mv_reverse { d0 } else { -d0 }]),
+        };
         let spin = (0..n).map(|i| Rng(o.seed, i as u64, 137).r(-2.0, 2.0)).collect();
         let r0 = p.radius * t0.w.min(t0.h) as f64;
         // 既定は穴の回る向きと逆に巻く（spin ≥ 0 の反時計回りなら、外から内へ時計回り = 返さない）
@@ -332,8 +410,12 @@ impl<'a> BlackHole<'a> {
         } else {
             let mirror = (p.spin < 0.0) != p.trail.flip;
             // 穴の中心から画面のいちばん遠い角まで
-            let (cx, cy) = (g.0 + scr.ox as f64, g.1 + scr.oy as f64);
-            let far = [(0.0, 0.0), (scr.fw as f64, 0.0), (0.0, scr.fh as f64), (scr.fw as f64, scr.fh as f64)].iter().map(|&(x, y)| (x - cx).hypot(y - cy)).fold(0.0, f64::max);
+            // 2 つの場所があれば大きい方
+            let far_of = |g: (f64, f64)| {
+                let (cx, cy) = (g.0 + scr.ox as f64, g.1 + scr.oy as f64);
+                [(0.0, 0.0), (scr.fw as f64, 0.0), (0.0, scr.fh as f64), (scr.fw as f64, scr.fh as f64)].iter().map(|&(x, y)| (x - cx).hypot(y - cy)).fold(0.0, f64::max)
+            };
+            let far = far_of(g).max(mv.as_ref().map_or(0.0, |m| far_of(m.g2)));
             let (sc, n) = if p.trail.size.is_nan() {
                 // 画面全体: 目から外の長方形の辺までのいちばん近い距離が、いちばん遠い角に届く（どう回っても覆う）
                 let one = Golden::new(1, mirror);
@@ -351,7 +433,38 @@ impl<'a> BlackHole<'a> {
             let from = gd.len[i0.saturating_sub(1)];
             (Some(gd), sc, from)
         };
-        BlackHole { alpha: t.params.alpha, t, shapes, photo, canvas, full, scr, p, g, r0, start, spin, total, reverse: name == "blackhole-build", shape, trail_sc, trail_from }
+        BlackHole { alpha: t.params.alpha, t, shapes, photo, canvas, full, scr, p, g, r0, start, spin, total, reverse: name == "blackhole-build", shape, trail_sc, trail_from, dirs, mv }
+    }
+
+    /// 動画の時刻 t の様子
+    fn state(&self, t: f64) -> St {
+        let s = self.p.spin * TAU;
+        let Some(m) = &self.mv else {
+            let tt = if self.reverse { self.total - t } else { t };
+            return St { half: 0, lt: Some(tt), c: self.g, rot: s * tt };
+        };
+        if t < m.ta {
+            return St { half: 0, lt: Some(t), c: self.g, rot: s * t };
+        }
+        if t < m.ta + self.p.mv {
+            let u = (t - m.ta) / self.p.mv;
+            let e = smooth(u);
+            let c = (self.g.0 + (m.g2.0 - self.g.0) * e, self.g.1 + (m.g2.1 - self.g.1) * e);
+            // reverse: 回る速さを spin × cos(π u) にし、動く間の回転の合計を 0 に（後半が 2 つ目の away の時間の逆とそろう）
+            let rot = if self.p.mv_reverse { s * (m.ta + self.p.mv * (std::f64::consts::PI * u).sin() / std::f64::consts::PI) } else { s * t };
+            return St { half: 0, lt: None, c, rot };
+        }
+        let lt = self.total - t;
+        St { half: 1, lt: Some(lt), c: m.g2, rot: if self.p.mv_reverse { s * lt } else { s * t } }
+    }
+
+    /// 様子の穴の半径（動く形は途中で閉じない）
+    fn radius_at(&self, st: &St) -> f64 {
+        match (st.lt, &self.mv) {
+            (None, _) => self.r0,
+            (Some(lt), Some(_)) => self.r0 * smooth((lt - MORPH) / self.p.open),
+            (Some(lt), None) => self.radius(lt),
+        }
     }
 
     /// 流れの時刻 tt の穴の半径
@@ -361,17 +474,8 @@ impl<'a> BlackHole<'a> {
         self.r0 * opened.min(closing)
     }
 
-    /// 渦の向き（画面の角度の増える向き。y が下向きなので、正の spin = 反時計回り = 角度が減る）
-    fn dir(&self) -> f64 {
-        if self.p.spin < 0.0 {
-            1.0
-        } else {
-            -1.0
-        }
-    }
-
-    /// 吸い込まれ始めてから a 秒の図形 i（評価の座標）と不透明さ。消えていれば None
-    fn flying(&self, i: usize, a: f64) -> Option<(Shape, f64)> {
+    /// 吸い込まれ始めてから a 秒の図形 i（評価の座標）と不透明さ。消えていれば None。g は穴の中心・dir は渦の向き
+    fn flying(&self, i: usize, a: f64, g: (f64, f64), dir: f64) -> Option<(Shape, f64)> {
         let p = &self.p;
         if !(0.0..p.fade).contains(&a) {
             return None;
@@ -379,7 +483,7 @@ impl<'a> BlackHole<'a> {
         let s = &self.shapes[i];
         let c = seed_of(s);
         let u = a / p.fade;
-        let (dx0, dy0) = (c.x - self.g.0, c.y - self.g.1);
+        let (dx0, dy0) = (c.x - g.0, c.y - g.1);
         let d0 = dx0.hypot(dy0);
         let th0 = dy0.atan2(dx0);
         // 近づき方: rim_at で縁に着き（だんだん速く）、残りで中心へ
@@ -391,8 +495,8 @@ impl<'a> BlackHole<'a> {
             rim * (1.0 - (u - p.rim_at) / (1.0 - p.rim_at))
         };
         // 渦: 中へ行くほど速く回る
-        let th = th0 + self.dir() * p.swirl * TAU * u.powf(1.5);
-        let (x, y) = (self.g.0 + d * th.cos(), self.g.1 + d * th.sin());
+        let th = th0 + dir * p.swirl * TAU * u.powf(1.5);
+        let (x, y) = (g.0 + d * th.cos(), g.1 + d * th.sin());
         // 縮み: shrink_time で穴の半径 × shrink_fit まで（1 まで）、中心に着くまでにさらに 0.2 倍へ
         let fit = (p.shrink_fit * self.r0 / c.size.max(1e-6)).min(1.0);
         let k = (1.0 + (fit - 1.0) * smooth(a / p.shrink_time)) * (1.0 - 0.8 * u);
@@ -401,8 +505,16 @@ impl<'a> BlackHole<'a> {
         Some((moved(s, x - c.x, y - c.y, k, th - th0 + self.spin[i] * a), self.alpha * al))
     }
 
-    /// 流れの時刻 tt の絵（評価の大きさ）
-    fn picture(&self, tt: f64) -> Vec<f64> {
+    /// 様子の絵（評価の大きさ）。動く間はキャンバスだけ
+    fn picture_at(&self, st: &St) -> Vec<f64> {
+        match st.lt {
+            None => self.canvas.clone(),
+            Some(lt) => self.picture(lt, st.half),
+        }
+    }
+
+    /// 半分 h の流れの時刻 tt の絵（評価の大きさ）
+    fn picture(&self, tt: f64, h: usize) -> Vec<f64> {
         if tt < PHOTO {
             return self.photo.to_vec();
         }
@@ -411,10 +523,12 @@ impl<'a> BlackHole<'a> {
             return self.photo.iter().zip(&self.full).map(|(p, f)| p + (f - p) * k).collect();
         }
         let mut cur = self.canvas.clone();
+        let g = if h == 0 { self.g } else { self.mv.as_ref().map_or(self.g, |m| m.g2) };
+        let start = &self.start[h];
         for (i, s) in self.shapes.iter().enumerate() {
-            if tt < self.start[i] {
+            if tt < start[i] {
                 self.t.apply_alpha(&mut cur, s, self.alpha);
-            } else if let Some((m, al)) = self.flying(i, tt - self.start[i]) {
+            } else if let Some((m, al)) = self.flying(i, tt - start[i], g, self.dirs[h]) {
                 self.t.apply_alpha(&mut cur, &m, al);
             }
         }
@@ -422,19 +536,23 @@ impl<'a> BlackHole<'a> {
     }
 
     /// 軌跡を画面に描く（GDR-ANIM-042）。線は画素ごとに覆いの最大をとって 1 回で混ぜ、影は右下に 1 画素
-    fn trail(&self, buf: &mut [u8], tt: f64) {
+    fn trail(&self, buf: &mut [u8], st: &St) {
         let Some(gd) = &self.shape else { return };
         let tr = &self.p.trail;
-        let k = self.radius(tt) / self.r0;
+        let k = self.radius_at(st) / self.r0;
         if k <= 0.0 {
             return;
         }
-        let frac = if tr.t_in <= 0.0 { 1.0 } else { ((tt - MORPH) / tr.t_in).clamp(0.0, 1.0) };
+        let frac = match st.lt {
+            None => 1.0,
+            Some(_) if tr.t_in <= 0.0 => 1.0,
+            Some(lt) => ((lt - MORPH) / tr.t_in).clamp(0.0, 1.0),
+        };
         let (fw, fh) = (self.scr.fw, self.scr.fh);
-        let (cx, cy) = (self.g.0 + self.scr.ox as f64, self.g.1 + self.scr.oy as f64);
+        let (cx, cy) = (st.c.0 + self.scr.ox as f64, st.c.1 + self.scr.oy as f64);
         // 単位の座標 → 画面: φ を r0 × size に。角度は反時計回りが正（画面は y が下向きなので符号を返す）
         let sc = self.trail_sc;
-        let th = -(tr.angle.to_radians() + if tr.rotate { self.p.spin * TAU * tt } else { 0.0 });
+        let th = -(tr.angle.to_radians() + if tr.rotate { st.rot } else { 0.0 });
         let (si, co) = th.sin_cos();
         let to = |p: (f64, f64)| (cx + sc * (p.0 * co - p.1 * si), cy + sc * (p.0 * si + p.1 * co));
         // 描く線分（線分と不透明さ）
@@ -512,16 +630,16 @@ impl<'a> BlackHole<'a> {
     }
 
     /// 穴を画面に描く（回る腕・縁の光の輪・にじみ）
-    fn hole(&self, buf: &mut [u8], tt: f64) {
-        let r = self.radius(tt);
+    fn hole(&self, buf: &mut [u8], st: &St) {
+        let r = self.radius_at(st);
         if r < 0.5 {
             return;
         }
         let p = &self.p;
         let (fw, fh) = (self.scr.fw, self.scr.fh);
-        let (cx, cy) = (self.g.0 + self.scr.ox as f64, self.g.1 + self.scr.oy as f64);
+        let (cx, cy) = (st.c.0 + self.scr.ox as f64, st.c.1 + self.scr.oy as f64);
         let k = r / self.r0;
-        let rot = p.spin * TAU * tt;
+        let rot = st.rot;
         let rw = (p.ring_width * r).max(0.8);
         let reach = r + (3.0 * rw).max(p.glow * r * 3.0);
         let (x0, x1) = (((cx - reach).floor().max(0.0)) as usize, ((cx + reach).ceil().min(fw as f64 - 1.0)).max(0.0) as usize);
@@ -566,16 +684,16 @@ impl<'a> BlackHole<'a> {
 
 impl Fx for BlackHole<'_> {
     fn draw(&self, buf: &mut [u8], t: f64) {
-        let tt = if self.reverse { self.total - t } else { t };
-        let img = self.scr.render(&self.picture(tt));
+        let st = self.state(t);
+        let img = self.scr.render(&self.picture_at(&st));
         buf.copy_from_slice(&img);
-        self.trail(buf, tt);
-        self.hole(buf, tt);
+        self.trail(buf, &st);
+        self.hole(buf, &st);
     }
     fn note(&self) -> String {
         format!(
             "{}・図形 {}・穴の半径 {:.0} 画素・{:.2} 回転毎秒・消えるまで {:.1} 秒",
-            if self.reverse { "黒い穴から組み上がる" } else { "黒い穴に吸い込まれる" },
+            if self.mv.is_some() { "黒い穴が動いて組み上げ直す" } else if self.reverse { "黒い穴から組み上がる" } else { "黒い穴に吸い込まれる" },
             self.shapes.len(),
             self.r0,
             self.p.spin,
@@ -618,7 +736,7 @@ mod tests {
             assert!(frame(&away, 0) == ph && frame(&away, n - 1) == cv, "len {len}");
             assert!(frame(&away, 60) == scr.render(&away.full));
             // 穴が閉じ始める前に図形は全部消える
-            assert!(away.start.iter().all(|s| s + p.fade <= total - p.hold - p.close + 1e-9), "len {len}");
+            assert!(away.start[0].iter().all(|s| s + p.fade <= total - p.hold - p.close + 1e-9), "len {len}");
             // 開いている間は穴の中心が穴の色
             let mid = ((20 + scr.oy) * scr.fw + 30 + scr.ox) * 3;
             assert!(frame(&away, (4.0 * 30.0) as usize)[mid..mid + 3] == [0, 0, 0]);
@@ -633,11 +751,11 @@ mod tests {
         let o = Opts { len: 12.0, ..Opts::default() };
         let p = Params::from(&defaults());
         let b = BlackHole::new("blackhole-away", &t, &shapes, &photo, [0.0; 3], scr, (30.0, 20.0), &o, p.clone());
-        let (m, al) = b.flying(0, p.fade * 0.999).unwrap();
+        let (m, al) = b.flying(0, p.fade * 0.999, b.g, b.dirs[0]).unwrap();
         let c = seed_of(&m);
         assert!((c.x - 30.0).hypot(c.y - 20.0) < 0.1 && al < 0.01);
-        assert!(b.flying(0, p.fade).is_none());
-        let (_, al) = b.flying(0, p.fade * p.rim_at).unwrap();
+        assert!(b.flying(0, p.fade, b.g, b.dirs[0]).is_none());
+        let (_, al) = b.flying(0, p.fade * p.rim_at, b.g, b.dirs[0]).unwrap();
         assert!((al - b.alpha * p.keep).abs() < 1e-9);
     }
 
@@ -698,6 +816,59 @@ mod tests {
         // 数を書けば その倍率
         let fixed = mk(&[("trail", "golden"), ("trail-size", "9")]);
         assert!((fixed.trail_sc - fixed.r0 * 9.0 / PHI).abs() < 1e-9 && fixed.shape.as_ref().unwrap().spiral.len() == 10 * 24 + 1);
+    }
+
+    #[test]
+    fn moves_and_rebuilds() {
+        // blackhole-move: 前半は 1 つ目の場所の away・後半は 2 つ目の場所の away の時間の逆・動く間も穴は開いたまま
+        let (w, h) = (80, 40);
+        let t = Target { w, h, px: vec![0.0; w * h * 3], mask: vec![true; w * h], params: FitParams::default(), palette: Vec::new(), digit: None };
+        let shapes: Vec<Shape> = (0..40).map(|i| sh(4.0 + (i % 10) as f64 * 8.0, 6.0 + (i / 10) as f64 * 9.0, 3.0 + (i % 3) as f64, PINK)).collect();
+        let photo: Vec<f64> = (0..w * h * 3).map(|i| (i % 251) as f64).collect();
+        let (scr, _, _) = place(w, h, None);
+        let frame = |b: &BlackHole, tt: f64| {
+            let mut buf = vec![0u8; scr.fw * scr.fh * 3];
+            b.draw(&mut buf, tt);
+            buf
+        };
+        let (g1, g2) = ((24.0, 20.0), (56.0, 20.0));
+        // 長さはコマに割り切れる値（前半 11 秒・比べる away は 12.5 秒）
+        let o = Opts { len: 24.5, ..Opts::default() };
+        let p = Params::from(&defaults());
+        p.check_move(24.5).unwrap();
+        let mv = BlackHole::with_move("blackhole-move", &t, &shapes, &photo, [20.0, 30.0, 40.0], scr, g1, None, &o, p.clone());
+        // 2 つ目を書かなければ左右に返した所
+        assert!(mv.mv.as_ref().unwrap().g2 == g2);
+        let (n, total) = o.frames();
+        let ta = mv.mv.as_ref().unwrap().ta;
+        assert!((ta - (total - p.mv) / 2.0).abs() < 1e-9);
+        // 最初と最後のコマは写真
+        let ph = scr.render(&photo);
+        assert!(frame(&mv, 0.0) == ph && frame(&mv, (n - 1) as f64 / 30.0) == ph);
+        // 前半・後半は、長さ Ta + close + hold の away（1 つ目・2 つ目の場所）と同じコマ
+        let oa = Opts { len: ta + p.close + p.hold, ..Opts::default() };
+        let a1 = BlackHole::new("blackhole-away", &t, &shapes, &photo, [20.0, 30.0, 40.0], scr, g1, &oa, p.clone());
+        let a2 = BlackHole::new("blackhole-away", &t, &shapes, &photo, [20.0, 30.0, 40.0], scr, g2, &oa, p.clone());
+        for lt in [0.5, 2.5, 4.0, 6.0, ta - 0.2] {
+            assert!(frame(&mv, lt) == frame(&a1, lt), "前半 {lt}");
+            assert!(frame(&mv, total - lt) == frame(&a2, lt), "後半 {lt}");
+        }
+        // 動く間: 穴は開いたまま・中心は 1 つ目から 2 つ目へ・角度は途切れない
+        for f in 0..=20 {
+            let tt = ta + p.mv * f as f64 / 20.0;
+            let st = mv.state(tt);
+            assert!((mv.radius_at(&st) - mv.r0).abs() < 1e-9);
+            assert!(st.c.0 >= g1.0 - 1e-9 && st.c.0 <= g2.0 + 1e-9);
+        }
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        assert!(near(mv.state(ta - 1e-9).rot, mv.state(ta).rot) && near(mv.state(ta + p.mv - 1e-9).rot, mv.state(ta + p.mv).rot));
+        // same: 後半も同じ向きに回り続ける・渦の向きも逆
+        let mut s = defaults();
+        s.force("move-spin", "same").unwrap();
+        let same = BlackHole::with_move("blackhole-move", &t, &shapes, &photo, [20.0, 30.0, 40.0], scr, g1, Some(g2), &o, Params::from(&s));
+        assert!(same.state(total - 1.0).rot > same.state(ta + p.mv).rot && same.dirs[1] == -same.dirs[0]);
+        // 長さの検査: 既定の値で 14.5 秒が要る
+        assert!(p.check_move(14.0).is_err() && p.check_move(15.0).is_ok());
     }
 
     #[test]
