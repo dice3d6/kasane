@@ -47,6 +47,9 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "streak-width", ty: Ty::Num(0.1, 4.0, 1.4), help: "筋の太さ（穴の半径に対する倍率）" },
     Spec { name: "streak-life", ty: Ty::Num(0.0, 30.0, 5.0), help: "筋が細く薄くなって消えるまで（秒。0 で消えない）" },
     Spec { name: "streak-color", ty: Ty::Color("000000"), help: "筋の色" },
+    Spec { name: "to", ty: Ty::Text(""), help: "blackhole-move で組み上がる絵（2 枚目。入力と同じ大きさ・設定で描く。空なら入力の絵。GDR-ANIM-045）" },
+    Spec { name: "to-shape", ty: Ty::Text(""), help: "2 枚目の図形の種類（--shape と同じ書き方。digit は使えない。空なら入力と同じ）" },
+    Spec { name: "to-n", ty: Ty::NumOr(1.0, 1.0e6, "入力と同じ"), help: "2 枚目の図形の数" },
     Spec { name: "trail", ty: Ty::Choice(&["none", "spiral", "golden"], "none"), help: "穴のまわりの軌跡（spiral 黄金螺旋の線・golden 黄金長方形の正方形の区切り付き。GDR-ANIM-042）" },
     Spec { name: "trail-size", ty: Ty::NumOr(2.0, 400.0, "画面全体"), help: "外の長方形の横（穴の半径に対する倍率）。付けなければ、図が回ってもいつも画面全体を覆う大きさにし、螺旋が穴に届くまで正方形を増やす" },
     Spec { name: "trail-squares", ty: Ty::Num(2.0, 40.0, 10.0), help: "正方形の数（整数。画面全体のときは穴に届く数より少なければ増やす）" },
@@ -296,6 +299,8 @@ struct Move {
 
 /// ある時刻の様子: 前半か後半か（後半は 1）・その半分の中の時刻（動く間は None）・穴の中心・回った角度（ラジアン）
 struct St {
+    /// 動画の時刻
+    t: f64,
     half: usize,
     lt: Option<f64>,
     c: (f64, f64),
@@ -331,6 +336,19 @@ pub struct BlackHole<'a> {
     /// 軌跡の単位 → 画面の倍率と、線が伸び始める弧の長さ（画面の外の部分を飛ばす）
     trail_sc: f64,
     trail_from: f64,
+    /// 組み上がる 2 枚目（GDR-ANIM-045）
+    b: Option<Second<'a>>,
+}
+
+/// 組み上がる 2 枚目の絵（GDR-ANIM-045）
+struct Second<'a> {
+    shapes: &'a [Shape],
+    photo: &'a [f64],
+    full: Vec<f64>,
+    canvas: Vec<f64>,
+    spin: Vec<f64>,
+    /// overlap: 戻り終わる時刻 e_j ／ sequential: 2 つ目の場所の away の吸い込まれ始め
+    times: Vec<f64>,
 }
 
 /// 黄金螺旋と黄金長方形の区切り（GDR-ANIM-042）
@@ -504,7 +522,53 @@ impl<'a> BlackHole<'a> {
             let from = gd.len[i0.saturating_sub(1)];
             (Some(gd), sc, from)
         };
-        BlackHole { alpha: t.params.alpha, t, shapes, photo, canvas, full, scr, p, g, r0, start, spin, total, reverse: name == "blackhole-build", shape, trail_sc, trail_from, dirs, mv }
+        BlackHole { alpha: t.params.alpha, t, shapes, photo, canvas, full, scr, p, g, r0, start, spin, total, reverse: name == "blackhole-build", shape, trail_sc, trail_from, dirs, mv, b: None }
+    }
+
+    /// 組み上がる絵を 2 枚目にする（blackhole-move のとき。GDR-ANIM-045）。2 枚目の順は 2 つ目の場所の away の時刻で、
+    /// overlap はその時間の逆 e_j = T − s'_j（S0 + lag〜E1）に戻り終わる
+    pub fn with_second(mut self, shapes: &'a [Shape], photo: &'a [f64], base: [f64; 3], seed: u64) -> BlackHole<'a> {
+        let Some(m) = &self.mv else { return self };
+        let p = &self.p;
+        let canvas: Vec<f64> = (0..self.t.w * self.t.h * 3).map(|i| base[i % 3]).collect();
+        let mut full = canvas.clone();
+        for s in shapes {
+            self.t.apply_alpha(&mut full, s, self.alpha);
+        }
+        let n = shapes.len();
+        let q: Vec<f64> = match p.order.as_str() {
+            "far" => order_w(shapes, m.g2, p.order_size).iter().map(|q| 1.0 - q).collect(),
+            "random" => {
+                let mut idx: Vec<(f64, usize)> = (0..n).map(|i| (Rng(seed, i as u64, 179).f(), i)).collect();
+                idx.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut q = vec![0.0; n];
+                for (r, &(_, i)) in idx.iter().enumerate() {
+                    q[i] = r as f64 / (n.max(2) - 1) as f64;
+                }
+                q
+            }
+            _ => order_w(shapes, m.g2, p.order_size),
+        };
+        let s0 = MORPH + p.open;
+        let span = if m.overlap { m.e1 - m.lag - m.s0 } else { p.move_half(self.total).1 }.max(0.0);
+        let away: Vec<f64> = q.iter().map(|q| s0 + span * q.powf(1.0 / p.accel)).collect();
+        let times = if m.overlap { away.iter().map(|s| self.total - s).collect() } else { away };
+        let spin = (0..n).map(|i| Rng(seed, i as u64, 139).r(-2.0, 2.0)).collect();
+        self.b = Some(Second { shapes, photo, full, canvas, spin, times });
+        self
+    }
+
+    /// 地（2 枚目があれば、1 枚目の地から 2 枚目の地へなめらかに移る）
+    fn canvas_at(&self, t: f64) -> Vec<f64> {
+        let (Some(b), Some(m)) = (&self.b, &self.mv) else { return self.canvas.clone() };
+        let w = if m.overlap { smooth((t - m.s0) / (m.e1 - m.s0)) } else { smooth((t - m.ta) / self.p.mv) };
+        if w <= 0.0 {
+            return self.canvas.clone();
+        }
+        if w >= 1.0 {
+            return b.canvas.clone();
+        }
+        self.canvas.iter().zip(&b.canvas).map(|(a, c)| a + (c - a) * w).collect()
     }
 
     /// 動画の時刻 t の様子
@@ -512,7 +576,7 @@ impl<'a> BlackHole<'a> {
         let s = self.p.spin * TAU;
         let Some(m) = &self.mv else {
             let tt = if self.reverse { self.total - t } else { t };
-            return St { half: 0, lt: Some(tt), c: self.g, rot: s * tt };
+            return St { t, half: 0, lt: Some(tt), c: self.g, rot: s * tt };
         };
         if m.overlap {
             // overlap: S0〜E1 にずっと動き、回る速さは spin × cos(π u)（reverse）
@@ -528,20 +592,20 @@ impl<'a> BlackHole<'a> {
             } else {
                 s * (m.s0 - (t - m.e1))
             };
-            return St { half: 2, lt: Some(t), c: self.path(smooth(u)), rot };
+            return St { t, half: 2, lt: Some(t), c: self.path(smooth(u)), rot };
         }
         if t < m.ta {
-            return St { half: 0, lt: Some(t), c: self.g, rot: s * t };
+            return St { t, half: 0, lt: Some(t), c: self.g, rot: s * t };
         }
         if t < m.ta + self.p.mv {
             let u = (t - m.ta) / self.p.mv;
             let c = self.path(smooth(u));
             // reverse: 回る速さを spin × cos(π u) にし、動く間の回転の合計を 0 に（後半が 2 つ目の away の時間の逆とそろう）
             let rot = if self.p.mv_reverse { s * (m.ta + self.p.mv * (std::f64::consts::PI * u).sin() / std::f64::consts::PI) } else { s * t };
-            return St { half: 0, lt: None, c, rot };
+            return St { t, half: 0, lt: None, c, rot };
         }
         let lt = self.total - t;
-        St { half: 1, lt: Some(lt), c: m.g2, rot: if self.p.mv_reverse { s * lt } else { s * t } }
+        St { t, half: 1, lt: Some(lt), c: m.g2, rot: if self.p.mv_reverse { s * lt } else { s * t } }
     }
 
     /// 穴の道筋（進み e は 0〜1）。うねりは 2 点を結ぶ線に直角な向きの波で、両端で 0（GDR-ANIM-044）
@@ -583,11 +647,15 @@ impl<'a> BlackHole<'a> {
 
     /// 吸い込まれ始めてから a 秒の図形 i（評価の座標）と不透明さ。消えていれば None。g は穴の中心・dir は渦の向き
     fn flying(&self, i: usize, a: f64, g: (f64, f64), dir: f64) -> Option<(Shape, f64)> {
+        self.fly(&self.shapes[i], self.spin[i], a, g, dir)
+    }
+
+    /// 図形 s（回る速さ sp）が吸い込まれ始めてから a 秒の形と不透明さ
+    fn fly(&self, s: &Shape, sp: f64, a: f64, g: (f64, f64), dir: f64) -> Option<(Shape, f64)> {
         let p = &self.p;
         if !(0.0..p.fade).contains(&a) {
             return None;
         }
-        let s = &self.shapes[i];
         let c = seed_of(s);
         let u = a / p.fade;
         let (dx0, dy0) = (c.x - g.0, c.y - g.1);
@@ -609,7 +677,7 @@ impl<'a> BlackHole<'a> {
         let k = (1.0 + (fit - 1.0) * smooth(a / p.shrink_time)) * (1.0 - 0.8 * u);
         // 不透明さ: 縁までは keep までゆっくり、縁を越えて 0 へ
         let al = if u < p.rim_at { 1.0 - (1.0 - p.keep) * u / p.rim_at } else { p.keep * (1.0 - (u - p.rim_at) / (1.0 - p.rim_at)) };
-        Some((moved(s, x - c.x, y - c.y, k, th - th0 + self.spin[i] * a), self.alpha * al))
+        Some((moved(s, x - c.x, y - c.y, k, th - th0 + sp * a), self.alpha * al))
     }
 
     /// 様子の絵（評価の大きさ）。動く間はキャンバスだけ
@@ -618,7 +686,7 @@ impl<'a> BlackHole<'a> {
             return self.picture_overlap(st.lt.unwrap_or(0.0), st.c);
         }
         match st.lt {
-            None => self.canvas.clone(),
+            None => self.canvas_at(st.t),
             Some(lt) => self.picture(lt, st.half),
         }
     }
@@ -627,18 +695,47 @@ impl<'a> BlackHole<'a> {
     /// 飛ぶ先・出てくる元はその時の穴の中心 c
     fn picture_overlap(&self, t: f64, c: (f64, f64)) -> Vec<f64> {
         let Some(m) = &self.mv else { return self.canvas.clone() };
-        let mix = |k: f64| self.photo.iter().zip(&self.full).map(|(p, f)| p + (f - p) * k).collect::<Vec<f64>>();
-        if t < PHOTO || t >= self.total - PHOTO {
+        let mix = |photo: &[f64], full: &[f64], k: f64| photo.iter().zip(full).map(|(p, f)| p + (f - p) * k).collect::<Vec<f64>>();
+        // 終わりは 2 枚目があればその絵と写真
+        let (ephoto, efull): (&[f64], &[f64]) = match &self.b {
+            Some(b) => (b.photo, &b.full),
+            None => (self.photo, &self.full),
+        };
+        if t < PHOTO {
             return self.photo.to_vec();
         }
+        if t >= self.total - PHOTO {
+            return ephoto.to_vec();
+        }
         if t < MORPH {
-            return mix(smooth(t - PHOTO));
+            return mix(self.photo, &self.full, smooth(t - PHOTO));
         }
         if t >= self.total - MORPH {
-            return mix(smooth(self.total - PHOTO - t));
+            return mix(ephoto, efull, smooth(self.total - PHOTO - t));
+        }
+        let fade = self.p.fade;
+        if let Some(b) = &self.b {
+            // 2 枚: 地 → 1 枚目の全部（置いた順）→ 2 枚目の全部（置いた順）。1 枚目は戻らない
+            let mut cur = self.canvas_at(t);
+            for (i, s) in self.shapes.iter().enumerate() {
+                let si = self.start[0][i];
+                if t < si {
+                    self.t.apply_alpha(&mut cur, s, self.alpha);
+                } else if let Some((sh, al)) = self.fly(s, self.spin[i], t - si, c, self.dirs[0]) {
+                    self.t.apply_alpha(&mut cur, &sh, al);
+                }
+            }
+            for (j, s) in b.shapes.iter().enumerate() {
+                let ej = b.times[j];
+                if t >= ej {
+                    self.t.apply_alpha(&mut cur, s, self.alpha);
+                } else if let Some((sh, al)) = self.fly(s, b.spin[j], ej - t, c, self.dirs[1]) {
+                    self.t.apply_alpha(&mut cur, &sh, al);
+                }
+            }
+            return cur;
         }
         let mut cur = self.canvas.clone();
-        let fade = self.p.fade;
         for (i, s) in self.shapes.iter().enumerate() {
             let (si, ei) = (self.start[0][i], self.start[0][i] + m.lag);
             if t < si || t >= ei {
@@ -727,20 +824,24 @@ impl<'a> BlackHole<'a> {
 
     /// 半分 h の流れの時刻 tt の絵（評価の大きさ）
     fn picture(&self, tt: f64, h: usize) -> Vec<f64> {
+        // 後半（h = 1）は 2 枚目があればその図形・写真・地（GDR-ANIM-045）
+        let (shapes, photo, full, canvas, spin, start): (&[Shape], &[f64], &[f64], &[f64], &[f64], &[f64]) = match (&self.b, h) {
+            (Some(b), 1) => (b.shapes, b.photo, &b.full, &b.canvas, &b.spin, &b.times),
+            _ => (self.shapes, self.photo, &self.full, &self.canvas, &self.spin, &self.start[h]),
+        };
         if tt < PHOTO {
-            return self.photo.to_vec();
+            return photo.to_vec();
         }
         if tt < MORPH {
             let k = smooth(tt - PHOTO);
-            return self.photo.iter().zip(&self.full).map(|(p, f)| p + (f - p) * k).collect();
+            return photo.iter().zip(full).map(|(p, f)| p + (f - p) * k).collect();
         }
-        let mut cur = self.canvas.clone();
+        let mut cur = canvas.to_vec();
         let g = if h == 0 { self.g } else { self.mv.as_ref().map_or(self.g, |m| m.g2) };
-        let start = &self.start[h];
-        for (i, s) in self.shapes.iter().enumerate() {
+        for (i, s) in shapes.iter().enumerate() {
             if tt < start[i] {
                 self.t.apply_alpha(&mut cur, s, self.alpha);
-            } else if let Some((m, al)) = self.flying(i, tt - start[i], g, self.dirs[h]) {
+            } else if let Some((m, al)) = self.fly(s, spin[i], tt - start[i], g, self.dirs[h]) {
                 self.t.apply_alpha(&mut cur, &m, al);
             }
         }
@@ -1153,6 +1254,60 @@ mod tests {
         let px = ((c.1.round() as usize + scr.oy) * scr.fw + c.0.round() as usize + scr.ox) * 3;
         let (fs, fnn) = (frame(&sb, tt), frame(&nb, tt));
         assert!(fs[px] < fnn[px]);
+    }
+
+    #[test]
+    fn builds_second_picture() {
+        // 2 枚目（GDR-ANIM-045）: 最初は 1 枚目の写真・最後は 2 枚目の写真・地はなめらかに移る・2 枚目は 2 つ目の場所に近いほど遅く戻る
+        let (w, h) = (80, 40);
+        let t = Target { w, h, px: vec![0.0; w * h * 3], mask: vec![true; w * h], params: FitParams::default(), palette: Vec::new(), digit: None };
+        let sa: Vec<Shape> = (0..40).map(|i| sh(4.0 + (i % 10) as f64 * 8.0, 6.0 + (i / 10) as f64 * 9.0, 3.0 + (i % 3) as f64, PINK)).collect();
+        let sb: Vec<Shape> = (0..30).map(|i| sh(6.0 + (i % 10) as f64 * 7.5, 8.0 + (i / 10) as f64 * 11.0, 2.5 + (i % 2) as f64, [40.0, 90.0, 200.0])).collect();
+        let pa: Vec<f64> = (0..w * h * 3).map(|i| (i % 251) as f64).collect();
+        let pb: Vec<f64> = (0..w * h * 3).map(|i| (i % 97) as f64 + 100.0).collect();
+        let (scr, _, _) = place(w, h, None);
+        let frame = |b: &BlackHole, tt: f64| {
+            let mut buf = vec![0u8; scr.fw * scr.fh * 3];
+            b.draw(&mut buf, tt);
+            buf
+        };
+        let (g1, g2) = ((24.0, 20.0), (56.0, 20.0));
+        for flow in ["overlap", "sequential"] {
+            let mut s = defaults();
+            s.force("flow", flow).unwrap();
+            s.force("streak", "0").unwrap();
+            let p = Params::from(&s);
+            let o = Opts { len: 24.0, ..Opts::default() };
+            let (n, total) = o.frames();
+            let b = BlackHole::with_move("blackhole-move", &t, &sa, &pa, [20.0, 30.0, 40.0], scr, g1, Some(g2), &o, p.clone()).with_second(&sb, &pb, [200.0, 180.0, 160.0], 0);
+            assert!(frame(&b, 0.0) == scr.render(&pa), "{flow}");
+            assert!(frame(&b, (n - 1) as f64 / 30.0) == scr.render(&pb), "{flow}");
+            // 地: 1 枚目の地 → 2 枚目の地。途中で跳ねない
+            let mut prev = b.canvas_at(0.0)[0];
+            assert!((prev - 20.0).abs() < 1e-9 && (b.canvas_at(total)[0] - 200.0).abs() < 1e-9);
+            for j in 1..=480 {
+                let c = b.canvas_at(total * j as f64 / 480.0)[0];
+                assert!(c >= prev - 1e-9 && c - prev < 8.0, "{flow} {j}");
+                prev = c;
+            }
+            let sec = b.b.as_ref().unwrap();
+            if flow == "overlap" {
+                let m = b.mv.as_ref().unwrap();
+                // e_j は S0 + lag〜E1・2 つ目の場所に近いほど遅い
+                assert!(sec.times.iter().all(|e| *e >= m.s0 + m.lag - 1e-9 && *e <= m.e1 + 1e-9));
+                // 順は近さ 7 割・小ささ 3 割なので、近い半分が遠い半分より平均して遅く戻る
+                let d = |k: usize| (seed_of(&sb[k]).x - g2.0).hypot(seed_of(&sb[k]).y - g2.1);
+                let mut idx: Vec<usize> = (0..sb.len()).collect();
+                idx.sort_by(|&i, &j| d(i).total_cmp(&d(j)));
+                let mean = |v: &[usize]| v.iter().map(|&k| sec.times[k]).sum::<f64>() / v.len() as f64;
+                let (near, far) = idx.split_at(idx.len() / 2);
+                assert!(mean(near) > mean(far));
+                // 飛び始め・戻り終わりの前後で色が跳ねない（置いた順のまま重ねる）
+                let s0 = b.start[0][3];
+                let (f0, f1) = (frame(&b, s0 - 1e-4), frame(&b, s0 + 1e-4));
+                assert!(f0.iter().zip(&f1).all(|(x, y)| (*x as i32 - *y as i32).abs() <= 2));
+            }
+        }
     }
 
     #[test]

@@ -1053,6 +1053,37 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             let hp = effect::HoleParams::from(&o.hole_set);
             if name == "blackhole-move" { hp.check_move(len)? } else { hp.check(len)? }
         }
+        // 組み上がる 2 枚目（GDR-ANIM-045）
+        let to = o.hole_set.str("to").trim().to_string();
+        if !to.is_empty() && name != "blackhole-move" {
+            return Err("--effect-hole-to は --effect-type blackhole-move と一緒に使います".into());
+        }
+        if to.is_empty()
+            && let Some(k) = ["to-shape", "to-n"].iter().find(|k| o.hole_set.is_given(k))
+        {
+            return Err(format!("--effect-hole-{k} は --effect-hole-to（組み上がる 2 枚目）と一緒に使います"));
+        }
+        if !to.is_empty() {
+            for (on, k) in [(o.movie.is_some(), "--movie"), (o.quiz.is_some(), "--quiz"), (o.parts.is_some(), "--parts"), (o.every.is_some(), "-e")] {
+                if on {
+                    return Err(format!("--effect-hole-to は {k} と一緒に使えません（2 枚目を描くとその出力を上書きする）"));
+                }
+            }
+            if o.kinds.only() == Some(Kind::Digit) {
+                return Err("--effect-hole-to は --shape digit と一緒に使えません".into());
+            }
+            let ts = o.hole_set.str("to-shape").trim();
+            if !ts.is_empty() {
+                let k = Kinds::parse(ts).map_err(|e| format!("--effect-hole-to-shape: {e}"))?;
+                if k.only() == Some(Kind::Digit) {
+                    return Err("--effect-hole-to-shape に digit は使えません".into());
+                }
+            }
+            let n = o.hole_set.num("to-n");
+            if !n.is_nan() && n.fract() != 0.0 {
+                return Err(format!("--effect-hole-to-n は整数です: {n}"));
+            }
+        }
         if name == "blackhole-move" && o.hole_set.str("flow") == "sequential" && o.hole_set.is_given("lag") {
             return Err("--effect-hole-lag は --effect-hole-flow overlap（既定）のときに使います".into());
         }
@@ -1423,6 +1454,10 @@ fn inputs(o: &Opt, layers: &[Layer]) -> Vec<iocheck::File> {
         }
     };
     one(&mut v, "--to", &o.to);
+    let hole_to = o.hole_set.str("to").trim();
+    if !hole_to.is_empty() {
+        v.push(File::new("--effect-hole-to", hole_to));
+    }
     one(&mut v, "--region", &o.region);
     one(&mut v, "--holes", &o.holes);
     one(&mut v, "--effect-region", &o.effect_region);
@@ -2108,6 +2143,9 @@ fn run(o: &Opt) -> Result<(), String> {
         work.orig = Some(work.px.clone());
         prep::apply(&mut work.px, work.w, work.h, st.prep);
     }
+    // 組み上がる 2 枚目（GDR-ANIM-045）: 1 枚目を描く前に読み、評価の大きさに切り抜く（読めなければ描く前に誤り）
+    let hole_to = o.hole_set.str("to").trim().to_string();
+    let hole_b: Option<Vec<f64>> = if o.effect.is_some() && !hole_to.is_empty() { Some(fit_to(&bmp::load(&hole_to)?, work.w, work.h)) } else { None };
     // 部品箱の全画面の完成形は、入力が評価の大きさより大きければ元の解像度から作る（不透明な絵だけ。GDR-ANIM-013）
     // エフェクトの背景も同じ（GDR-ANIM-017）
     if (o.parts.is_some() && o.parts_quiz || o.effect.is_some()) && src.opaque.is_none() && src.w > work.w {
@@ -2179,6 +2217,30 @@ fn run(o: &Opt) -> Result<(), String> {
             let t = Target { w: work.w, h: work.h, px: Vec::new(), mask: vec![true; work.w * work.h], params: Params { alpha: o.alpha, ..Params::default() }, palette: Vec::new(), digit: None };
             morph::write(&t, &d.placed, &db.placed, (d.avg, db.avg), &scr, o.threads, movie::open(mp4)).map_err(|e| format!("モーフィング: {e}"))?;
             say!("→ {mp4}（モーフィングの動画）");
+        }
+        if let (Some(mp4), Some(raw)) = (&o.effect, &hole_b) {
+            // 2 枚目を同じ大きさ・設定で描く（種類と数は --effect-hole-to-shape・to-n で替えられる）
+            let mut wb = Work { px: raw.clone(), ow: work.ow, oh: work.oh, w: work.w, h: work.h, k: work.k, opaque: None, orig: None, hi: None };
+            if let Some(st) = o.style
+                && !st.prep.is_empty()
+            {
+                wb.orig = Some(wb.px.clone());
+                prep::apply(&mut wb.px, wb.w, wb.h, st.prep);
+            }
+            let mut lb = (*ly).clone();
+            let ts = o.hole_set.str("to-shape").trim();
+            if !ts.is_empty() {
+                lb.kinds = Kinds::parse(ts)?;
+            }
+            let tn = o.hole_set.num("to-n");
+            if !tn.is_nan() {
+                lb.n = tn as usize;
+            }
+            let db = draw(&cm, &wb, &lb, started)?;
+            say!("組み上がる絵 {hole_to}: 図形 {}（重なりで捨てた {}）", db.count, db.discarded);
+            let t = Target { w: work.w, h: work.h, px: Vec::new(), mask: vec![true; work.w * work.h], params: Params { alpha: o.alpha, ..Params::default() }, palette: Vec::new(), digit: None };
+            let pb = wb.orig.clone().unwrap_or_else(|| wb.px.clone());
+            write_effect(o, mp4, &work, &d.placed, &t, d.avg, Some((&db.placed, &pb, db.avg)))?;
         }
         if let (Some(res), Some(mp4)) = (&d.movie, &o.movie) {
             res.clone()?;
@@ -3638,8 +3700,14 @@ fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Re
         }
         }
     }
-    if let Some(mp4) = &o.effect {
-        write_effect(o, mp4, &work, &placed, &t, avg)?;
+    // 組み上がる 2 枚目があるときは、2 枚目も描いてから run で書く（GDR-ANIM-045）
+    if let Some(mp4) = &o.effect
+        && o.hole_set.str("to").trim().is_empty()
+    {
+        write_effect(o, mp4, &work, &placed, &t, avg, None)?;
+    }
+    if o.effect.is_some() && !o.hole_set.str("to").trim().is_empty() {
+        d.placed = placed.clone();
     }
     Ok(d)
 }
@@ -3790,7 +3858,8 @@ fn drawn_hi(placed: &[Shape], t: &Target, avg: [f64; 3], iw: usize, ih: usize, k
     full
 }
 
-fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, avg: [f64; 3]) -> Result<(), String> {
+/// second は組み上がる 2 枚目（図形・写真・地の色。blackhole-move。GDR-ANIM-045）
+fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, avg: [f64; 3], second: Option<(&[Shape], &[f64], [f64; 3])>) -> Result<(), String> {
     let (w, h, k) = (work.w, work.h, work.k);
     let name = o.effect_type.as_deref().unwrap_or("sakura");
     let inf = effect::info(name).ok_or("--effect-type が分かりません")?;
@@ -4004,7 +4073,10 @@ fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, a
             let ats: Vec<(f64, f64)> = o.effect_ats.iter().map(|&(x, y)| (x * k, y * k)).collect();
             let mvg = name == "blackhole-move";
             let g = ats.first().copied().unwrap_or(if mvg { (0.3 * w as f64, 0.5 * h as f64) } else { (0.5 * w as f64, 0.5 * h as f64) });
-            let fx = effect::BlackHole::with_move(name, t, placed, &photo, avg, scr, g, ats.get(1).copied(), &opts, effect::HoleParams::from(&o.hole_set));
+            let mut fx = effect::BlackHole::with_move(name, t, placed, &photo, avg, scr, g, ats.get(1).copied(), &opts, effect::HoleParams::from(&o.hole_set));
+            if let Some((sb, pb, ab)) = second {
+                fx = fx.with_second(sb, pb, ab, o.seed);
+            }
             let mut unused = Vec::new();
             for (given, n) in [
                 (o.effect_wind.is_some(), "--effect-wind"),
@@ -5122,6 +5194,13 @@ mod tests {
         assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-hole-flow sequential --effect-hole-lag 6").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-away --effect-hole-streak 0.5").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-hole-flow sequential --effect-len 14").is_err());
+        // 2 枚目（GDR-ANIM-045）: blackhole-move だけ・to-shape と to-n は to と・--movie などとは使えない・digit は使えない
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-hole-to c.png --effect-hole-to-shape triangle --effect-hole-to-n 500").is_ok());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-away --effect-hole-to c.png").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-hole-to-shape triangle").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-hole-to c.png --movie m.mp4").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-hole-to c.png --effect-hole-to-shape digit").is_err());
+        assert!(args("a b.svg --effect e.mp4 --effect-type blackhole-move --effect-hole-to c.png --effect-hole-to-n 10.5").is_err());
         assert!(args("a b.svg --effect e.mp4 --effect-type tornado --effect-at 30,40").is_ok());
         assert!(args("a b.svg --effect e.mp4 --effect-type sakura --effect-at 30,40").unwrap_err().contains("--effect-at"));
         assert!(args("a b.svg --effect e.mp4 --effect-type tornado-build --effect-at 30").is_err());
