@@ -371,6 +371,38 @@ fn set_quality(o: &mut Opt, v: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 数の上限（打ち間違い＝桁違いを止める高さ。今の正しい使い方の最大の 10 倍前後。GDR-CLI-009）。
+/// -n は -q の倍率を掛ける前（層の設定の n も同じ）。-s は作風の値にも掛かる（作風の値はこれより小さい）
+const LIMIT_SHAPES: usize = 1_000_000;
+const LIMIT_SIZE: f64 = 8192.0;
+const LIMIT_SEARCHES: usize = 1024;
+const LIMIT_BATCH: usize = 1024;
+const LIMIT_THREADS: usize = 1024;
+/// -e の途中の SVG の枚数
+const LIMIT_STEPS: usize = 1000;
+
+/// 何回でも書けるオプション（書いた順に足されていく。GDR-CLI-009）
+const REPEATABLE: &[&str] = &["--effect-under", "--effect-at", "--effect-sway", "--parts-finale-text", "--parts-script"];
+
+/// 手書きのオプションの名前（短い別名・対の旗は 1 つの名前にそろえる）。表のオプション・位置の引数は None。
+/// `--draft` と `-q` は別の名前（`--draft -q draft` は GDR-CLI-001 のまま通る）
+fn hand_name(a: &str) -> Option<&'static str> {
+    const ALIAS: &[(&str, &str)] = &[
+        ("-n", "--shapes"), ("-e", "--every"), ("-s", "--size"), ("-a", "--alpha"), ("-k", "--searches"), ("-q", "--quality"), ("-j", "--threads"), ("-h", "--help"),
+        ("--no-parts-avalanche", "--parts-avalanche"), ("--no-parts-burst", "--parts-burst"),
+    ];
+    const HAND: &[&str] = &[
+        "--alpha", "--anim", "--answer", "--aspect", "--batch", "--camera", "--colors", "--draft", "--effect", "--effect-alpha", "--effect-amount", "--effect-at", "--effect-color",
+        "--effect-count", "--effect-dim", "--effect-len", "--effect-region", "--effect-slide", "--effect-sway", "--effect-type", "--effect-under", "--effect-wind", "--every", "--fill",
+        "--grow", "--help", "--holes", "--layers", "--morph", "--movie", "--no-paper", "--no-parts-cues", "--palette", "--parts", "--parts-avalanche", "--parts-burst", "--parts-cues",
+        "--parts-finale-cta", "--parts-finale-text", "--parts-hype", "--parts-jingle", "--parts-jingle-extend", "--parts-music", "--parts-music-loop", "--parts-pause", "--parts-quiz",
+        "--parts-reverse", "--parts-script", "--parts-se", "--parts-texts", "--parts-ui", "--pow", "--preview", "--preview-mode", "--quality", "--quiz", "--quiz-color-len",
+        "--quiz-from", "--quiz-texts", "--region", "--searches", "--seed", "--shape", "--shapes", "--size", "--style", "--threads", "--title", "--to", "--video",
+    ];
+    let a = ALIAS.iter().find(|(s, _)| *s == a).map_or(a, |(_, l)| l);
+    HAND.iter().find(|&&h| h == a).copied()
+}
+
 fn num<T: std::str::FromStr>(k: &str, v: Option<String>) -> Result<T, String> {
     let v = v.ok_or(format!("{k} に値がありません"))?;
     v.parse().map_err(|_| format!("{k} の値が読めません: {v}"))
@@ -479,7 +511,18 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         args_files: Vec::new(),
     };
     let mut it = args;
+    // 2 回書いたら誤り（手書きのオプション。表のオプションは表が見る。GDR-CLI-009）
+    let mut seen: Vec<(&'static str, String)> = Vec::new();
     while let Some(a) = it.next() {
+        if let Some(name) = hand_name(&a) {
+            if let Some((_, first)) = seen.iter().find(|(n, _)| *n == name) {
+                let same = if *first == a { String::new() } else { format!("（{first} と {a} は同じことを決めるオプション）") };
+                return Err(format!("{a} が 2 回あります{same}"));
+            }
+            if !REPEATABLE.contains(&name) {
+                seen.push((name, a.clone()));
+            }
+        }
         match a.as_str() {
             "-h" | "--help" => return Err(String::new()),
             "-n" | "--shapes" => {
@@ -527,7 +570,12 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
                     format!("--style は {} です: {v}", STYLES.iter().map(|st| st.name).collect::<Vec<_>>().join("・"))
                 })?);
             }
-            "-j" | "--threads" => o.threads = num::<usize>(&a, it.next())?.max(1),
+            "-j" | "--threads" => {
+                o.threads = num(&a, it.next())?;
+                if !(1..=LIMIT_THREADS).contains(&o.threads) {
+                    return Err(format!("--threads は 1〜{LIMIT_THREADS} です"));
+                }
+            }
             "--draft" => set_quality(&mut o, "draft")?,
             "-q" | "--quality" => {
                 let v = it.next().ok_or("-q に値がありません（draft・low・normal・high・max）")?;
@@ -633,14 +681,16 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
                 o.quiz_lines = match it.next().as_deref() {
                     Some("lines") => true,
                     Some("shapes") => false,
-                    v => return Err(format!("--quiz-from は lines か shapes です: {v:?}")),
+                    Some(v) => return Err(format!("--quiz-from は lines か shapes です: {v}")),
+                    None => return Err("--quiz-from に値がありません".into()),
                 }
             }
             "--preview-mode" => {
                 o.scroll = match it.next().as_deref() {
                     Some("mouse") => false,
                     Some("scroll") => true,
-                    v => return Err(format!("--preview-mode は mouse か scroll です: {v:?}")),
+                    Some(v) => return Err(format!("--preview-mode は mouse か scroll です: {v}")),
+                    None => return Err("--preview-mode に値がありません".into()),
                 }
             }
             "--camera" => o.camera = Some(it.next().ok_or("--camera に値がありません")?),
@@ -670,7 +720,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
                 o.per_layer = true;
             }
             "--fill" => {
-                let v = it.next().unwrap_or_default();
+                let v = it.next().ok_or("--fill に値がありません")?;
                 o.fill = Fill::parse(&v).ok_or_else(|| format!("--fill は h・v・s です: {v}"))?;
                 o.per_layer = true;
             }
@@ -762,17 +812,18 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     if !(o.alpha > 0.0 && o.alpha <= 1.0) {
         return Err("--alpha は 0 より大きく 1 以下です".into());
     }
-    if o.shapes == 0 {
-        return Err("--shapes は 1 以上です".into());
+    // 上限は打ち間違い（桁違い）を止める高さ（GDR-CLI-009）
+    if !(1..=LIMIT_SHAPES).contains(&o.shapes) {
+        return Err(format!("--shapes は 1〜{LIMIT_SHAPES} です"));
     }
-    if o.searches == Some(0) {
-        return Err("--searches は 1 以上です".into());
+    if o.searches.is_some_and(|k| !(1..=LIMIT_SEARCHES).contains(&k)) {
+        return Err(format!("--searches は 1〜{LIMIT_SEARCHES} です"));
     }
-    if o.size.is_some_and(|s| !(s.is_finite() && s >= 1.0)) {
-        return Err("--size は 1 以上の数です".into());
+    if o.size.is_some_and(|s| !(s.is_finite() && (1.0..=LIMIT_SIZE).contains(&s))) {
+        return Err(format!("--size は 1〜{LIMIT_SIZE} の数です"));
     }
-    if o.batch == Some(0) {
-        return Err("--batch は 1 以上です".into());
+    if o.batch.is_some_and(|b| !(1..=LIMIT_BATCH).contains(&b)) {
+        return Err(format!("--batch は 1〜{LIMIT_BATCH} です"));
     }
     if !(o.pow.is_finite() && o.pow > 0.0) {
         return Err("--pow は 0 より大きい数です".into());
@@ -1289,6 +1340,14 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             && k > o.effect_under.len()
         {
             return Err(format!("--effect-video-audio の層 {k} がありません（層 0 が入力・層 1〜{} が --effect-under）", o.effect_under.len()));
+        }
+    }
+    // 途中の SVG の枚数（-n を -q の倍率で増やした後の数 ÷ -e。GDR-CLI-009）
+    if let Some(e) = o.every {
+        let lv = &LEVELS[o.quality];
+        let steps = (o.shapes * lv.num / lv.den).max(1) / e.max(1);
+        if e == 0 || steps > LIMIT_STEPS {
+            return Err(format!("-e は途中の SVG が {LIMIT_STEPS} 枚までになる数です（今は {steps} 枚）"));
         }
     }
     // 書き出しの拡張子と、名前の字面の重なり（ファイルシステムに触る確かめは run の頭。GDR-CLI-007）
@@ -1910,6 +1969,19 @@ fn run(o: &Opt) -> Result<(), String> {
     // 読むファイル・書き出すファイルを描く前に確かめる（GDR-CLI-007）
     let named: Vec<Layer> = ls.iter().filter(|l| o.layers.is_some() && !l.name.is_empty()).cloned().collect();
     iocheck::files(&inputs(o, &named), &outputs(o, &named))?;
+    // 図形の数: 層の設定の n にも上限・精度の段階で 0 枚になって 1 枚に繰り上げるときは知らせる（GDR-CLI-009）
+    {
+        let lv = &LEVELS[o.quality];
+        for ly in &ls {
+            let at = if ly.name.is_empty() { String::new() } else { format!("層 {} の ", ly.name) };
+            if ly.n > LIMIT_SHAPES {
+                return Err(format!("{at}図形の数 {} が上限 {LIMIT_SHAPES} を超えます", ly.n));
+            }
+            if ly.n * lv.num / lv.den == 0 && o.digit_set.num("grid") == 0.0 {
+                say!("{at}図形の数 {} は精度の段階 {} で 0 枚になるので、1 枚で描きます", ly.n, lv.name);
+            }
+        }
+    }
     check_audio(o)?;
     // 動画の入力は、--effect-video-start の最初の値の秒のコマで描く（GDR-ANIM-036）
     // --video は --video-start の秒のコマ（大きさを決める。GDR-ANIM-037）
@@ -3990,6 +4062,50 @@ mod tests {
 
     fn args(s: &str) -> Result<Opt, String> {
         parse_args(s.split_whitespace().map(String::from))
+    }
+
+    /// 2 回書いたら誤り・数の上限・値が無いときの文（GDR-CLI-009）
+    #[test]
+    fn twice_and_limits() {
+        let err = |s: &str, want: &str| {
+            let e = args(s).unwrap_err();
+            assert!(e.contains(want), "{s}: {e}");
+        };
+        err("a.png b.svg -n 5 -n 7", "-n が 2 回あります");
+        err("a.png b.svg -n 5 --shapes 7", "（-n と --shapes は同じことを決めるオプション）");
+        err("a.png b.svg --movie m.mp4 --movie n.mp4", "--movie が 2 回");
+        err("a.png b.svg --draft --draft", "--draft が 2 回");
+        err("a.png b.svg -n 100 --parts p.mp4 --parts-avalanche --no-parts-avalanche", "同じことを決める");
+        err("a.png b.svg --parts-hype-meter-digits on --parts-hype-meter-digits off", "2 回あります");
+        assert!(args("a.png b.svg --draft -q draft").is_ok());
+        assert!(args("a.png b.svg -n 100 --effect e.mp4 --effect-type wildfire --effect-under u.jpg --effect-under v.jpg").is_ok());
+        // 上限（桁違いを止める）
+        err("a.png b.svg -s 20000", "--size は 1〜8192");
+        assert!(args("a.png b.svg -s 8192").is_ok());
+        err("a.png b.svg -n 99999999999", "--shapes は 1〜1000000");
+        assert!(args("a.png b.svg -n 1000000 -q max").is_ok());
+        err("a.png b.svg -k 1000000", "--searches は 1〜1024");
+        err("a.png b.svg --batch 5000", "--batch は 1〜1024");
+        err("a.png b.svg -j 0", "--threads は 1〜1024");
+        err("a.png b.svg -e 1", "途中の SVG が 1000 枚まで");
+        assert!(args("a.png b.svg -e 45").is_ok());
+        // 値が無いとき
+        err("a.png b.svg --quiz q.mp4 --quiz-from", "--quiz-from に値がありません");
+        err("a.png b.svg --fill", "--fill に値がありません");
+    }
+
+    /// 手書きのオプションの一覧（hand_name）が parse_args の腕と同じか（足し忘れると 2 回の誤りが効かない）
+    #[test]
+    fn hand_names_match_arms() {
+        let src = include_str!("cli.rs");
+        let body = &src[src.find("fn parse_args(").unwrap()..];
+        let body = &body[..body.find("s if o.hype_set.take").unwrap()];
+        for line in body.lines().map(str::trim).filter(|l| l.starts_with('"') && l.contains("=>")) {
+            let head = &line[..line.find("=>").unwrap()];
+            for name in head.split('|').map(|s| s.trim().trim_matches('"')).filter(|s| s.starts_with('-') && *s != "--digit-read") {
+                assert!(hand_name(name).is_some(), "hand_name に {name} がありません");
+            }
+        }
     }
 
     /// 誤りは 1 行だけ・-h は終了コード 0 で使い方（GDR-CLI-008）
