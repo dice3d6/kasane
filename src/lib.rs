@@ -15,6 +15,7 @@ mod fit;
 mod geom;
 mod bits;
 mod dgrid;
+mod digit;
 mod glyph;
 mod grain;
 mod hype;

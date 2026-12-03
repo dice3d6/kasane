@@ -516,7 +516,7 @@ pub struct Input<'a> {
     /// 完成形に重ねる文字（GDR-ANIM-030）
     pub finale_text: Option<crate::finale::FinaleText>,
     /// 数字の図形の字形と並び（数字の形で描く。メーターに数字を並べる。GDR-FIT-016）
-    pub digit: Option<std::sync::Arc<crate::glyph::Digits>>,
+    pub digit: Option<std::sync::Arc<crate::digit::Digits>>,
 }
 
 /// はじけないときの区切りの表の名前（時刻は同じ。GDR-ANIM-022）
@@ -1048,7 +1048,7 @@ fn blurred_bg(photo: &[f64], w: usize, h: usize, sw: usize, sh: usize) -> Vec<f6
 }
 
 /// 印の桁（GDR-FIT-016）: auto は円周率のときファインマン・ポイント（小数 762〜767 桁）
-fn mark_of(h: &Hype, dg: &crate::glyph::Digits) -> Vec<(usize, usize)> {
+fn mark_of(h: &Hype, dg: &crate::digit::Digits) -> Vec<(usize, usize)> {
     h.meter_mark.clone().unwrap_or_else(|| if dg.pi { vec![(762, 767)] } else { Vec::new() })
 }
 

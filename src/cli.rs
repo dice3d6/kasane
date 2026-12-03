@@ -1,7 +1,7 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
 
 use crate::effect::Fx as _;
-use crate::{anim, audio, bmp, camera, dgrid, effect, finale, fit, glyph, grain, hype, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, synth, textsrc};
+use crate::{anim, audio, bmp, camera, dgrid, digit, effect, finale, fit, glyph, grain, hype, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, synth, textsrc};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -446,7 +446,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
         effect_slide: None,
         fire_set: effect::fire::defaults(),
         video_set: effect::video::defaults(),
-        digit_set: glyph::defaults(),
+        digit_set: digit::defaults(),
         effect_under: Vec::new(),
         effect_count: None,
         effect_sway: Vec::new(),
@@ -960,7 +960,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             if ord != "free" {
                 return Err("--digit-message・--digit-message-file と --digit-order は一緒に使えません".into());
             }
-            if ds.is_given("set") && glyph::parse_set(ds.str("set"))? != vec![0, 1] {
+            if ds.is_given("set") && digit::parse_set(ds.str("set"))? != vec![0, 1] {
                 return Err("埋める文は 0 と 1 だけで置きます（--digit-set は 01）".into());
             }
             o.digit_set.preset("set", "01")?;
@@ -972,7 +972,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
             return Err("--digit-message-offset は --digit-message-file と --video と一緒に使います".into());
         }
         if !chars_on {
-            let set = glyph::parse_set(o.digit_set.str("set"))?;
+            let set = digit::parse_set(o.digit_set.str("set"))?;
             if ord != "free" && ord != "random" {
                 glyph::check_order(ord, &set)?;
             }
@@ -1455,7 +1455,7 @@ fn usage() -> String {
     let fire = effect::fire::defaults().usage();
     let video = effect::video::defaults().usage();
     let grain = grain::defaults().usage();
-    let digit = glyph::defaults().usage();
+    let digit = digit::defaults().usage();
     let stream = parts::stream::defaults().usage();
     let shot = parts::shot::defaults().usage();
     format!(
@@ -1645,7 +1645,7 @@ struct Common<'a> {
     batch: usize,
     searches: usize,
     /// 数字の図形の字形と並び（GDR-FIT-016）
-    digit: Option<std::sync::Arc<glyph::Digits>>,
+    digit: Option<std::sync::Arc<digit::Digits>>,
 }
 
 /// 音（曲・効果音）を、描き始める前に確かめる（読めるか・使う所が曲の中か・書き手が音の設定で書けるか。GDR-IO-017・018）
@@ -1984,7 +1984,7 @@ fn run(o: &Opt) -> Result<(), String> {
             _ if text_order => (0..g.g.len() as u8).collect(),
             Some(c) if ds.num("grid") == 0.0 => (0..g.g.len() as u8).filter(|&i| !glyph::is_space(c[i as usize])).collect(),
             Some(_) => (0..g.g.len() as u8).collect(),
-            None => glyph::parse_set(ds.str("set"))?,
+            None => digit::parse_set(ds.str("set"))?,
         };
         // 数字の格子なら、円周率の桁の数はマスの数（GDR-FIT-018）
         let n = if ds.num("grid") > 0.0 {
@@ -2005,7 +2005,7 @@ fn run(o: &Opt) -> Result<(), String> {
             Some(t) => crate::bits::bits(t).iter().map(|b| char::from(b'0' + b)).collect(),
             None => ds.str("order").to_string(),
         };
-        let mut dg = glyph::Digits::new(g, &order, n)?.with_set(set)?;
+        let mut dg = digit::Digits::new(g, &order, n)?.with_set(set)?;
         if order == "random" {
             dg.randomize(n, o.seed);
         }
@@ -2374,7 +2374,7 @@ fn write_file(name: &str, s: &str) -> Result<(), String> {
 
 /// 動画の数字の格子（GDR-FIT-018・GDR-IO-025）: コマごとに粒度で列を決め、字を選び（歌詞の時刻の行・並び・選び方）、前のコマの字を保つ
 struct GridVideo {
-    dg: std::sync::Arc<glyph::Digits>,
+    dg: std::sync::Arc<digit::Digits>,
     /// いちばん細かい格子の列とマスの数
     full: usize,
     cells: usize,
@@ -2395,7 +2395,7 @@ struct GridVideo {
 }
 
 impl GridVideo {
-    fn new(cm: &Common, dg: &std::sync::Arc<glyph::Digits>, w: usize, h: usize) -> Result<GridVideo, String> {
+    fn new(cm: &Common, dg: &std::sync::Arc<digit::Digits>, w: usize, h: usize) -> Result<GridVideo, String> {
         let ds = &cm.o.digit_set;
         let full = ds.num("grid") as usize;
         // いちばん細かい格子で字の大きさを確かめる（粗い段は字が大きい）
@@ -2634,7 +2634,7 @@ fn visible_cells(painted: &[Option<Shape>], ground: [f64; 3]) -> Vec<bool> {
 }
 
 /// 格子の字をテキストに書く（GDR-IO-026）。格子がない（--video の最後のコマの粒度が 0。GDR-IO-027）なら空のテキスト
-fn write_grid_text(path: &str, grid: Option<(&dgrid::Layout, &[u8], &[bool])>, dg: &glyph::Digits) -> Result<(), String> {
+fn write_grid_text(path: &str, grid: Option<(&dgrid::Layout, &[u8], &[bool])>, dg: &digit::Digits) -> Result<(), String> {
     let (txt, rows) = match grid {
         Some((lay, ds, vis)) => (dgrid::text(lay, ds, &dg.glyphs.chars, vis, dg.glyphs.wide), lay.rows),
         None => (String::new(), 0),
@@ -2645,12 +2645,12 @@ fn write_grid_text(path: &str, grid: Option<(&dgrid::Layout, &[u8], &[bool])>, d
 }
 
 /// 数字の格子の字の選び方: auto は、文字の格子なら合う字（delta。GDR-FIT-019）、ほかは 1 枚の絵は誤差拡散・動画は表のディザ
-fn grid_pick(ds: &opts::Set, dg: &glyph::Digits, video: bool) -> dgrid::Pick {
+fn grid_pick(ds: &opts::Set, dg: &digit::Digits, video: bool) -> dgrid::Pick {
     if ds.str("grid-pick") == "auto" && dg.glyphs.cell { dgrid::Pick::Delta } else { dgrid::Pick::parse(ds.str("grid-pick"), video) }
 }
 
 /// 数字の格子の割り付け（GDR-FIT-018）。いちばん細かい格子の字が --digit-min より小さければ誤り（足りる -s を書く）
-fn grid_layout(cm: &Common, dg: &glyph::Digits, w: usize, h: usize, cols: usize) -> Result<dgrid::Layout, String> {
+fn grid_layout(cm: &Common, dg: &digit::Digits, w: usize, h: usize, cols: usize) -> Result<dgrid::Layout, String> {
     let ds = &cm.o.digit_set;
     let hw = dg.set.iter().map(|&d| dg.glyphs.g[d as usize].hw).fold(0.0, f64::max);
     let lay = dgrid::Layout::new(w, h, cols, ds.num("grid-gap"), hw);
@@ -4405,7 +4405,7 @@ mod tests {
             t += &format!("G {d}\nM 0 0\nL 100 0\nL 100 200\nL 0 200\nZ\n");
         }
         let g = crate::glyph::Glyphs::parse(&t, "test", 4).unwrap();
-        let dg = std::sync::Arc::new(crate::glyph::Digits::new(g, "free", 5).unwrap());
+        let dg = std::sync::Arc::new(crate::digit::Digits::new(g, "free", 5).unwrap());
         let cm = Common { o: &o, size: 40.0, batch: 4, searches: 4, digit: Some(dg) };
         let ly = Layer { name: String::new(), n: 5, region: None, holes: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::parse("digit").unwrap(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
         let d = draw(&cm, &work, &ly, std::time::Instant::now()).unwrap();

@@ -334,7 +334,7 @@ pub struct Target {
     /// 色のパレット（空ならパレットなし。GDR-FIT-007）
     pub palette: Vec<[f64; 3]>,
     /// 数字の図形の字形と並び（数字を使わないなら None。GDR-FIT-016）
-    pub digit: Option<std::sync::Arc<crate::glyph::Digits>>,
+    pub digit: Option<std::sync::Arc<crate::digit::Digits>>,
 }
 
 /// (Δ, s) で比べて a が良いか。Δ が有限でないものは選ばない
@@ -1528,14 +1528,14 @@ mod tests {
     }
 
     /// 人工の字形（穴・同じ向きの入れ子・重なる輪郭・斜めの辺）の表。10 字とも同じ形
-    fn odd_digits(seq: &str) -> std::sync::Arc<crate::glyph::Digits> {
+    fn odd_digits(seq: &str) -> std::sync::Arc<crate::digit::Digits> {
         let mut t = String::new();
         for d in 0..10 {
             // 外の四角・逆向きの穴・同じ向きの入れ子・はみ出して重なる三角
             t += &format!("G {d}\nM 0 0\nL 100 0\nL 100 200\nL 0 200\nZ\nM 20 20\nL 20 80\nL 80 80\nL 80 20\nZ\nM 30 120\nL 70 120\nL 70 180\nL 30 180\nZ\nM 60 90\nL 140 150\nL 60 190\nZ\n");
         }
         let g = crate::glyph::Glyphs::parse(&t, "test", 4).unwrap();
-        std::sync::Arc::new(crate::glyph::Digits::new(g, seq, 50).unwrap())
+        std::sync::Arc::new(crate::digit::Digits::new(g, seq, 50).unwrap())
     }
 
     /// 点が字形の中か（非零の巻き数。細かい点で数える基準）

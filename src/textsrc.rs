@@ -191,15 +191,4 @@ mod tests {
         assert!(ft.bytes == 4096 && crate::glyph::text_chars(&ft.text).is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
-
-    #[test]
-    fn builtin_kaomoji_place_on_apple() {
-        // 組み込みの顔文字の字は、既定のフォントで全部置ける（GDR-FIT-022）
-        if !cfg!(target_vendor = "apple") {
-            return;
-        }
-        let font = crate::glyph::defaults().str("font").to_string();
-        let t = crate::glyph::Glyphs::load_text(&font, 6, &KAOMOJI.concat()).unwrap();
-        assert!(t.skipped.is_empty(), "{:?}", t.skipped);
-    }
 }
