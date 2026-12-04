@@ -17,6 +17,7 @@ Each time it places a shape, it searches for the ellipse (position, size, orient
 
 The default settings aim for a quality that can be viewed as a faithful copy of the original picture (long side 800px, about 45,000 shapes; about 23 seconds on an Apple M4 (10 cores), and the SVG is about 4MB. It accounts for how much of each pixel a shape's edge covers, so it matches the result as rendered in a browser. With fewer cores it is correspondingly slower; with 1 core it takes several times longer).
 
+- [Getting started (from clone to running)](#getting-started-from-clone-to-running)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
@@ -34,6 +35,50 @@ The default settings aim for a quality that can be viewed as a faithful copy of 
 - [Measuring quality (development)](#measuring-quality-development)
 - [Structure and iOS (development)](#structure-and-ios-development)
 - [License](#license)
+
+## Getting started (from clone to running)
+
+The steps on macOS (Apple Silicon) from getting the code to drawing your first picture.
+
+1. **Install the tools** (first time only)
+
+   ```sh
+   xcode-select --install                                          # Swift compiler (not needed if Xcode is installed)
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh  # Rust (rustup; if already installed, rustup update)
+   ```
+
+2. **Get it and build it** (about 30 seconds)
+
+   ```sh
+   git clone https://github.com/dice3d6/kasane.git
+   cd kasane
+   cargo build --release            # the result is target/release/kasane
+   ./target/release/kasane --version
+   ```
+
+   To build a particular version, choose its tag first, such as `git checkout v1.0.0` (changes in each version are in [CHANGELOG.en.md](CHANGELOG.en.md)).
+
+3. **Draw the sample picture** (a few seconds)
+
+   ```sh
+   ./target/release/kasane examples/in_00.jpg out.svg -q low
+   open -a Safari out.svg           # open the SVG in a browser (Chrome and others work too)
+   ```
+
+   `-q low` is the level for quick tries. Without it, the picture is drawn at the default quality (about 20 seconds).
+
+4. **Try styles and videos too**
+
+   ```sh
+   ./target/release/kasane examples/in_00.jpg poster.svg --style poster
+   ./target/release/kasane examples/in_00.jpg quiz.svg -q low --quiz quiz.mp4 \
+     --title "What pattern is this?" --answer "Pink flowers"
+   open quiz.mp4
+   ```
+
+5. **Make it callable from anywhere** (optional): `cargo install --path .` lets you call it as `kasane`.
+
+From here, see the samples page [examples/index.html](examples/index.html) (styles and videos with their commands) and `kasane -h` (the list of options). For your own photo, replace `examples/in_00.jpg`.
 
 ## Requirements
 

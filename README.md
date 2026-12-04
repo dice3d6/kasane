@@ -17,6 +17,7 @@ kasane は、決まった手順と乱数から絵を生み出す**ジェネラ�
 
 既定の設定は、元の絵の模写として見られる画質を目標にしています（長い辺 800px・図形 4 万 5 千枚ほど。Apple M4（10 コア）で 23 秒ほど、SVG は 4MB ほど。図形の縁がどれだけ画素を覆うかまで数えるので、ブラウザで描いた結果に合います。コアが少ないとそのぶん遅く、1 コアでは数倍かかります）。
 
+- [はじめに（clone から実行まで）](#はじめにclone-から実行まで)
 - [動作環境](#動作環境)
 - [インストール](#インストール)
 - [使い方](#使い方)
@@ -34,6 +35,50 @@ kasane は、決まった手順と乱数から絵を生み出す**ジェネラ�
 - [画質を測る（開発）](#画質を測る開発)
 - [作りと iOS（開発）](#作りと-ios開発)
 - [ライセンス](#ライセンス)
+
+## はじめに（clone から実行まで）
+
+macOS（Apple Silicon）で、取ってきてから 1 枚描くまでの流れです。
+
+1. **道具をそろえる**（初めてのときだけ）
+
+   ```sh
+   xcode-select --install                                          # Swift のコンパイラ（Xcode があれば要らない）
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh  # Rust（rustup。入っていれば rustup update）
+   ```
+
+2. **取ってきて作る**（30 秒ほど）
+
+   ```sh
+   git clone https://github.com/dice3d6/kasane.git
+   cd kasane
+   cargo build --release            # できあがりは target/release/kasane
+   ./target/release/kasane --version
+   ```
+
+   特定の版で作るなら、`git checkout v1.0.0` のようにタグを選んでから作ります（版ごとの変更は [CHANGELOG.md](CHANGELOG.md)）。
+
+3. **見本の絵で 1 枚描く**（数秒）
+
+   ```sh
+   ./target/release/kasane examples/in_00.jpg out.svg -q low
+   open -a Safari out.svg           # SVG はブラウザで開く（Chrome などでも）
+   ```
+
+   `-q low` は速く試す段階です。外すと既定の画質（20 秒ほど）で描きます。
+
+4. **作風や動画も試す**
+
+   ```sh
+   ./target/release/kasane examples/in_00.jpg poster.svg --style poster
+   ./target/release/kasane examples/in_00.jpg quiz.svg -q low --quiz quiz.mp4 \
+     --title "これは何の柄でしょう？" --answer "撫子の花柄"
+   open quiz.mp4
+   ```
+
+5. **どこからでも呼べるようにする**（好みで）: `cargo install --path .` で `kasane` の名前で呼べます。
+
+この先は、見本のページ [examples/index.html](examples/index.html)（作風・動画と、それぞれのコマンド）と、`kasane -h`（オプションの一覧）を見てください。自分の写真なら `examples/in_00.jpg` を差し替えます。
 
 ## 動作環境
 
