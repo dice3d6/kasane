@@ -127,6 +127,25 @@
         <p class="meta">53 秒ほど・雪崩と全画面の最後。<code>--parts-texts quiz</code> は箱のラベル・しめの間と完成形の大きな文字を足す（見本は 2 本を ffmpeg で左右に並べたもの）・場面の時刻は <a href="in_00/parts_quiz.txt">parts_quiz.txt</a>（2 本とも同じ）</p></div>
     </div>
     <div class="card wide">
+      <video src="in_00/src_mixed.mp4" controls muted playsinline preload="metadata"></video>
+      <div class="body"><h3>テキストファイルの src で描く（<code>--digit-order-file</code>・<code>--digit-order-unit mixed</code>・ストリーム UI・横長）</h3>
+        <pre>kasane in_00.jpg in_00/src_mixed.svg --shape digit -n 3000 --digit-tilt 20 \
+  --digit-order-file in_00/mixed_src.txt --digit-order-unit mixed --digit-order-fill repeat \
+  --parts in_00/src_mixed.mp4 --parts-ui stream --aspect 16:9</pre>
+        <pre># in_00/mixed_src.txt
+なでしこ
+=(・∀・)
+@../icons/flower.png
+=I love you
+I love you
+@../icons/heart.png
+\=は字のまま
+=ありがとう
+@../icons/ring.png
+=(´∀｀)</pre>
+        <p class="meta">49 秒ほど・src の行の頭の記号で、行ごとに区切り方を選ぶ: 記号なしは 1 字ずつ・<code>=</code> は行を丸ごと 1 つの図形（顔文字・<code>I love you</code>）・<code>@</code> は画像のパス（src のファイルからの相対。形のシルエットを 1 色の部品に）・<code>\</code> は続く記号を字として置く。記号は <code>--digit-order-prefix-whole|image|escape</code> で替えられる。右から流れる列に、丸ごとの塊・1 字ずつの字・画像の部品が並び、左の端から絵へはまる。描いた絵は <a href="in_00/src_mixed.svg">src_mixed.svg</a>（見本の動画は ffmpeg で縮め直したもの）・場面の時刻は <a href="in_00/src_mixed.txt">src_mixed.txt</a></p></div>
+    </div>
+    <div class="card wide">
       <video src="in_00/parts_hype.mp4" controls muted playsinline preload="metadata"></video>
       <div class="body"><h3>部品箱の刺激の演出（<code>--parts-hype</code>・横長）</h3>
         <pre>kasane in_00.jpg in_00/parts_hype.svg --style mosaic -n 2000 \
