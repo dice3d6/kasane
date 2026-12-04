@@ -199,7 +199,71 @@ pub enum Ui {
 }
 
 /// 部品箱の動画のコマを .mov に書く。区切りの時刻の表を返す
-pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Scene>), String> {
+/// 部品箱の動画の準備（`open` の前に済ませる。失敗しうる用意はここで全部終える。GDR-DEV-011）
+struct Prep<'a> {
+    n: usize,
+    grp: Vec<usize>,
+    w: f64,
+    h: f64,
+    p: Plan,
+    pause: f64,
+    slow_mo: Option<Stretch>,
+    total: usize,
+    rv: Rev,
+    dim: (usize, usize),
+    sc: f64,
+    pw: f64,
+    ph: f64,
+    ox: f64,
+    oy: f64,
+    ly: f64,
+    bx0: f64,
+    by0: f64,
+    bx1: f64,
+    by1: f64,
+    tx: f64,
+    txw: usize,
+    meter_box: Option<(f64, f64, f64, f64)>,
+    meter_over: bool,
+    sw: usize,
+    sh: usize,
+    clip: (f64, f64, f64, f64),
+    th: f64,
+    geo: Vec<((f64, f64), Outline, f64)>,
+    boxc: [usize; G],
+    cell: Vec<(f64, f64)>,
+    fitk: Vec<f64>,
+    labels: Vec<Option<Overlay>>,
+    bigs: Vec<Option<Overlay>>,
+    av_labels: Vec<Option<Overlay>>,
+    titles: Vec<(Overlay, usize, usize, usize)>,
+    hyp: Option<&'a Hype>,
+    glyphs: Option<MeterChars>,
+    marks: Vec<Mark>,
+    mcol: std::collections::HashMap<usize, [f64; 3]>,
+    mark_gl: Vec<([f64; 3], MeterChars)>,
+    areas: Vec<f64>,
+    area_all: f64,
+    ranks: Vec<Option<(Overlay, usize)>>,
+    rank_ev: Vec<(usize, usize, f64)>,
+    meter_end: f64,
+    cs: f64,
+    ce: f64,
+    v_end: f64,
+    confetti: Option<Box<dyn crate::effect::Fx>>,
+    cbytes: Vec<u8>,
+    ftext: Vec<(Overlay, f64, f64, f64, &'a crate::finale::Row)>,
+    pwi: usize,
+    phi: usize,
+    photo: Vec<f64>,
+    hide: Option<Vec<bool>>,
+    fin_src: Option<(Vec<f64>, usize, usize, (f64, f64, f64, f64))>,
+    finale: Option<(Vec<f64>, (f64, f64, f64, f64))>,
+    t_full: f64,
+}
+
+/// 準備: 計画・割り付け・図形の輪郭と箱の升目・文字の絵・演出の時刻・紙吹雪・写真（`write` から出した。中身は同じ。GDR-DEV-011）
+fn prepare<'a>(inp: &'a Input) -> Result<Prep<'a>, String> {
     let n = inp.shapes.len();
     let grp = groups(inp.shapes, inp.w, inp.h);
     let (w, h) = (inp.w as f64, inp.h as f64);
@@ -428,7 +492,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         let region = crate::effect::Region::new(&pl, |_, _| true);
         crate::effect::build(&crate::effect::Ctx { name: "confetti", seeds: &[], pl, o, region, colors, base: &[], at: None })
     });
-    let mut cbytes = if confetti.is_some() { vec![0u8; sw * sh * 3] } else { Vec::new() };
+    let cbytes = if confetti.is_some() { vec![0u8; sw * sh * 3] } else { Vec::new() };
     // 完成形に重ねる文字（GDR-ANIM-030）: 段ごとの文字の絵・場所・始まり（完成形の始まり = 合図 finale の時刻）
     let t_fin = p.t_sc + SCATTER;
     let fin0 = if inp.full_finale { real(t_fin, &p.stops, pause) } else { stop_start(t_fin) };
@@ -486,6 +550,20 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     });
     let finale = inp.full_finale.then(|| (blurred_bg(inp.photo, inp.w, inp.h, sw, sh), fin_src.as_ref().map_or_else(|| full_rect(w, h, sw as f64, sh as f64), |f| f.3)));
     let t_full = p.t_sc + SCATTER;
+    Ok(Prep { n, grp, w, h, p, pause, slow_mo, total, rv, dim, sc, pw, ph, ox, oy, ly, bx0, by0, bx1, by1, tx, txw, meter_box, meter_over, sw, sh, clip, th, geo, boxc, cell, fitk, labels, bigs, av_labels, titles, hyp, glyphs, marks, mcol, mark_gl, areas, area_all, ranks, rank_ev, meter_end, cs, ce, v_end, confetti, cbytes, ftext, pwi, phi, photo, hide, fin_src, finale, t_full })
+}
+
+pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Scene>), String> {
+    let Prep { n, grp, w, h, p, pause, slow_mo, total, rv, dim, sc, pw, ph, ox, oy, ly, bx0, by0, bx1, by1, tx, txw, meter_box, meter_over, sw, sh, clip, th, geo, boxc, cell, fitk, labels, bigs, av_labels, titles, hyp, glyphs, marks, mcol, mark_gl, areas, area_all, ranks, rank_ev, meter_end, cs, ce, v_end, confetti, mut cbytes, ftext, pwi, phi, photo, hide, fin_src, finale, t_full } = prepare(inp)?;
+    let col = |i: usize| inp.shapes[i].color;
+    // 箱に入る部品（まとめた箱は 3 段ぶん。GDR-ANIM-008）
+    let in_box = |g: usize| -> Vec<usize> {
+        match &p.av {
+            Some(av) if av.g == g => av.tiers.iter().flat_map(|&(gg, _)| p.members[gg].clone()).collect(),
+            _ if p.box_in[g].is_nan() => Vec::new(),
+            _ => p.members[g].clone(),
+        }
+    };
     let mut mov = open(sw, sh, total).map_err(|e| format!("部品箱: {e}"))?;
     let mut bytes = vec![0u8; sw * sh * 3];
     let mut buf = vec![0.0; sw * sh * 3];
