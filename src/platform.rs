@@ -47,7 +47,7 @@ pub fn image_load(bytes: &[u8]) -> Option<(usize, usize, Vec<[u8; 4]>)> {
         if p.is_null() {
             return None;
         }
-        let px = std::slice::from_raw_parts(p, w * h * 4).chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
+        let px = std::slice::from_raw_parts(p, w * h * 4).as_chunks::<4>().0.iter().map(|c| [c[0], c[1], c[2], c[3]]).collect();
         sys::kp_free(p.cast());
         Some((w, h, px))
     }

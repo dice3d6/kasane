@@ -763,7 +763,7 @@ pub fn write_alpha<S: Sink>(pl: &Place, fx: &dyn Fx, o: &Opts, threads: usize, o
 pub fn render_margin(scr: &crate::movie::Screen, pic: &[f64], m: [f64; 3], buf: &mut [u8]) {
     let (fw, ox, oy, w, h) = (scr.fw, scr.ox, scr.oy, scr.w, scr.h);
     let to = |v: f64| v.round().clamp(0.0, 255.0) as u8;
-    for (i, p) in buf.chunks_exact_mut(3).enumerate() {
+    for (i, p) in buf.as_chunks_mut::<3>().0.iter_mut().enumerate() {
         let (x, y) = (i % fw, i / fw);
         let c = if x >= ox && x < ox + w && y >= oy && y < oy + h {
             let o = ((y - oy) * w + x - ox) * 3;

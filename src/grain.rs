@@ -351,7 +351,7 @@ mod tests {
         let plan = Plan { shapes: n, searches: 2, threads: 3, seed: 7, max_r0: 16.0, pow: 3.0, batch: 4 };
         let avg = {
             let mut a = [0.0; 3];
-            for c in t.px.chunks_exact(3) {
+            for c in t.px.as_chunks::<3>().0 {
                 for k in 0..3 {
                     a[k] += c[k];
                 }

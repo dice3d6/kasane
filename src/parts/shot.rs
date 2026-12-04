@@ -229,7 +229,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     }
     // 着いた図形を重ねておく絵（撃つ間が縮んでも飛ぶ時間は同じなので、着く順 = 置いた順）
     let mut canvas = vec![0.0; sw * sh * 3];
-    for q in canvas.chunks_exact_mut(3) {
+    for q in canvas.as_chunks_mut::<3>().0 {
         q.copy_from_slice(&PAGE);
     }
     rect(&mut canvas, dim, clip.0, clip.1, clip.2, clip.3, inp.base, 1.0);

@@ -91,13 +91,13 @@ pub fn parse(text: &str, origin: &str, user: bool) -> Result<Vec<Line>, String> 
                     if at.is_some() {
                         return Err(here("どこで（find・n・every）は 1 行に 1 つです".into()));
                     }
-                    at = Some(parse_where(k, v).map_err(&here)?);
+                    at = Some(parse_where(k, v).map_err(here)?);
                 }
                 "color" => fx.color = Some(if v == "auto" { V::Auto } else { V::Val(opts::color(v).ok_or_else(|| here(format!("color は rrggbb か auto です: {v}")))?) }),
-                "slow" => fx.slow = Some(num(k, v, 0.0, 5.0).map_err(&here)?),
-                "hold" => fx.hold = Some(num(k, v, 0.0, 10.0).map_err(&here)?),
-                "ease" => fx.ease = Some(num(k, v, 0.0, 200.0).map_err(&here)?),
-                "scroll" => fx.scroll = Some(num(k, v, 0.0, 2.0).map_err(&here)?),
+                "slow" => fx.slow = Some(num(k, v, 0.0, 5.0).map_err(here)?),
+                "hold" => fx.hold = Some(num(k, v, 0.0, 10.0).map_err(here)?),
+                "ease" => fx.ease = Some(num(k, v, 0.0, 200.0).map_err(here)?),
+                "scroll" => fx.scroll = Some(num(k, v, 0.0, 2.0).map_err(here)?),
                 _ => return Err(here(format!("知らないキーです: {k}（どこで: find・n・every／何を: color・slow・hold・ease・scroll）"))),
             }
             seen.push(k);

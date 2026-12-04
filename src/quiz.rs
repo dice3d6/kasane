@@ -142,7 +142,7 @@ pub fn gray(cur: &[f64], s: f64) -> Vec<f64> {
         return cur.to_vec();
     }
     let mut out = cur.to_vec();
-    for p in out.chunks_exact_mut(3) {
+    for p in out.as_chunks_mut::<3>().0 {
         let y = 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2];
         for c in p.iter_mut() {
             *c = y + s * (*c - y);
@@ -153,7 +153,7 @@ pub fn gray(cur: &[f64], s: f64) -> Vec<f64> {
 
 /// 8 bit のコマに文字を α で重ねる
 pub fn overlay(f: &mut [u8], o: &Overlay) {
-    for (p, q) in f.chunks_exact_mut(3).zip(&o.px) {
+    for (p, q) in f.as_chunks_mut::<3>().0.iter_mut().zip(&o.px) {
         let a = q[3] as f64 / 255.0;
         for k in 0..3 {
             p[k] = (p[k] as f64 * (1.0 - a) + q[k] as f64 * a).round() as u8;

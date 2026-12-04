@@ -991,7 +991,7 @@ impl Ground {
 
     /// 残す形: 描く場所の中（四角 clip。画素の真ん中で見る）を下地の絵にする
     pub fn paste_inside(&self, buf: &mut [f64], sw: usize, clip: (f64, f64, f64, f64)) {
-        for (i, q) in buf.chunks_exact_mut(3).enumerate() {
+        for (i, q) in buf.as_chunks_mut::<3>().0.iter_mut().enumerate() {
             let (x, y) = ((i % sw) as f64 + 0.5, (i / sw) as f64 + 0.5);
             if x >= clip.0 && x < clip.2 && y >= clip.1 && y < clip.3 {
                 q.copy_from_slice(&self.px[i * 3..i * 3 + 3]);
@@ -1655,7 +1655,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     let mut bg = Vec::new();
     for f in 0..total {
         let (fu, t) = time_of(f);
-        for q in buf.chunks_exact_mut(3) {
+        for q in buf.as_chunks_mut::<3>().0 {
             q.copy_from_slice(&PAGE);
         }
         // 演出の経過は実際の時刻で数える（止めている間も進む。GDR-ANIM-028）
@@ -1983,7 +1983,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                         cut += 1;
                     }
                     // 左の端に見える最初の文字の、列の添字（円周率は「3.」の小数点の分を引く）
-                    first_vis = if dg.meter().point && dg.order.seq.len() > 0 && cut >= 2 { cut - 1 } else { cut };
+                    first_vis = if dg.meter().point && !dg.order.seq.is_empty() && cut >= 2 { cut - 1 } else { cut };
                     let ty = (by_1 - h.meter_bar - 2.0 - gl.h as f64).max(my0);
                     // 1 文字ずつ: 列の中の位置から小数の桁の番号（円周率は「3.」の後が 1 桁目、ほかは頭が 1 桁目）を出し、印の桁は色を変える
                     let mut x = bx_1 - gl.width(&s[cut..]);
@@ -2262,7 +2262,7 @@ mod tests {
         assert!(mag(1.05) <= env(0.05) + 1e-9 && mag(1.2) <= env(0.2) + 1e-9 && env(0.2) < env(0.05));
         assert_eq!(shake_offset(&h, &[2], &[1.0], 1.05, 10.0), (0.0, 0.0));
         // ずらす: 空いた所は地の色
-        let mut b = vec![0.0; 4 * 1 * 3];
+        let mut b = vec![0.0; 4 * 3];
         b[0] = 9.0;
         shift(&mut b, (4, 1), (0.0, 0.0, 4.0, 1.0), 1.0, 0.0, [5.0; 3]);
         assert_eq!((b[0], b[3]), (5.0, 9.0));

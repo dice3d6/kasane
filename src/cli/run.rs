@@ -739,7 +739,7 @@ pub(super) fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Ins
     if let Some(mp4) = &o.effect
         && o.hole_set.str("to").trim().is_empty()
     {
-        write_effect(o, mp4, &work, &placed, &t, avg, None)?;
+        write_effect(o, mp4, work, &placed, &t, avg, None)?;
     }
     if o.effect.is_some() && !o.hole_set.str("to").trim().is_empty() {
         d.placed = placed.clone();

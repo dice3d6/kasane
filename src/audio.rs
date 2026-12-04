@@ -100,11 +100,10 @@ pub fn parse_se(v: &str) -> Result<[Vec<SeFile>; 6], String> {
         if list.len() > 1 && list.iter().any(|f| f.path == NONE) {
             return Err(format!("--parts-se の {} の none は + でほかと並べられません（none という名前のファイルは ./none）", KINDS[k]));
         }
-        if list.iter().any(|f| f.path == SYNTH) {
-            if list.len() > 1 {
+        if list.iter().any(|f| f.path == SYNTH)
+            && list.len() > 1 {
                 return Err(format!("--parts-se の {} の synth は + でほかと並べられません（synth という名前のファイルは ./synth）", KINDS[k]));
             }
-        }
     }
     // @倍率 を書かなかったときの音量: 作る音は種類ごとの既定（試作で決めた値）、ファイルは 1
     for (k, list) in l.iter_mut().enumerate() {

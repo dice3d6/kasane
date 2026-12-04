@@ -1300,7 +1300,7 @@ mod tests {
     fn grid_is_kept() {
         // 格子（GDR-FIT-015）: 置いた長方形は向き 0・左上と大きさが升目の倍数。升目の市松の絵は差 0 まで描けて止まる
         let g = 4usize;
-        let mut t = target(32, 24, |x, y, c| if (x / g + y / g) % 2 == 0 { [220.0, 40.0, 40.0][c] } else { [30.0, 60.0, 200.0][c] }, 1.0);
+        let mut t = target(32, 24, |x, y, c| if (x / g + y / g).is_multiple_of(2) { [220.0, 40.0, 40.0][c] } else { [30.0, 60.0, 200.0][c] }, 1.0);
         t.params.kinds = Kinds::parse("rect").unwrap();
         t.params.grid = g as f64;
         let mut cur = vec![128.0; 32 * 24 * 3];

@@ -93,7 +93,7 @@ impl Sway {
         // 長さの基準は絵の長い辺（試作は 1280 幅の横長の絵の幅。GDR-ANIM-027）
         let wf = w.max(h) as f64;
         let canvas: Vec<f64> = (0..w * h * 3).map(|i| base[i % 3]).collect();
-        let t = Target { w, h, px: Vec::new(), mask: vec![true; w * h], params: t0.params.clone(), palette: Vec::new(), digit: t0.digit.clone() };
+        let t = Target { w, h, px: Vec::new(), mask: vec![true; w * h], params: t0.params, palette: Vec::new(), digit: t0.digit.clone() };
         let big = BIG * wf;
         let mut out: Vec<Sh> = shapes
             .iter()
@@ -120,7 +120,7 @@ impl Sway {
                 }
                 // 小さい図形（花びらの先・葉の先）ほどよく揺れる
                 let amp = (0.55 + 0.45 * (1.0 - (c.size / (0.02 * wf)).min(1.0))) * (0.85 + 0.3 * rnd(o.seed, i as u64, 501));
-                Sh { s: s.clone(), g, wt: if g != usize::MAX { 1.0 } else { 0.0 }, ph: rnd(o.seed, i as u64, 502) * TAU, j: rnd(o.seed, i as u64, 503), amp }
+                Sh { s: *s, g, wt: if g != usize::MAX { 1.0 } else { 0.0 }, ph: rnd(o.seed, i as u64, 502) * TAU, j: rnd(o.seed, i as u64, 503), amp }
             })
             .collect();
         // 指定の色の図形の近くの図形も、近いほど強く一緒に動かす（いちばん強く引く組に付く）

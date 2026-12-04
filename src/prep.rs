@@ -256,7 +256,7 @@ mod tests {
         assert!(k.iter().all(|v| v.is_finite()));
         assert_eq!(&k[..3], &NEON_BG);
         // 暗い平らな色の面にも cpaper は色を乗せる（白のままにしない）
-        let mut d = vec![40.0, 60.0, 160.0].repeat(20 * 20);
+        let mut d = [40.0, 60.0, 160.0].repeat(20 * 20);
         apply(&mut d, 20, 20, &[Step::CPaper]);
         assert!(d[0] < 200.0 && d[2] > d[0]);
     }

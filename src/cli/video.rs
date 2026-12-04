@@ -517,7 +517,7 @@ pub(super) fn fire_stages(o: &Opt, fp: &effect::FireParams) -> usize {
 
 /// 描いた絵を 1280 の大きさで描き直す（図形を ks 倍。砂・野火）
 pub(super) fn drawn_hi(placed: &[Shape], t: &Target, avg: [f64; 3], iw: usize, ih: usize, ks: f64) -> Vec<f64> {
-    let tt = fit::Target { w: iw, h: ih, px: Vec::new(), mask: vec![true; iw * ih], params: t.params.clone(), palette: Vec::new(), digit: t.digit.clone() };
+    let tt = fit::Target { w: iw, h: ih, px: Vec::new(), mask: vec![true; iw * ih], params: t.params, palette: Vec::new(), digit: t.digit.clone() };
     let mut full: Vec<f64> = (0..iw * ih * 3).map(|i| avg[i % 3]).collect();
     for s in placed {
         tt.apply_alpha(&mut full, &effect::scaled(s, ks), tt.params.alpha);

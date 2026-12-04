@@ -180,7 +180,7 @@ impl Glyphs {
                     g.contours.extend(r.contours.iter().map(|cs| cs.iter().map(|p| (p.0 + x, p.1)).collect::<Vec<_>>()));
                     x += r.adv.unwrap_or(0.0);
                 }
-                (x > 0.0).then(|| RawGlyph { adv: Some(x), ..g })
+                (x > 0.0).then_some(RawGlyph { adv: Some(x), ..g })
             })
             .collect();
         let nwhole = composed.iter().filter(|c| c.is_some()).count();

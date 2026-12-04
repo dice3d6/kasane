@@ -496,7 +496,7 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
         o.elong = st.elong.unwrap_or(1.0);
         if o.no_paper {
             // 地を透明にできるのは、地の色と線の色の 2 色が決まった作風だけ（GDR-IO-010）
-            let two = st.palette.map(|p| palette::parse(p)).transpose()?.filter(|p| p.len() == 2);
+            let two = st.palette.map(palette::parse).transpose()?.filter(|p| p.len() == 2);
             match (two, st.base) {
                 (Some(p), Some(b)) if o.colors.is_none() && o.palette.is_none() => {
                     let bg = b.map(|v| v as f64);

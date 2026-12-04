@@ -351,7 +351,7 @@ mod tests {
         for i in 0..w * h {
             if hole[i] {
                 for k in 0..3 {
-                    assert!((t[i * 3 + k] - orig[0 + k]).abs() < 1e-9, "{i}");
+                    assert!((t[i * 3 + k] - orig[k]).abs() < 1e-9, "{i}");
                 }
             } else {
                 assert_eq!(&t[i * 3..i * 3 + 3], &orig[i * 3..i * 3 + 3]);

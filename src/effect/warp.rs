@@ -37,7 +37,7 @@ fn blur(v: &mut [f32], w: usize, h: usize, r: usize) {
             if x < w {
                 acc += row[x];
             }
-            if x >= 2 * r + 1 && x - (2 * r + 1) < w {
+            if x > 2 * r && x - (2 * r + 1) < w {
                 acc -= row[x - (2 * r + 1)];
             }
             if x >= r && x - r < w {
@@ -52,7 +52,7 @@ fn blur(v: &mut [f32], w: usize, h: usize, r: usize) {
             if y < h {
                 acc += tmp[y * w + x];
             }
-            if y >= 2 * r + 1 && y - (2 * r + 1) < h {
+            if y > 2 * r && y - (2 * r + 1) < h {
                 acc -= tmp[(y - (2 * r + 1)) * w + x];
             }
             if y >= r && y - r < h {

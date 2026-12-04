@@ -488,7 +488,7 @@ impl<'a> BlackHole<'a> {
     pub fn with_move(name: &str, t0: &Target, shapes: &'a [Shape], photo: &'a [f64], base: [f64; 3], scr: Screen, g: (f64, f64), g2: Option<(f64, f64)>, o: &Opts, p: Params) -> BlackHole<'a> {
         let canvas: Vec<f64> = (0..t0.w * t0.h * 3).map(|i| base[i % 3]).collect();
         // 吸い込まれる図形は範囲・透明な所で切り抜かない
-        let t = Target { w: t0.w, h: t0.h, px: Vec::new(), mask: vec![true; t0.w * t0.h], params: t0.params.clone(), palette: Vec::new(), digit: t0.digit.clone() };
+        let t = Target { w: t0.w, h: t0.h, px: Vec::new(), mask: vec![true; t0.w * t0.h], params: t0.params, palette: Vec::new(), digit: t0.digit.clone() };
         let mut full = canvas.clone();
         for s in shapes {
             t.apply_alpha(&mut full, s, t.params.alpha);

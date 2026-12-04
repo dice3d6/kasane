@@ -102,7 +102,7 @@ pub fn encode32(w: usize, h: usize, px: &[[u8; 4]]) -> Vec<u8> {
 
 #[cfg(test)]
 pub fn encode(w: usize, h: i32, px: &[[u8; 3]]) -> Vec<u8> {
-    let stride = (w * 3 + 3) / 4 * 4;
+    let stride = (w * 3).div_ceil(4) * 4;
     let hh = h.unsigned_abs() as usize;
     let mut data = vec![0u8; stride * hh];
     for y in 0..hh {

@@ -92,7 +92,7 @@ fn frame(path: &str, at: &str) -> Result<Pic, String> {
         }
     }
     .map_err(|e| format!("--ground {path}: {e}"))?;
-    Ok(Pic { w, h, px: rgb.chunks_exact(3).map(|q| [q[0] as f64, q[1] as f64, q[2] as f64, 1.0]).collect() })
+    Ok(Pic { w, h, px: rgb.as_chunks::<3>().0.iter().map(|q| [q[0] as f64, q[1] as f64, q[2] as f64, 1.0]).collect() })
 }
 
 /// 画面への合わせ方（`--ground-fit`）

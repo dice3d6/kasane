@@ -269,11 +269,10 @@ pub(super) fn check_digit(o: &mut Opt) -> Result<(), String> {
         {
             return Err(format!("--digit-{k} は --digit-order-unit image・mixed と一緒に使います"));
         }
-        if unit == "image" {
-            if let Some(k) = ["font", "curve"].iter().find(|k| ds.is_given(k)) {
+        if unit == "image"
+            && let Some(k) = ["font", "curve"].iter().find(|k| ds.is_given(k)) {
                 return Err(format!("--digit-{k} は --digit-order-unit image と一緒に使えません（画像の部品はフォントを使わない）"));
             }
-        }
         if unit == "image" && !platform::AVAILABLE {
             return Err("画像の部品はこの OS では使えません".into());
         }
