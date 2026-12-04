@@ -1,7 +1,7 @@
 #!/bin/bash
 # 前後比べの道具（GDR-DEV-006・007・011・013）: 振る舞いを変えない整理の前後で、同じ入力に同じ出力を返すかを比べる。正解のファイルは持たない。
 # 字形は OS のフォントから取るので、基準は機器に依る。基準はコミットせず、整理の前のコミットで save、段ごとに check する。macOS 専用の開発の道具
-# 使い方: scripts/golden.sh save|check [基準の置き場所（既定 tmp/golden）]
+# 使い方: scripts/golden.sh save|check [基準の置き場所（既定 tmp/golden）]。組を足したら既定の場所に save し直す（違うときは基準と今の行数と、基準に無い組の数を出す）
 # 比べるもの: SVG・知らせの文（経過の秒と出力の場所を消す）・--digit-text のテキスト・部品箱の区切りの表・動画（KASANE_RAW_MOV=1 の .raw.mov）・誤りの文
 set -u
 mode=${1:?save か check}
@@ -160,10 +160,22 @@ case $mode in
     echo "基準を取りました: $base/sums.txt（$(wc -l < "$sums" | tr -d ' ') 行）"
     ;;
   check)
+    if [ ! -f "$base/sums.txt" ]; then
+      echo "基準がありません: $base/sums.txt（整理の前のコミットで scripts/golden.sh save を）"; exit 2
+    fi
     if diff "$base/sums.txt" "$sums" > "$work/diff.txt"; then
       echo "同じです（$(wc -l < "$sums" | tr -d ' ') 行）"
     else
-      echo "違いがあります:"; cat "$work/diff.txt"; exit 1
+      # 組の名前（1 つ目の欄の / の前・err の行は全体）で、基準に無い組・今は無い組・値が違う組に分ける
+      key() { awk '{ k = $1; sub(/\/.*/, "", k); print k }' "$1" | sort -u; }
+      key "$base/sums.txt" > "$work/kb"; key "$sums" > "$work/kn"
+      new=$(comm -13 "$work/kb" "$work/kn" | wc -l | tr -d ' '); gone=$(comm -23 "$work/kb" "$work/kn" | wc -l | tr -d ' ')
+      echo "違いがあります（基準 $base: $(wc -l < "$base/sums.txt" | tr -d ' ') 行・今: $(wc -l < "$sums" | tr -d ' ') 行）:"
+      cat "$work/diff.txt"
+      if [ "$new" != 0 ] || [ "$gone" != 0 ]; then
+        echo "基準に無い組 ${new}・今は無い組 ${gone}。組を足した（消した）後なら、整理の前のコミットで save し直してから比べる"
+      fi
+      exit 1
     fi
     ;;
   *) echo "save か check"; exit 2 ;;
