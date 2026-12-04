@@ -946,3 +946,12 @@ fn frame_options() {
     assert_eq!(frame_cfg(&o).threads, 3);
     assert!(args("a.png b.svg --frame-threads 0").unwrap_err().contains("1〜1024"));
 }
+
+/// -V・--version は版を出して終了コード 0（GDR-DEV-017）
+#[test]
+fn version_option() {
+    let run = |s: &str| run_args(s.split_whitespace().map(String::from));
+    let want = format!("kasane {}", env!("CARGO_PKG_VERSION"));
+    assert_eq!(run("--version"), (0, want.clone()));
+    assert_eq!(run("-V"), (0, want));
+}

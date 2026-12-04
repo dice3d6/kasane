@@ -1,0 +1,40 @@
+# Change log
+
+[日本語](CHANGELOG.md) | English
+
+This is a translation; the Japanese `CHANGELOG.md` is primary.
+
+Versions follow [SemVer](https://semver.org/). The yardstick for compatibility is what the usage (`kasane -h`, the README, and `docs/`) describes: breaking it raises the major number (2.0.0), adding to it raises the minor number (1.1.0), and fixes and speed-ups raise the patch number (1.0.1). The same version, the same environment, and the same settings give the same result (a new version may change the picture through fixes to the search; such changes are noted here).
+
+## 1.0.0 (2026-12-04)
+
+The first stable version, collecting the changes since 0.50.0.
+
+### Added
+
+- **Character shapes:** Search for and place any characters (`--digit-chars`). Place them in the order of a text (`--digit-order-text`, `--digit-order-file`; files can be read as text, lossy, bytes, hex, or digits). Fill in after the text runs out with shapes or emoticons (`--digit-order-fill`)
+- **Splitting the src:** Make a line, a space-separated chunk, or an image into one part (`--digit-order-unit char|line|word|image|mixed`). `mixed` chooses by the mark at the head of each line (`=` whole, `@` image, `\` literal). Image parts become the silhouette of their shape (`--digit-image-*`)
+- **Digit grid:** A screen of 0s and 1s and the like laid out in cells (`--digit-grid`, style `binary`), ASCII art that traces outlines with line characters (style `aa`), and writing the placed characters to text (`--digit-text`). Embed a text or timed lyrics (LRC) as bits and read them back from the SVG (`--digit-message`, `--digit-message-file`, `--digit-read`)
+- **Parts-box video:** The stream UI (`--parts-ui stream`; no boxes, parts flow in from the right and fit into the picture). Direction scripts (`--parts-script`; write "color this part and slow it down" in terms of the src). A digit row and marks on the completeness meter (`--parts-hype-meter-digits*`)
+- **Drawing videos with shapes:** Draw each frame of an input video with shapes and change the shape granularity over time (`--video`, `--video-*`; with audio and digit grids)
+- **Starting ground:** Choose the picture before shapes are placed from a color, an image, or a video, and fade the background out in parts-box videos (`--ground`, `--ground-*`)
+- **Wildfire:** Flame colors and motion, effects on the surroundings (reflected light, heat haze, ash), a burning-paper style, overlapping stages, videos as lower layers, and burning sounds (`--effect-fire-*`, `--effect-under`, `--effect-video-*`)
+- **Black hole:** Be sucked into a spinning black hole, or build up from the hole (`--effect-type blackhole-away|blackhole-build`). A golden-spiral trail around it (`--effect-hole-trail spiral|golden`)
+- **Option files:** Insert words where you write them (`--args FILE`)
+- **Threads and memory limit for drawing video frames:** `--frame-threads`, `--frame-memory`
+- **Printing the version:** `-V`, `--version`
+
+### Changed
+
+- On an error, only a one-line error message and "使い方は kasane -h" (see `kasane -h` for usage) are printed (the full usage is shown with `-h`)
+- Files to read and to write are checked before drawing (missing files, folders, names that would overwrite an input, and outputs with the same name are errors)
+- Writing the same option twice is an error (except options that may be repeated). Numbers have upper limits (`-n` 1000000, `-s` 8192, `-j` 1024, and so on)
+- Parts-box videos (box UI), layer camera videos, and layer animation videos draw their frames in parallel and are faster (the output is the same; parts-box videos are about twice as fast)
+
+### Hidden
+
+- The shooting UI of the parts box (`--parts-ui shot`) and `blackhole-move`, in which the black hole moves and rebuilds the picture, are hidden from the usage. They still work as before if specified, but they are outside the compatibility promise
+
+## 0.x (2026-11-29 to 2026-12-02)
+
+What each version from 0.1.0 to 0.50.0 added is in the annotation of its tag (`v0.1.0` to `v0.50.0`; see `git tag -n1 'v0.*'`). Compatibility between versions before 1.0.0 is not promised.

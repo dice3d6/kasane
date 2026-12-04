@@ -1,8 +1,8 @@
 [package]
 name = "kasane"
-version = "0.50.0"
+version = "1.0.0"
 edition = "2024"
-description = "画像を、半透明の回転した楕円だけを重ねて近づけ、SVG に書き出す"
+description = "画像を、半透明の回転した図形（楕円・三角形・長方形・字）を重ねて模写し、SVG と動画に書き出す"
 license = "MIT OR Apache-2.0"
 
 [dependencies]

@@ -12,6 +12,7 @@ issue・プルリクエストは日本語でも英語でもかまいません。
 - `README.md` を直したら、同じコミット（または同じプルリクエスト）で `README.en.md` も直してください。英語が苦手なら、日本語版だけ直して、プルリクエストにその旨を書いてもらえればかまいません。日本語が書けなければ、英語版だけ直して、プルリクエストにその旨を書いてください（日本語版はこちらで直します）
 - 日本語版が合っていて、英語の訳だけが誤っているときは、`README.en.md` だけ直してかまいません
 - `docs/` の文書も同じです。`docs/名前.md` が正で、`docs/名前.en.md` がその訳です
+- 変更の記録 `CHANGELOG.md`（正）と `CHANGELOG.en.md`（訳）も同じです
 - この `CONTRIBUTING.md` も同じで、日本語の節が正です。直すときは両方の節を直してください
 
 ### コード
@@ -46,6 +47,7 @@ Issues and pull requests may be written in Japanese or English.
 - When you change `README.md`, update `README.en.md` in the same commit (or the same pull request). If you are not comfortable writing English, change only the Japanese version and say so in the pull request. If you cannot write Japanese, change only the English version and say so in the pull request (the author will update the Japanese version)
 - If the Japanese version is correct and only the English translation is wrong, you may change only `README.en.md`
 - The same applies to the documents in `docs/`: `docs/NAME.md` is primary and `docs/NAME.en.md` is its translation
+- The same applies to the change log: `CHANGELOG.md` is primary and `CHANGELOG.en.md` is its translation
 - The same applies to this `CONTRIBUTING.md`: the Japanese section is primary. When you change it, update both sections
 
 ### Code

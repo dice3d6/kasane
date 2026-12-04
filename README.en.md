@@ -49,6 +49,8 @@ cargo build --release          # target/release/kasane
 cargo install --path .         # make it callable as kasane from anywhere
 ```
 
+Check the version with `kasane --version`. Changes in each version are in [CHANGELOG.en.md](CHANGELOG.en.md) (each version can be referred to by its `vX.Y.Z` tag).
+
 ## Usage
 
 ```sh
@@ -106,6 +108,7 @@ These are the main options. The options for videos, the parts box, effects, and 
 | `-j, --threads N` | Number of threads (up to 1024). The result does not change, only the speed | number of CPUs |
 | `--frame-threads N` | Number of threads that draw video frames (the parts-box video, etc.). The result does not change | same as `-j` |
 | `--frame-memory SIZE` | Upper limit of working memory for drawing video frames (`512m`, `1g`, ...; 1m to 1t). Fewer frame threads are used to stay under it (the result does not change) | `1g` |
+| `-V, --version` | Print the version (e.g. `kasane 1.0.0`) | — |
 | `-q, --quality LEVEL` | Quality level (table below). The level's multiplier is applied to `-n` and to a layer's `n` | `normal` |
 | `--draft` | Alias for `-q draft` | — |
 | `--movie FILE.mp4` | Also write a video of the drawing process (see "Video" below) | none |

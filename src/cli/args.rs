@@ -76,6 +76,9 @@ pub(super) const LIMIT_SIZE: f64 = 8192.0;
 pub(super) const LIMIT_SEARCHES: usize = 1024;
 pub(super) const LIMIT_BATCH: usize = 1024;
 pub(super) const LIMIT_THREADS: usize = 1024;
+
+/// `--version` を頼まれた印（parse_args の誤りの代わりに返し、run_args が版を出して終了コード 0 にする。GDR-DEV-017）
+pub(super) const VERSION_ASKED: &str = "\u{1}version";
 /// -e の途中の SVG の枚数
 pub(super) const LIMIT_STEPS: usize = 1000;
 
@@ -86,7 +89,7 @@ pub(super) const REPEATABLE: &[&str] = &["--effect-under", "--effect-at", "--eff
 /// `--draft` と `-q` は別の名前（`--draft -q draft` は GDR-CLI-001 のまま通る）
 pub(super) fn hand_name(a: &str) -> Option<&'static str> {
     const ALIAS: &[(&str, &str)] = &[
-        ("-n", "--shapes"), ("-e", "--every"), ("-s", "--size"), ("-a", "--alpha"), ("-k", "--searches"), ("-q", "--quality"), ("-j", "--threads"), ("-h", "--help"),
+        ("-n", "--shapes"), ("-e", "--every"), ("-s", "--size"), ("-a", "--alpha"), ("-k", "--searches"), ("-q", "--quality"), ("-j", "--threads"), ("-h", "--help"), ("-V", "--version"),
         ("--no-parts-avalanche", "--parts-avalanche"), ("--no-parts-burst", "--parts-burst"),
     ];
     const HAND: &[&str] = &[
@@ -95,7 +98,7 @@ pub(super) fn hand_name(a: &str) -> Option<&'static str> {
         "--ground", "--grow", "--help", "--holes", "--layers", "--morph", "--movie", "--no-paper", "--no-parts-cues", "--palette", "--parts", "--parts-avalanche", "--parts-burst", "--parts-cues",
         "--parts-finale-cta", "--parts-finale-text", "--parts-hype", "--parts-jingle", "--parts-jingle-extend", "--parts-music", "--parts-music-loop", "--parts-pause", "--parts-quiz",
         "--parts-reverse", "--parts-script", "--parts-se", "--parts-texts", "--parts-ui", "--pow", "--preview", "--preview-mode", "--quality", "--quiz", "--quiz-color-len",
-        "--quiz-from", "--quiz-texts", "--region", "--searches", "--seed", "--shape", "--shapes", "--size", "--style", "--threads", "--title", "--to", "--video",
+        "--quiz-from", "--quiz-texts", "--region", "--searches", "--seed", "--shape", "--shapes", "--size", "--style", "--threads", "--title", "--to", "--version", "--video",
     ];
     let a = ALIAS.iter().find(|(s, _)| *s == a).map_or(a, |(_, l)| l);
     HAND.iter().find(|&&h| h == a).copied()
@@ -257,6 +260,7 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
         }
         match a.as_str() {
             "-h" | "--help" => return Err(String::new()),
+            "-V" | "--version" => return Err(VERSION_ASKED.into()),
             "-n" | "--shapes" => {
                 o.shapes = num(&a, it.next())?;
                 o.given.shapes = true;

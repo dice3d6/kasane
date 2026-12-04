@@ -37,6 +37,7 @@ use svg::*;
 
 const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       kasane --digit-read 絵.svg  数字の図形の SVG に埋めた文（--digit-message）を読み戻して出す
+      kasane --version   版を出す（-V）
 
   -q, --quality 段階 精度（draft・low・normal・high・max。既定 normal）。-n と層の n には段階の倍率がかかる
   -n, --shapes N     探索する図形の数の上限（normal での数。既定 45000。重なりで捨てた分だけ、置く数は少し減る。
@@ -371,6 +372,7 @@ pub fn run_args(args: impl Iterator<Item = String>) -> (i32, String) {
     let mut o = match parse_args(args.into_iter()) {
         Ok(o) => o,
         Err(e) if e.is_empty() => return (0, usage()),
+        Err(e) if e == VERSION_ASKED => return (0, format!("kasane {}", env!("CARGO_PKG_VERSION"))),
         Err(e) if !files.is_empty() => return (2, format!("{e}（--args で読んだ {} の中身を含みます）", files.join("・"))),
         Err(e) => return (2, e),
     };

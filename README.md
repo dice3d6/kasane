@@ -49,6 +49,8 @@ cargo build --release          # target/release/kasane
 cargo install --path .         # どこからでも kasane で呼べるようにする
 ```
 
+版は `kasane --version` で確かめられます。版ごとの変更は [CHANGELOG.md](CHANGELOG.md) にあります（版は `vX.Y.Z` のタグで指せます）。
+
 ## 使い方
 
 ```sh
@@ -106,6 +108,7 @@ kasane in.jpg out.svg --shape triangle
 | `-j, --threads N` | スレッドの数（1024 まで）。結果は変わらず、速さだけが変わる | CPU の数 |
 | `--frame-threads N` | 動画のコマを描くスレッドの数（部品箱の動画など）。結果は変わらない | `-j` と同じ |
 | `--frame-memory 大きさ` | 動画のコマを描く作業用の記憶の上限（`512m`・`1g` など。1m〜1t）。超えないようにコマを描くスレッドを減らす（結果は変わらない） | `1g` |
+| `-V, --version` | 版を出す（例 `kasane 1.0.0`） | — |
 | `-q, --quality 段階` | 精度の段階（下の表）。`-n` と層の `n` には段階の倍率がかかる | `normal` |
 | `--draft` | `-q draft` の別名 | — |
 | `--movie FILE.mp4` | 制作の過程の動画も書く（下の「動画」） | なし |
