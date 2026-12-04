@@ -1,0 +1,140 @@
+//! 評価と色（置いたときの誤差の変化と最小二乗の色・置く・誤差の大きさ）。`src/fit.rs` から移した（GDR-DEV-013）
+
+use super::*;
+
+impl Target {
+    /// 図形の色と Δ を、覆われた割合で重みを付けた 7 つの和から式で求める（GDR-FIT-005 §4.1）。
+    /// 桁落ちを減らすため、t と c から 128 を引いてから和を取る（Δ は平行移動で変わらない）
+    pub fn eval(&self, cur: &[f64], e: Geom) -> Shape {
+        self.eval_with(cur, e, None)
+    }
+
+    /// 色を与えたときは、その色で Δ を求める（書き出す桁に丸めた色。GDR-FIT-005 の B-1）
+    pub(super) fn eval_with(&self, cur: &[f64], e: Geom, fixed: Option<[f64; 3]>) -> Shape {
+        const O: f64 = 128.0;
+        let al = self.params.alpha;
+        // Σw·t・Σw·c・Σw·t·c・Σw·c²・Σw²·c・Σw²·c²（色ごと）と Σw²
+        let (mut swt, mut swc, mut swtc, mut swcc, mut sw2c, mut sw2cc) = ([0.0; 3], [0.0; 3], [0.0; 3], [0.0; 3], [0.0; 3], [0.0; 3]);
+        let mut sw2 = 0.0;
+        self.cover_rows(&e, |y, xa, xi0, xi1, xb, iv| {
+            let row = y * self.w;
+            // 内側（割合 1）は局所の変数で速く足す
+            let (mut a, mut b, mut ab, mut bb) = ([0.0f64; 3], [0.0f64; 3], [0.0f64; 3], [0.0f64; 3]);
+            let mut cnt = 0usize;
+            {
+                let (m, tp, cp) = (&self.mask[row + xi0..row + xi1], &self.px[(row + xi0) * 3..(row + xi1) * 3], &cur[(row + xi0) * 3..(row + xi1) * 3]);
+                for (j, &ok) in m.iter().enumerate() {
+                    if !ok {
+                        continue;
+                    }
+                    for k in 0..3 {
+                        let t = tp[j * 3 + k] - O;
+                        let c = cp[j * 3 + k] - O;
+                        a[k] += t;
+                        b[k] += c;
+                        ab[k] += t * c;
+                        bb[k] += c * c;
+                    }
+                    cnt += 1;
+                }
+            }
+            for k in 0..3 {
+                swt[k] += a[k];
+                swc[k] += b[k];
+                swtc[k] += ab[k];
+                swcc[k] += bb[k];
+                sw2c[k] += b[k];
+                sw2cc[k] += bb[k];
+            }
+            sw2 += cnt as f64;
+            // 縁は割合で重みを付ける
+            for x in (xa..xi0).chain(xi1..xb) {
+                let i = row + x;
+                if !self.mask[i] {
+                    continue;
+                }
+                let w = weight(iv, x);
+                if w <= 0.0 {
+                    continue;
+                }
+                let w2 = w * w;
+                for k in 0..3 {
+                    let t = self.px[i * 3 + k] - O;
+                    let c = cur[i * 3 + k] - O;
+                    swt[k] += w * t;
+                    swc[k] += w * c;
+                    swtc[k] += w * t * c;
+                    swcc[k] += w * c * c;
+                    sw2c[k] += w2 * c;
+                    sw2cc[k] += w2 * c * c;
+                }
+                sw2 += w2;
+            }
+        });
+        if sw2 == 0.0 {
+            return Shape { e, color: [0.0; 3], delta: 0.0 };
+        }
+        // 色: 与えた色 / パレットの中で切り詰めない最適な色にいちばん近い色（Δ が最小。GDR-FIT-007）/ 最適な色
+        let free: [f64; 3] = [0, 1, 2].map(|k| (swt[k] - swc[k] + al * sw2c[k]) / (al * sw2) + O);
+        let chosen = match fixed {
+            Some(f) => f,
+            None if !self.palette.is_empty() => crate::palette::nearest(&self.palette, &free),
+            None => free.map(|v| v.clamp(0.0, 255.0)),
+        };
+        let mut color = [0.0; 3];
+        let mut d = 0.0;
+        for k in 0..3 {
+            let swa = swt[k] - swc[k];
+            let col = chosen[k];
+            color[k] = col;
+            let cc = col - O;
+            let swac = swtc[k] - swcc[k];
+            d += 2.0 * al * (swac - cc * swa) + al * al * (sw2cc[k] - 2.0 * cc * sw2c[k] + cc * cc * sw2);
+        }
+        Shape { e, color, delta: d }
+    }
+
+    /// 数字の格子の字（GDR-FIT-018）: 中心 (x, y)・大きさ s・まっすぐの字 d の色と Δ（書き出す桁に丸めた色）。
+    /// 形は 0.1 単位にそろえてあること。`digit_geom` の下限・上限は通さない（字がマスからはみ出さない）
+    pub fn digit_fixed(&self, cur: &[f64], x: f64, y: f64, s: f64, d: u8) -> Shape {
+        let dg = self.digit.as_ref().expect("数字の字形の表がありません");
+        let e = Geom::Glyph { e: Ellipse { x, y, rx: s * dg.glyphs.g[d as usize].hw, ry: s, a: 0.0 }, d };
+        let free = self.eval(cur, e);
+        self.eval_with(cur, e, Some(free.color.map(|c| c.round().clamp(0.0, 255.0))))
+    }
+
+    pub fn apply(&self, cur: &mut [f64], s: &Shape) {
+        self.apply_alpha(cur, s, self.params.alpha);
+    }
+
+    /// 不透明度を与えて重ねる（クイズの飛び散る演出。探索では使わない）
+    pub fn apply_alpha(&self, cur: &mut [f64], s: &Shape, al: f64) {
+        let mut v = Vec::new();
+        self.cover(&s.e, |i, w| v.push((i, w)));
+        for (i, w) in v {
+            for q in 0..3 {
+                cur[i + q] += al * w * (s.color[q] - cur[i + q]);
+            }
+        }
+    }
+
+    /// 描いてよい画素の差（3 色）の最大
+    pub fn max_diff(&self, cur: &[f64]) -> f64 {
+        (0..self.w * self.h).filter(|&i| self.mask[i]).flat_map(|i| (0..3).map(move |k| i * 3 + k)).map(|j| (cur[j] - self.px[j]).abs()).fold(0.0, f64::max)
+    }
+
+    /// 描いてよい画素での RMSE
+    pub fn rmse(&self, cur: &[f64]) -> f64 {
+        let (mut e2, mut n) = (0.0, 0.0);
+        for i in 0..self.w * self.h {
+            if self.mask[i] {
+                for q in 0..3 {
+                    let d = cur[i * 3 + q] - self.px[i * 3 + q];
+                    e2 += d * d;
+                }
+                n += 3.0;
+            }
+        }
+        if n == 0.0 { 0.0 } else { (e2 / n).sqrt() }
+    }
+}
