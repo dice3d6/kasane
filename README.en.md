@@ -79,7 +79,7 @@ The steps on macOS (Apple Silicon) from getting the code to drawing your first p
 
 5. **Make it callable from anywhere** (optional): `cargo install --path .` lets you call it as `kasane`.
 
-From here, see the samples page [examples/index.html](examples/index.html) (styles and videos with their commands) and `kasane -h` (the list of options). For your own photo, replace `examples/in_00.jpg`.
+From here, see the samples page [examples/index.html](examples/index.html) (styles and videos with their commands) and `kasane -h` (the list of options). For your own photo, replace `examples/in_00.jpg`. Before publishing what you make, see [Rights to check before publishing](#rights-to-check-before-publishing) (source images, fonts, music, and so on).
 
 ## Requirements
 
@@ -482,7 +482,7 @@ You may use kasane under either of the following, at your option (`MIT OR Apache
 - MIT License ([LICENSE-MIT](LICENSE-MIT))
 - Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
 
-The conditions of these licenses do not extend to files that kasane writes (SVG, HTML, videos). The kasane templates included in the output (HTML, CSS, JavaScript) may be used freely without any notice. Checking the rights to the source image, fonts (character-shape SVGs contain glyph outlines, and videos contain rendered text), and music or sound effects is up to the user.
+The conditions of these licenses do not extend to files that kasane writes (SVG, HTML, videos). The kasane templates included in the output (HTML, CSS, JavaScript) may be used freely without any notice. Checking the rights to the source image, fonts (character-shape SVGs contain glyph outlines, and videos contain rendered text), and music or sound effects is up to the user (see "Rights to check before publishing" below).
 
 ### What users must do
 
@@ -502,6 +502,20 @@ What to include when distributing:
 - **If you choose Apache-2.0:** include the license text ([LICENSE-APACHE](LICENSE-APACHE)). In any modified files, state prominently that you changed them. When distributing source, do not remove the copyright, patent, trademark, and attribution notices in the original source. kasane has no `NOTICE` file, so no copy of a `NOTICE` is needed
 
 In either case, you do not need to show the name on screen or in credits. For an app, it is enough to include it in the license screen or in the accompanying documents.
+
+### Rights to check before publishing
+
+kasane's license does not restrict publishing what you make. But the materials you put in remain, transformed, in what you make. Before publishing or selling, check the following rights for each material (kasane does not check them; if in doubt, ask the rights holder or a professional).
+
+| Material | What remains in the output | What to check |
+|---|---|---|
+| Source image (the input image or video, and images for `--to`, `--ground`, `--effect-under`, `--morph`, and so on) | The picture redrawn with shapes (it resembles the source, so the source is recognizable) | Whether you took or drew it yourself. If it is someone else's photo, illustration, character, or logo, the permitted scope (modification, publication, commercial use). If people appear in it, their consent (portrait rights) |
+| Fonts (character shapes `--shape digit`, digit grids, titles and texts, finale text) | Glyph outlines in character-shape SVGs, rendered text in videos | Whether the font's terms allow publishing or selling pictures and videos containing its glyph shapes (fonts included with macOS also follow their terms of use; choose the font with `--digit-font`) |
+| Music and sound effects (`--parts-music`, `--parts-se`, `--parts-jingle`, audio of video layers) | The audio of the video | The permitted scope (publication, commercial use, treatment on video sites). Sounds that kasane makes with `synth` may be used freely |
+| Text for the src (`--digit-order-text`, `--digit-order-file`, `--digit-message`, lyrics) | The order of characters, and text embedded in the SVG (it can be read back) | If it is lyrics or someone else's writing, the permitted scope |
+| Image parts (`--digit-order-unit image`, `@` lines) | Silhouettes of the shapes | If they are icons or logos, the permitted scope |
+
+Also note that the SVG `<metadata>` holds the settings for recreating it (including the input file name). If you do not want to show the file names, remove it before publishing (removing it does not change the picture).
 
 ### Sample image
 
