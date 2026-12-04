@@ -1,5 +1,5 @@
 #!/bin/bash
-# 前後比べの道具（GDR-DEV-006・007）: 振る舞いを変えない整理の前後で、同じ入力に同じ出力を返すかを比べる。正解のファイルは持たない。
+# 前後比べの道具（GDR-DEV-006・007・011）: 振る舞いを変えない整理の前後で、同じ入力に同じ出力を返すかを比べる。正解のファイルは持たない。
 # 字形は OS のフォントから取るので、基準は機器に依る。基準はコミットせず、整理の前のコミットで save、段ごとに check する。macOS 専用の開発の道具
 # 使い方: scripts/golden.sh save|check [基準の置き場所（既定 tmp/golden）]
 # 比べるもの: SVG・知らせの文（経過の秒と出力の場所を消す）・--digit-text のテキスト・部品箱の区切りの表・動画（KASANE_RAW_MOV=1 の .raw.mov）・誤りの文
@@ -112,6 +112,12 @@ case_ other_quiz "$img" a.svg -n 100 -s 200 --quiz q.mp4
 case_ other_poster "$img" a.svg --style poster -n 200 -s 200
 case_ other_video "$mov" a.svg --video v.mp4 -n 200 -s 160 --video-len 1 --video-size 240
 case_ other_layers "$img" a.svg --layers "$lay" --preview p.html -s 200
+# 部品箱の箱 UI の枝（GDR-DEV-011 の段 0）: 逆向き・雪崩なしとはじけない・完成形の文字・文言とクイズと題と刺激・縦長と雪崩
+bx=(--style mosaic -n 300 -s 200 --parts p.mp4)
+case_ box_reverse "$img" a.svg "${bx[@]}" --parts-reverse
+case_ box_no_av "$img" a.svg "${bx[@]}" --no-parts-avalanche --no-parts-burst --parts-finale-text おわり
+case_ box_texts "$img" a.svg "${bx[@]}" --parts-texts quiz --parts-hype --title かさね
+case_ box_tall "$img" a.svg "${bx[@]}" --aspect 9:16 --parts-avalanche
 # 読み戻し
 "$k" "$img" "$work/m.svg" --style binary --digit-grid 24 --digit-message かさね > /dev/null 2>&1
 echo "read_back $("$k" --digit-read "$work/m.svg" 2>&1 | shasum -a 256 | cut -d' ' -f1)" >> "$sums"
