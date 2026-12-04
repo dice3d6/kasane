@@ -266,7 +266,7 @@ struct Opt {
     /// 細長さの下限（スタイルが決める。なければ 1 = 縛らない。GDR-FIT-008）
     elong: f64,
     /// 明示したか（スタイルの値より優先する）
-    set: Set,
+    given: Given,
     layers: Option<String>,
     preview: Option<String>,
     /// 層ごとのオプション（-n・--region・--holes・--fill・--grow・--shape）を指定したか
@@ -275,9 +275,9 @@ struct Opt {
     args_files: Vec<String>,
 }
 
-/// 明示したオプション（スタイルの値より優先する）
+/// 明示したオプション（スタイルの値より優先する）。`opts::Set` の `given`・`is_given()` と同じ意味（GDR-DEV-008 で `Set` から名前を変えた）
 #[derive(Debug, Default)]
-struct Set {
+struct Given {
     shapes: bool,
     alpha: bool,
     kinds: bool,

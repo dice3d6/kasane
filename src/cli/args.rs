@@ -205,7 +205,7 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
         style: None,
         min_r: None,
         elong: 1.0,
-        set: Set::default(),
+        given: Given::default(),
         layers: None,
         preview: None,
         per_layer: false,
@@ -228,30 +228,30 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
             "-h" | "--help" => return Err(String::new()),
             "-n" | "--shapes" => {
                 o.shapes = num(&a, it.next())?;
-                o.set.shapes = true;
+                o.given.shapes = true;
                 o.per_layer = true;
             }
             "-e" | "--every" => o.every = Some(num(&a, it.next())?),
             "-s" | "--size" => o.size = Some(num(&a, it.next())?),
             "-a" | "--alpha" => {
                 o.alpha = num(&a, it.next())?;
-                o.set.alpha = true;
+                o.given.alpha = true;
             }
             "--seed" => {
                 o.seed = num(&a, it.next())?;
-                o.set.seed = true;
+                o.given.seed = true;
             }
             "-k" | "--searches" => {
                 o.searches = Some(num(&a, it.next())?);
-                o.set.searches = true;
+                o.given.searches = true;
             }
             "--batch" => {
                 o.batch = Some(num(&a, it.next())?);
-                o.set.batch = true;
+                o.given.batch = true;
             }
             "--pow" => {
                 o.pow = num(&a, it.next())?;
-                o.set.pow = true;
+                o.given.pow = true;
             }
             "--colors" => {
                 let n: usize = num(&a, it.next())?;
@@ -431,7 +431,7 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
                 o.per_layer = true;
             }
             "--shape" => {
-                o.set.kinds = true;
+                o.given.kinds = true;
                 o.kinds = Kinds::parse(&it.next().ok_or("--shape に値がありません（図形の数は -n / --shapes）")?)
                     .map_err(|e| format!("--shape: {e}（図形の数は -n / --shapes）"))?;
                 o.per_layer = true;
@@ -475,16 +475,16 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
             return Err("--style は 1 枚で描くときだけ使えます（--layers と一緒には使えません）".into());
         }
         // スタイルは、明示していないオプションの既定を決める（明示 > スタイル > 段階。GDR-CLI-002）
-        if !o.set.shapes {
+        if !o.given.shapes {
             o.shapes = st.n;
         }
-        if !o.set.alpha {
+        if !o.given.alpha {
             o.alpha = st.alpha;
         }
-        if !o.set.kinds {
+        if !o.given.kinds {
             o.kinds = Kinds::parse(st.kinds)?;
         }
-        if !o.set.pow && let Some(p) = st.pow {
+        if !o.given.pow && let Some(p) = st.pow {
             o.pow = p;
         }
         if o.colors.is_none() && o.palette.is_none() {
@@ -1087,7 +1087,7 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
             return Err(format!("{k} は --video と一緒には使えません（GDR-ANIM-037・038）"));
         }
         // 図形の数: -n も作風の数もなければ動画の既定（作風が数を持たない = 1 枚の絵の既定のまま。GDR-ANIM-038）
-        if !o.set.shapes && o.style.is_none_or(|st| st.n == PLAIN.n) {
+        if !o.given.shapes && o.style.is_none_or(|st| st.n == PLAIN.n) {
             o.shapes = grain::DEFAULT_SHAPES;
         }
     }

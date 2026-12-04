@@ -411,11 +411,11 @@ pub(super) fn digit_grid_check(o: &Opt) -> Result<(), String> {
     }
     // 数字の格子で意味がなくなるもの・一緒に使えないもの
     let bad = [
-        ("-n", o.set.shapes),
-        ("-k", o.set.searches),
-        ("--batch", o.set.batch),
-        ("--pow", o.set.pow),
-        ("--seed", o.set.seed),
+        ("-n", o.given.shapes),
+        ("-k", o.given.searches),
+        ("--batch", o.given.batch),
+        ("--pow", o.given.pow),
+        ("--seed", o.given.seed),
         ("--digit-tilt", ds.is_given("tilt")),
         ("--video-renew", o.grain_set.is_given("renew")),
         ("--video-renew-band", o.grain_set.is_given("renew-band")),

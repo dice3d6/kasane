@@ -440,13 +440,13 @@ fn rainbow(hh: f64) -> [f64; 3] {
 }
 
 /// 1 字ずつの文字の絵（メーター。数字は同じ幅の枠に置き、桁が揺れない。GDR-ANIM-028）
-struct Glyphs {
+struct MeterChars {
     map: std::collections::HashMap<char, (Overlay, usize)>,
     h: usize,
 }
 
-impl Glyphs {
-    fn new(chars: impl Iterator<Item = char>, font: f64, rgb: [f64; 3]) -> Result<Glyphs, String> {
+impl MeterChars {
+    fn new(chars: impl Iterator<Item = char>, font: f64, rgb: [f64; 3]) -> Result<MeterChars, String> {
         let h = (font * 1.3).ceil() as usize;
         let mut map = std::collections::HashMap::new();
         for c in chars {
@@ -458,7 +458,7 @@ impl Glyphs {
             let o = if c == ' ' { Overlay { px: vec![[0; 4]; w * h] } } else { quiz::render(&it, w, h)? };
             map.insert(c, (o, w));
         }
-        Ok(Glyphs { map, h })
+        Ok(MeterChars { map, h })
     }
 
     fn width(&self, s: &str) -> f64 {
@@ -1301,7 +1301,7 @@ pub fn stretch(inp: &Input) -> Result<Option<Stretch>, String> {
     let p = plan(&grp, inp.avalanche.then_some(&diag[..]));
     let mut land: Vec<f64> = (0..inp.shapes.len()).map(|i| real(p.launch[i] + p.dur[i], &p.stops, inp.pause)).collect();
     land.sort_by(f64::total_cmp);
-    // 見える桁の数: メーターの幅 ÷ 数字 1 つの幅（Glyphs::new と同じ幅）
+    // 見える桁の数: メーターの幅 ÷ 数字 1 つの幅（MeterChars::new と同じ幅）
     let lay = layout_m(inp.w, inp.h, inp.landscape, inp.title.is_some(), Some((h.meter_pos, h.meter_h)));
     let Some((mx0, _, mx1, _)) = lay.meter else { return Ok(None) };
     let pad = if lay.meter_over { 8.0 } else { 0.0 };
@@ -1479,7 +1479,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     let glyphs = match hyp.filter(|h| h.meter) {
         Some(h) => {
             let chars: String = format!("{}{}0123456789.", h.meter_pct, h.meter_cnt).replace("{p}", "").replace("{n}", "").replace("{N}", "");
-            Some(Glyphs::new(chars.chars(), h.meter_font, h.meter_text_color)?)
+            Some(MeterChars::new(chars.chars(), h.meter_font, h.meter_text_color)?)
         }
         None => None,
     };
@@ -1499,7 +1499,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
     };
     // 列の添字 → 色（色の効果のある区間のうち後のもの）と、色ごとの字形
     let mut mcol: std::collections::HashMap<usize, [f64; 3]> = std::collections::HashMap::new();
-    let mut mark_gl: Vec<([f64; 3], Glyphs)> = Vec::new();
+    let mut mark_gl: Vec<([f64; 3], MeterChars)> = Vec::new();
     if let Some(h) = hyp.filter(|h| h.meter) {
         for m in &marks {
             if let Some(c) = m.fx.color {
@@ -1511,7 +1511,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                     mcol.insert(k, c);
                 }
                 if !mark_gl.iter().any(|g| g.0 == c) {
-                    mark_gl.push((c, Glyphs::new("0123456789.".chars(), h.meter_font, c)?));
+                    mark_gl.push((c, MeterChars::new("0123456789.".chars(), h.meter_font, c)?));
                 }
             }
         }
