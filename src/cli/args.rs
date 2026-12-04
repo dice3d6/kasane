@@ -102,8 +102,13 @@ pub(super) fn hand_name(a: &str) -> Option<&'static str> {
 }
 
 pub(super) fn num<T: std::str::FromStr>(k: &str, v: Option<String>) -> Result<T, String> {
-    let v = v.ok_or(format!("{k} に値がありません"))?;
+    let v = text(k, v)?;
     v.parse().map_err(|_| format!("{k} の値が読めません: {v}"))
+}
+
+/// 値の要るオプションの値（無いときの文は `num` と同じ）
+pub(super) fn text(k: &str, v: Option<String>) -> Result<String, String> {
+    v.ok_or(format!("{k} に値がありません"))
 }
 
 pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
@@ -262,11 +267,11 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
                 o.per_layer = true;
             }
             "--palette" => {
-                o.palette = Some(palette::parse(&it.next().ok_or("--palette に値がありません")?)?);
+                o.palette = Some(palette::parse(&text(&a, it.next())?)?);
                 o.per_layer = true;
             }
             "--style" => {
-                let v = it.next().ok_or("--style に値がありません")?;
+                let v = text(&a, it.next())?;
                 o.style = Some(STYLES.iter().find(|st| st.name == v).ok_or_else(|| {
                     format!("--style は {} です: {v}", STYLES.iter().map(|st| st.name).collect::<Vec<_>>().join("・"))
                 })?);
@@ -282,14 +287,14 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
                 let v = it.next().ok_or("-q に値がありません（draft・low・normal・high・max）")?;
                 set_quality(&mut o, &v)?;
             }
-            "--movie" => o.movie = Some(it.next().ok_or("--movie に値がありません")?),
-            "--video" => o.video_out = Some(it.next().ok_or("--video に値がありません")?),
+            "--movie" => o.movie = Some(text(&a, it.next())?),
+            "--video" => o.video_out = Some(text(&a, it.next())?),
             "--digit-read" => return Err("--digit-read はそれだけで使います（kasane --digit-read 絵.svg）".into()),
-            "--quiz" => o.quiz = Some(it.next().ok_or("--quiz に値がありません")?),
-            "--parts" => o.parts = Some(it.next().ok_or("--parts に値がありません")?),
+            "--quiz" => o.quiz = Some(text(&a, it.next())?),
+            "--parts" => o.parts = Some(text(&a, it.next())?),
             "--parts-reverse" => o.parts_reverse = true,
             "--parts-ui" => {
-                let v = it.next().ok_or("--parts-ui に値がありません")?;
+                let v = text(&a, it.next())?;
                 if v != "box" && v != "stream" && v != "shot" {
                     return Err(format!("--parts-ui は box（箱 UI。既定）・stream（ストリーム UI）・shot（撃ち込む UI）です: {v}"));
                 }
@@ -301,34 +306,34 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
                 o.parts_ui = Some(v);
             }
             "--parts-quiz" => o.parts_quiz = true,
-            "--ground" => o.ground = it.next().ok_or("--ground に値がありません")?,
-            "--parts-script" => o.parts_script.push(it.next().ok_or("--parts-script に値がありません")?),
+            "--ground" => o.ground = text(&a, it.next())?,
+            "--parts-script" => o.parts_script.push(text(&a, it.next())?),
             "--parts-hype" => o.hype = true,
-            "--parts-music" => o.music = Some(it.next().ok_or("--parts-music に値がありません")?),
+            "--parts-music" => o.music = Some(text(&a, it.next())?),
             "--parts-music-loop" => o.music_loop = true,
-            "--parts-cues" => o.cues = Some(it.next().ok_or("--parts-cues に値がありません")?),
+            "--parts-cues" => o.cues = Some(text(&a, it.next())?),
             "--no-parts-cues" => o.no_cues = true,
-            "--parts-se" => o.se = Some(audio::parse_se(&it.next().ok_or("--parts-se に値がありません")?)?),
-            "--parts-jingle" => o.jingle = Some(audio::parse_jingle(&it.next().ok_or("--parts-jingle に値がありません")?)?),
+            "--parts-se" => o.se = Some(audio::parse_se(&text(&a, it.next())?)?),
+            "--parts-jingle" => o.jingle = Some(audio::parse_jingle(&text(&a, it.next())?)?),
             "--parts-jingle-extend" => o.jingle_extend = true,
-            "--parts-finale-text" => o.finale_texts.push(it.next().ok_or("--parts-finale-text に値がありません")?),
+            "--parts-finale-text" => o.finale_texts.push(text(&a, it.next())?),
             "--parts-finale-cta" => o.finale_cta = true,
             "--effect-alpha" => o.effect_alpha = true,
-            "--effect" => o.effect = Some(it.next().ok_or("--effect に値がありません")?),
-            "--effect-type" => o.effect_type = Some(it.next().ok_or("--effect-type に値がありません")?),
-            "--effect-region" => o.effect_region = Some(it.next().ok_or("--effect-region に値がありません")?),
-            "--effect-color" => o.effect_color = Some(effect::parse_colors(&it.next().ok_or("--effect-color に値がありません")?)?),
+            "--effect" => o.effect = Some(text(&a, it.next())?),
+            "--effect-type" => o.effect_type = Some(text(&a, it.next())?),
+            "--effect-region" => o.effect_region = Some(text(&a, it.next())?),
+            "--effect-color" => o.effect_color = Some(effect::parse_colors(&text(&a, it.next())?)?),
             "--effect-wind" => o.effect_wind = Some(num(&a, it.next())?),
             "--effect-amount" => o.effect_amount = Some(num(&a, it.next())?),
             "--effect-len" => o.effect_len = Some(num(&a, it.next())?),
             "--effect-dim" => o.effect_dim = Some(num(&a, it.next())?),
-            "--effect-sway" => o.effect_sway.push(effect::sway_group(&it.next().ok_or("--effect-sway に値がありません")?)?),
+            "--effect-sway" => o.effect_sway.push(effect::sway_group(&text(&a, it.next())?)?),
             "--effect-count" => {
-                let v = it.next().ok_or("--effect-count に値がありません")?;
+                let v = text(&a, it.next())?;
                 o.effect_count = Some(v.trim().parse::<usize>().ok().filter(|n| (1..=10000).contains(n)).ok_or(format!("--effect-count は 1〜10000 の整数（画面の中に同時に出ている枚数の平均）です: {v}"))?);
             }
             "--effect-slide" => {
-                let v = it.next().ok_or("--effect-slide に値がありません")?;
+                let v = text(&a, it.next())?;
                 let bad = || format!("--effect-slide は 向き（度）[,速さ（絵の幅の割合毎秒。0〜0.5）] か none です: {v}");
                 o.effect_slide = Some(if v.trim() == "none" {
                     (0.0, 0.0)
@@ -341,7 +346,7 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
                 });
             }
             "--effect-at" => {
-                let v = it.next().ok_or("--effect-at に値がありません")?;
+                let v = text(&a, it.next())?;
                 let p: Vec<f64> = v.split(',').map(|x| x.trim().parse::<f64>()).collect::<Result<_, _>>().map_err(|_| format!("--effect-at は X,Y（元の絵の座標）です: {v}"))?;
                 if p.len() != 2 || !p.iter().all(|x| x.is_finite()) {
                     return Err(format!("--effect-at は X,Y（元の絵の座標）です: {v}"));
@@ -363,8 +368,8 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
                 }
                 o.parts_burst = Some(v);
             }
-            "--parts-texts" => o.parts_texts = Some(it.next().ok_or("--parts-texts に値がありません")?),
-            "--quiz-texts" => o.quiz_words = Some(quiz_words(&it.next().ok_or("--quiz-texts に値がありません")?)?),
+            "--parts-texts" => o.parts_texts = Some(text(&a, it.next())?),
+            "--quiz-texts" => o.quiz_words = Some(quiz_words(&text(&a, it.next())?)?),
             "--parts-pause" => {
                 let v: f64 = num(&a, it.next())?;
                 if !(v.is_finite() && (0.0..=5.0).contains(&v)) {
@@ -395,12 +400,12 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
                     None => return Err("--preview-mode に値がありません".into()),
                 }
             }
-            "--camera" => o.camera = Some(it.next().ok_or("--camera に値がありません")?),
-            "--anim" => o.anim = Some(it.next().ok_or("--anim に値がありません")?),
+            "--camera" => o.camera = Some(text(&a, it.next())?),
+            "--anim" => o.anim = Some(text(&a, it.next())?),
             "--no-paper" => o.no_paper = true,
-            "--morph" => o.morph = Some(it.next().ok_or("--morph に値がありません")?),
-            "--to" => o.to = Some(it.next().ok_or("--to に値がありません")?),
-            "--effect-under" => o.effect_under.push(it.next().ok_or("--effect-under に値がありません")?),
+            "--morph" => o.morph = Some(text(&a, it.next())?),
+            "--to" => o.to = Some(text(&a, it.next())?),
+            "--effect-under" => o.effect_under.push(text(&a, it.next())?),
             "--aspect" => {
                 let v = it.next().ok_or("--aspect に値がありません（例 9:16）")?;
                 let bad = || format!("--aspect は 幅:高さ（例 9:16・1:1・4:5。比は 1:3〜3:1）です: {v}");
@@ -411,18 +416,18 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
                 }
                 o.aspect = Some((a, b));
             }
-            "--title" => o.title = Some(it.next().ok_or("--title に値がありません")?),
-            "--answer" => o.answer = Some(it.next().ok_or("--answer に値がありません")?),
+            "--title" => o.title = Some(text(&a, it.next())?),
+            "--answer" => o.answer = Some(text(&a, it.next())?),
             "--region" => {
-                o.region = Some(it.next().ok_or("--region に値がありません")?);
+                o.region = Some(text(&a, it.next())?);
                 o.per_layer = true;
             }
             "--holes" => {
-                o.holes = Some(it.next().ok_or("--holes に値がありません")?);
+                o.holes = Some(text(&a, it.next())?);
                 o.per_layer = true;
             }
             "--fill" => {
-                let v = it.next().ok_or("--fill に値がありません")?;
+                let v = text(&a, it.next())?;
                 o.fill = Fill::parse(&v).ok_or_else(|| format!("--fill は h・v・s です: {v}"))?;
                 o.per_layer = true;
             }
@@ -436,8 +441,8 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
                     .map_err(|e| format!("--shape: {e}（図形の数は -n / --shapes）"))?;
                 o.per_layer = true;
             }
-            "--layers" => o.layers = Some(it.next().ok_or("--layers に値がありません")?),
-            "--preview" => o.preview = Some(it.next().ok_or("--preview に値がありません")?),
+            "--layers" => o.layers = Some(text(&a, it.next())?),
+            "--preview" => o.preview = Some(text(&a, it.next())?),
             s if o.hype_set.take(s, &mut it)? => {}
             s if o.music_set.take(s, &mut it)? => {}
             s if o.audio_set.take(s, &mut it)? => {}
