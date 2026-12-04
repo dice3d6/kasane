@@ -216,7 +216,7 @@ pub fn parse_colors(v: &str) -> Result<Vec<[f64; 3]>, String> {
 
 /// 0〜1 の乱数（番号と札から決まる。番号ごとに引くので、数が増えても残るものの動きは変わらない）
 pub(crate) fn rnd(seed: u64, i: u64, k: u64) -> f64 {
-    let z = crate::fit::mix(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ crate::fit::mix(i.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ k));
+    let z = crate::rng::mix(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ crate::rng::mix(i.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ k));
     (z >> 11) as f64 / (1u64 << 53) as f64
 }
 

@@ -2,7 +2,8 @@
 //! 「正解は…」→ 図形がはじけて飛び散り元の写真が現れて答え。置いた図形の並びを、描き終えた後に下地から重ね直して作る。
 //! 文字は描く指示の列を Swift の層で背景が透明な絵にして重ねる（GDR-IO-014）。
 
-use crate::fit::{Shape, Target, mix, seed_for};
+use crate::fit::{Shape, Target};
+use crate::rng::{mix, seed_for};
 use crate::movie::{Open, Screen, Sink};
 
 /// 流れの値（コマの数は 30 コマ毎秒）。出来た動画を見て決める（起票の文書 §4.1・§7）

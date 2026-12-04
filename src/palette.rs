@@ -1,6 +1,6 @@
 //! 色のパレット（GDR-FIT-007）。絵から N 色を選ぶ（k-means）か、指定した色を読む。
 
-use crate::fit::{mix, seed_for};
+use crate::rng::{mix, seed_for};
 
 /// `rrggbb,rrggbb,…`（`#` は付けても付けなくてもよい）を読む。2〜64 色。重なった色は 1 つにまとめる
 pub fn parse(s: &str) -> Result<Vec<[f64; 3]>, String> {

@@ -32,6 +32,7 @@ mod parts;
 mod platform;
 mod prep;
 mod quiz;
+mod rng;
 mod scenario;
 mod silhouette;
 mod synth;

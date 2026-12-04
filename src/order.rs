@@ -141,7 +141,7 @@ impl Order {
 
     /// 置く順を乱数で決める（置いてよい字 set から n 個。seed で決まる）
     pub fn randomize(&mut self, set: &[u8], n: usize, seed: u64) {
-        let mut r = crate::fit::Rng::new(seed ^ 0x9E37_79B9_7F4A_7C15);
+        let mut r = crate::rng::Rng::new(seed ^ 0x9E37_79B9_7F4A_7C15);
         self.seq = (0..n.max(1)).map(|_| set[r.n(set.len() as u64) as usize]).collect();
     }
 

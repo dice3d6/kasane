@@ -1,7 +1,7 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。
 
 use crate::effect::Fx as _;
-use crate::{anim, audio, bmp, camera, dgrid, digit, effect, finale, fit, glyph, order, grain, ground, hype, iocheck, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, scenario, silhouette, synth, textsrc};
+use crate::{anim, audio, bmp, camera, dgrid, digit, effect, finale, fit, glyph, order, grain, ground, hype, iocheck, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, rng, scenario, silhouette, synth, textsrc};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -3198,7 +3198,7 @@ fn kaomoji_order(o: &Opt, to: glyph::TextOrder, n: usize, curve: usize) -> Resul
     let msg: String = to.seq.iter().map(|&i| to.glyphs.chars[i as usize]).collect();
     let m = to.seq.len();
     let whole_n = (ds.num("order-fill-kaomoji-whole").round() as usize).min(n - m);
-    let mut r = fit::Rng::new(o.seed ^ 0x6B61_6F6D_6F6A_6921);
+    let mut r = rng::Rng::new(o.seed ^ 0x6B61_6F6D_6F6A_6921);
     let picks: Vec<usize> = (0..whole_n).map(|_| r.n(list.len() as u64) as usize).collect();
     // 1 字ずつの分: 置く字が残りの数に届くまで顔文字をつなぐ
     let mut tail = String::new();
