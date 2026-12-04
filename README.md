@@ -699,6 +699,8 @@ kasane が書き出したファイル（SVG・HTML・動画）に、このライ
 
 ### 寄稿
 
+寄稿の手引き（README の英語版の直し方・コードと素材の決まり）は [CONTRIBUTING.md](CONTRIBUTING.md) にあります。
+
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
 
 （別の定めを明示しない限り、取り込みのために提出された寄稿（Apache-2.0 ライセンスの定義による）は、追加の条件なしに、上と同じデュアルライセンスで提供されたものとします。）
