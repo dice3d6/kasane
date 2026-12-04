@@ -24,6 +24,7 @@ mod digits;
 mod grid;
 mod run;
 mod video;
+mod effects;
 mod svg;
 use args::*;
 use check::*;
@@ -31,6 +32,7 @@ use digits::*;
 use grid::*;
 use run::*;
 use video::*;
+use effects::*;
 use svg::*;
 
 const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
