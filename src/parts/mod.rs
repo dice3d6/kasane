@@ -239,7 +239,6 @@ struct Prep<'a> {
     titles: Vec<(Overlay, usize, usize, usize)>,
     hyp: Option<&'a Hype>,
     glyphs: Option<MeterChars>,
-    marks: Vec<Mark>,
     mcol: std::collections::HashMap<usize, [f64; 3]>,
     mark_gl: Vec<([f64; 3], MeterChars)>,
     areas: Vec<f64>,
@@ -251,7 +250,6 @@ struct Prep<'a> {
     ce: f64,
     v_end: f64,
     confetti: Option<Box<dyn crate::effect::Fx>>,
-    cbytes: Vec<u8>,
     ftext: Vec<(Overlay, f64, f64, f64, &'a crate::finale::Row)>,
     pwi: usize,
     phi: usize,
@@ -260,6 +258,12 @@ struct Prep<'a> {
     fin_src: Option<(Vec<f64>, usize, usize, (f64, f64, f64, f64))>,
     finale: Option<(Vec<f64>, (f64, f64, f64, f64))>,
     t_full: f64,
+    al: f64,
+    hy: Option<&'a Hype>,
+    land_r: Vec<f64>,
+    amp0: f64,
+    lead: bool,
+    mark_idx: Vec<BoxZone>,
 }
 
 /// 準備: 計画・割り付け・図形の輪郭と箱の升目・文字の絵・演出の時刻・紙吹雪・写真（`write` から出した。中身は同じ。GDR-DEV-011）
@@ -309,13 +313,7 @@ fn prepare<'a>(inp: &'a Input) -> Result<Prep<'a>, String> {
     let mut boxc = [0usize; G];
     let mut prev: Option<usize> = None;
     // 箱に入る部品（まとめた箱は 3 段ぶん。GDR-ANIM-008）
-    let in_box = |g: usize| -> Vec<usize> {
-        match &p.av {
-            Some(av) if av.g == g => av.tiers.iter().flat_map(|&(gg, _)| p.members[gg].clone()).collect(),
-            _ if p.box_in[g].is_nan() => Vec::new(),
-            _ => p.members[g].clone(),
-        }
-    };
+    let in_box = |g: usize| p.in_box(g);
     for g in 0..G {
         if in_box(g).is_empty() {
             continue;
@@ -492,7 +490,6 @@ fn prepare<'a>(inp: &'a Input) -> Result<Prep<'a>, String> {
         let region = crate::effect::Region::new(&pl, |_, _| true);
         crate::effect::build(&crate::effect::Ctx { name: "confetti", seeds: &[], pl, o, region, colors, base: &[], at: None })
     });
-    let cbytes = if confetti.is_some() { vec![0u8; sw * sh * 3] } else { Vec::new() };
     // 完成形に重ねる文字（GDR-ANIM-030）: 段ごとの文字の絵・場所・始まり（完成形の始まり = 合図 finale の時刻）
     let t_fin = p.t_sc + SCATTER;
     let fin0 = if inp.full_finale { real(t_fin, &p.stops, pause) } else { stop_start(t_fin) };
@@ -550,78 +547,79 @@ fn prepare<'a>(inp: &'a Input) -> Result<Prep<'a>, String> {
     });
     let finale = inp.full_finale.then(|| (blurred_bg(inp.photo, inp.w, inp.h, sw, sh), fin_src.as_ref().map_or_else(|| full_rect(w, h, sw as f64, sh as f64), |f| f.3)));
     let t_full = p.t_sc + SCATTER;
-    Ok(Prep { n, grp, w, h, p, pause, slow_mo, total, rv, dim, sc, pw, ph, ox, oy, ly, bx0, by0, bx1, by1, tx, txw, meter_box, meter_over, sw, sh, clip, th, geo, boxc, cell, fitk, labels, bigs, av_labels, titles, hyp, glyphs, marks, mcol, mark_gl, areas, area_all, ranks, rank_ev, meter_end, cs, ce, v_end, confetti, cbytes, ftext, pwi, phi, photo, hide, fin_src, finale, t_full })
-}
-
-pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Scene>), String> {
-    let Prep { n, grp, w, h, p, pause, slow_mo, total, rv, dim, sc, pw, ph, ox, oy, ly, bx0, by0, bx1, by1, tx, txw, meter_box, meter_over, sw, sh, clip, th, geo, boxc, cell, fitk, labels, bigs, av_labels, titles, hyp, glyphs, marks, mcol, mark_gl, areas, area_all, ranks, rank_ev, meter_end, cs, ce, v_end, confetti, mut cbytes, ftext, pwi, phi, photo, hide, fin_src, finale, t_full } = prepare(inp)?;
-    let col = |i: usize| inp.shapes[i].color;
-    // 箱に入る部品（まとめた箱は 3 段ぶん。GDR-ANIM-008）
-    let in_box = |g: usize| -> Vec<usize> {
-        match &p.av {
-            Some(av) if av.g == g => av.tiers.iter().flat_map(|&(gg, _)| p.members[gg].clone()).collect(),
-            _ if p.box_in[g].is_nan() => Vec::new(),
-            _ => p.members[g].clone(),
-        }
-    };
-    let mut mov = open(sw, sh, total).map_err(|e| format!("部品箱: {e}"))?;
-    let mut bytes = vec![0u8; sw * sh * 3];
-    let mut buf = vec![0.0; sw * sh * 3];
     let al = inp.alpha;
     // 刺激の演出（GDR-ANIM-028）: 図形が着く実際の時刻と、揺れの振れ幅
     let hy = inp.hype.as_ref();
     let land_r: Vec<f64> = if hy.is_some() { (0..n).map(|i| real(p.launch[i] + p.dur[i], &p.stops, pause)).collect() } else { Vec::new() };
     let amp0 = hy.map_or(0.0, |h| 0.01 * sw.min(sh) as f64 * h.shake);
-    let to_screen = |i: usize, px: f64, py: f64, ang: f64, scale: f64| -> Outline {
-        let (ca, sa) = (ang.cos(), ang.sin());
-        let o = &geo[i].1;
-        Outline { convex: o.convex, cs: o.cs.iter().map(|c| c.iter().map(|q| (px + (q.0 * ca - q.1 * sa) * scale, py + (q.0 * sa + q.1 * ca) * scale)).collect()).collect() }
-    };
-    // 数字の列の出た数（GDR-FIT-016）: ふだんは着いた数に合わせ、印の桁だけ 1 桁ずつ遅らせて、出そろったら止め、後で追いつく
-    let mut shown = 0usize;
-    let (mut budget, mut hold_until) = (0.0f64, f64::NEG_INFINITY);
-    // 止めた後に流している印の終わり（列の添字）と、前のコマで左の端に見えていた最初の添字
-    let (mut trail, mut first_vis): (Option<(usize, f64)>, usize) = (None, 0);
     let lead = inp.digit.as_ref().is_some_and(|d| d.meter().lead);
     // メーターの列だけ遅らせる区間（meter の型。印のオプションの範囲は全部・台本は時間の効果のある区間。始めの順）
     let mut mark_idx: Vec<BoxZone> = hyp.map_or(Vec::new(), |h| box_zones(&marks, h, true));
     mark_idx.sort_by_key(|z| (z.a, z.e));
-    // 動画の時刻 → 実際の時刻（スローの間はゆっくり進む）と、場面の時刻（逆向きの型は今の型の時刻を後ろから辿る。終わりは止める。GDR-ANIM-014）
-    let time_of = |f: usize| -> (f64, f64) {
-        let fu = slow_mo.as_ref().map_or(f as f64 / FPS, |s| s.to_real(f as f64 / FPS));
+    Ok(Prep { n, grp, w, h, p, pause, slow_mo, total, rv, dim, sc, pw, ph, ox, oy, ly, bx0, by0, bx1, by1, tx, txw, meter_box, meter_over, sw, sh, clip, th, geo, boxc, cell, fitk, labels, bigs, av_labels, titles, hyp, glyphs, mcol, mark_gl, areas, area_all, ranks, rank_ev, meter_end, cs, ce, v_end, confetti, ftext, pwi, phi, photo, hide, fin_src, finale, t_full, al, hy, land_r, amp0, lead, mark_idx })
+}
+
+impl Prep<'_> {
+    /// 動画の時刻 → 実際の時刻（スローの間はゆっくり進む）と、場面の時刻（逆向きの型は今の型の時刻を後ろから辿る。終わりは止める。GDR-ANIM-014）
+    fn time_of(&self, inp: &Input, f: usize) -> (f64, f64) {
+        let (p, rv, pause) = (&self.p, &self.rv, self.pause);
+        let fu = self.slow_mo.as_ref().map_or(f as f64 / FPS, |s| s.to_real(f as f64 / FPS));
         (fu, if inp.reverse { rv.a - warp(fu, &rv.stops, pause).min(rv.end) } else { warp(fu, &p.stops, pause) })
-    };
-    // 開始時の下地（GDR-FIT-025）: 背景は、はじける・写真へ移り始める時刻までに消える
-    let g_len = inp.ground.as_ref().map(|g| g.len((0..total).find(|&f| time_of(f).1 >= p.t_sc).unwrap_or(total) as f64 / FPS));
-    let mut bg = Vec::new();
-    for f in 0..total {
-        let (fu, t) = time_of(f);
-        for q in buf.as_chunks_mut::<3>().0 {
-            q.copy_from_slice(&PAGE);
-        }
-        // 演出の経過は実際の時刻で数える（止めている間も進む。GDR-ANIM-028）
-        let tr = fu;
-        let popk = |i: usize| -> f64 {
-            match hy {
-                Some(h) if h.pop > 0.0 && h.pop_time > 0.0 && Hype::upto(grp[i], h.pop_to) => {
-                    let e = tr - land_r[i];
-                    if (0.0..h.pop_time).contains(&e) { 1.0 + 0.15 * h.pop * (1.0 - e / h.pop_time).powi(2) } else { 1.0 }
-                }
-                _ => 1.0,
+    }
+
+    /// 図形 i の輪郭を画面の位置・向き・大きさに
+    fn to_screen(&self, i: usize, px: f64, py: f64, ang: f64, scale: f64) -> Outline {
+        let (ca, sa) = (ang.cos(), ang.sin());
+        let o = &self.geo[i].1;
+        Outline { convex: o.convex, cs: o.cs.iter().map(|c| c.iter().map(|q| (px + (q.0 * ca - q.1 * sa) * scale, py + (q.0 * sa + q.1 * ca) * scale)).collect()).collect() }
+    }
+
+    /// 着いた図形が弾む大きさ（GDR-ANIM-028）
+    fn popk(&self, i: usize, tr: f64) -> f64 {
+        match self.hy {
+            Some(h) if h.pop > 0.0 && h.pop_time > 0.0 && Hype::upto(self.grp[i], h.pop_to) => {
+                let e = tr - self.land_r[i];
+                if (0.0..h.pop_time).contains(&e) { 1.0 + 0.15 * h.pop * (1.0 - e / h.pop_time).powi(2) } else { 1.0 }
             }
-        };
+            _ => 1.0,
+        }
+    }
+
+    /// 絵: 地・下地・図形（はじける・はじけない・着いた図形と雪崩）・縁の光・描かない画素・寄り・絵の揺れ（`write` の 1 コマから出した。中身は同じ。GDR-DEV-011）
+    fn draw_picture(&self, inp: &Input, t: f64, tr: f64, gk: f64, shk: (f64, f64), buf: &mut [f64], bg: &mut Vec<f64>) {
+        let n = self.n;
+        let grp = &self.grp;
+        let w = self.w;
+        let h = self.h;
+        let p = &self.p;
+        let dim = self.dim;
+        let sc = self.sc;
+        let ox = self.ox;
+        let oy = self.oy;
+        let sw = self.sw;
+        let clip = self.clip;
+        let geo = &self.geo;
+        let hyp = self.hyp;
+        let cs = self.cs;
+        let ce = self.ce;
+        let pwi = self.pwi;
+        let phi = self.phi;
+        let photo = &self.photo;
+        let hide = &self.hide;
+        let al = self.al;
+        let hy = self.hy;
+        let land_r = &self.land_r;
+        let col = |i: usize| inp.shapes[i].color;
+        let to_screen = |i: usize, px: f64, py: f64, ang: f64, scale: f64| self.to_screen(i, px, py, ang, scale);
+        let popk = |i: usize| self.popk(i, tr);
         // 絵: 下地と、着いた図形を描いた順に重ねる
         let ba = ((t - 0.2) / 0.7).clamp(0.0, 1.0);
         let su = ((t - p.t_sc) / SCATTER).clamp(0.0, 1.0);
-        rect(&mut buf, dim, clip.0, clip.1, clip.2, clip.3, inp.base, ba);
+        rect(buf, dim, clip.0, clip.1, clip.2, clip.3, inp.base, ba);
         // 開始時の下地（GDR-FIT-025）: 今の地と下地の絵を背景の濃さで混ぜる（図形はその上に重ねる）。描いてはいけない所もこの地に戻す
         // 残す形は描く場所の中をいつも下地の絵にし、余白だけを消す
-        let gk = match (&inp.ground, g_len) {
-            (Some(g), Some(l)) => g.k(f as f64 / FPS, l),
-            _ => 0.0,
-        };
         if let Some(g) = inp.ground.as_ref().filter(|g| g.keep) {
-            g.paste_inside(&mut buf, sw, clip);
+            g.paste_inside(buf, sw, clip);
         }
         if let Some(g) = inp.ground.as_ref().filter(|_| gk > 0.0) {
             for (o, x) in buf.iter_mut().zip(&g.px) {
@@ -629,14 +627,15 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
             }
         }
         if inp.ground.is_some() {
-            bg.clone_from(&buf);
+            bg.clear();
+            bg.extend_from_slice(buf);
         }
         if su > 0.0 && !inp.burst {
             // はじけない: 描き終えた絵と写真を 1 枚ずつとして混ぜる（図形は動かない。時刻は同じ。GDR-ANIM-022）
             for i in 0..n {
                 let (c, _, _) = &geo[i];
                 let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc);
-                fill_shape(&mut buf, dim, &pts, col(i), al, Some(clip), 0.0);
+                fill_shape(buf, dim, &pts, col(i), al, Some(clip), 0.0);
             }
             for y in 0..phi {
                 for x in 0..pwi {
@@ -669,7 +668,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                     let dist = 0.6 * h * (0.4 + 0.6 * rnd(i, 7)) * e;
                     let ang = 0.6 * (rnd(i, 8) - 0.5) * 2.0 * e;
                     let pts = to_screen(i, ox + (c.0 + ddx * dist) * sc, oy + (c.1 + ddy * dist) * sc, ang, sc);
-                    fill_shape(&mut buf, dim, &pts, col(i), al * (1.0 - su), Some(clip), 0.0);
+                    fill_shape(buf, dim, &pts, col(i), al * (1.0 - su), Some(clip), 0.0);
                 }
             }
         } else {
@@ -681,11 +680,11 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                         let u = ((t - p.launch[i]) / p.dur[i]).clamp(0.0, 1.0);
                         let e = ease_out(u);
                         let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc * (1.25 - 0.25 * e) * popk(i));
-                        fill_shape(&mut buf, dim, &pts, col(i), al * e, Some(clip), 0.0);
+                        fill_shape(buf, dim, &pts, col(i), al * e, Some(clip), 0.0);
                     }
                 } else if t >= p.launch[i] + p.dur[i] {
                     let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc * popk(i));
-                    fill_shape(&mut buf, dim, &pts, col(i), al, Some(clip), 0.0);
+                    fill_shape(buf, dim, &pts, col(i), al, Some(clip), 0.0);
                 }
             }
             // 着いた図形の縁の光: 全部の図形を描いた後にまとめて（後の図形に隠れない。GDR-ANIM-028）
@@ -695,7 +694,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                     if Hype::upto(grp[i], h.glow_to) && (0.0..h.glow_time).contains(&e) {
                         let (c, _, _) = &geo[i];
                         let pts = to_screen(i, ox + c.0 * sc, oy + c.1 * sc, 0.0, sc * popk(i));
-                        fill_shape(&mut buf, dim, &pts, h.glow_color, (0.35 * h.glow * (1.0 - e / h.glow_time)).min(1.0), Some(clip), 0.0);
+                        fill_shape(buf, dim, &pts, h.glow_color, (0.35 * h.glow * (1.0 - e / h.glow_time)).min(1.0), Some(clip), 0.0);
                     }
                 }
             }
@@ -724,13 +723,40 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
             } else {
                 1.0
             };
-            zoom(&mut buf, dim, clip, z);
+            zoom(buf, dim, clip, z);
         }
         // 揺れ（絵だけ。GDR-ANIM-028）
-        let shk = hy.map_or((0.0, 0.0), |h| shake_offset(h, &grp, &land_r, tr, amp0));
         if hy.is_some_and(|h| h.shake_picture) {
-            shift(&mut buf, dim, clip, shk.0, shk.1, PAGE);
+            shift(buf, dim, clip, shk.0, shk.1, PAGE);
         }
+    }
+
+    /// 箱（横に滑って入れ替わる）・ラベル・段の区切り・箱の中の部品・札と箱の縁の光（`write` の 1 コマから出した。中身は同じ。GDR-DEV-011）
+    fn draw_boxes(&self, inp: &Input, t: f64, tr: f64, buf: &mut [f64]) {
+        let p = &self.p;
+        let dim = self.dim;
+        let ly = self.ly;
+        let bx0 = self.bx0;
+        let by0 = self.by0;
+        let bx1 = self.bx1;
+        let by1 = self.by1;
+        let tx = self.tx;
+        let txw = self.txw;
+        let sw = self.sw;
+        let sh = self.sh;
+        let th = self.th;
+        let geo = &self.geo;
+        let boxc = &self.boxc;
+        let cell = &self.cell;
+        let fitk = &self.fitk;
+        let labels = &self.labels;
+        let av_labels = &self.av_labels;
+        let hyp = self.hyp;
+        let ranks = &self.ranks;
+        let rank_ev = &self.rank_ev;
+        let col = |i: usize| inp.shapes[i].color;
+        let in_box = |g: usize| self.p.in_box(g);
+        let to_screen = |i: usize, px: f64, py: f64, ang: f64, scale: f64| self.to_screen(i, px, py, ang, scale);
         // 箱（横に滑って入れ替わる）とラベル
         for g in 0..G {
             if p.members[g].is_empty() || p.box_in[g].is_nan() {
@@ -751,7 +777,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
             };
             let (dx, dy) = if inp.landscape { (0.0, d) } else { (d, 0.0) };
             let bcol = BOXES[boxc[g]].1;
-            rect(&mut buf, dim, bx0 + dx, by0 + dy, bx1 + dx, by1 + dy, bcol, 1.0);
+            rect(buf, dim, bx0 + dx, by0 + dy, bx1 + dx, by1 + dy, bcol, 1.0);
             // ラベル: 雪崩の間は、後ろの箱の席の文言を区間を等分して順に（GDR-ANIM-008）
             // ラベル: まとめた箱は、始まった雪崩のうち最後の段の席（入りのときは最初の段の席。GDR-ANIM-008）
             let lab = match &p.av {
@@ -762,14 +788,14 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                 _ => labels.get(g).and_then(|o| o.as_ref()),
             };
             if let Some(lab) = lab {
-                rect(&mut buf, dim, bx0 + dx, ly + dy, bx1 + dx, ly + LH as f64 + dy, bcol, 1.0);
-                blit(&mut buf, dim, lab, txw, tx + dx, (ly as usize) as f64 + dy, 1.0);
+                rect(buf, dim, bx0 + dx, ly + dy, bx1 + dx, ly + LH as f64 + dy, bcol, 1.0);
+                blit(buf, dim, lab, txw, tx + dx, (ly as usize) as f64 + dy, 1.0);
             }
             // 段の区切りの細い線（まとめた箱）
             if let Some(av) = p.av.as_ref().filter(|av| av.g == g) {
                 for j in 1..av.tiers.len() {
                     let y = by0 + dy + 8.0 + th * j as f64 / av.tiers.len() as f64;
-                    rect(&mut buf, dim, bx0 + dx + 8.0, y - 0.75, bx1 + dx - 8.0, y + 0.75, if lum(bcol) > 128.0 { [120.0; 3] } else { [150.0; 3] }, 0.6);
+                    rect(buf, dim, bx0 + dx + 8.0, y - 0.75, bx1 + dx - 8.0, y + 0.75, if lum(bcol) > 128.0 { [120.0; 3] } else { [150.0; 3] }, 0.6);
                 }
             }
             for &i in &in_box(g) {
@@ -782,9 +808,9 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                 if cdist(col(i), bcol) < 120.0 {
                     let k = 1.0 + 2.0 / (geo[i].2 * fitk[i] * pop).max(1.0);
                     let edge = if lum(col(i)) < 128.0 { [245.0, 245.0, 245.0] } else { [20.0, 20.0, 24.0] };
-                    fill_shape(&mut buf, dim, &to_screen(i, cx, cy, 0.0, fitk[i] * pop * k), edge, 1.0, None, 1.0);
+                    fill_shape(buf, dim, &to_screen(i, cx, cy, 0.0, fitk[i] * pop * k), edge, 1.0, None, 1.0);
                 }
-                fill_shape(&mut buf, dim, &to_screen(i, cx, cy, 0.0, fitk[i] * pop), col(i), 1.0, None, 1.0);
+                fill_shape(buf, dim, &to_screen(i, cx, cy, 0.0, fitk[i] * pop), col(i), 1.0, None, 1.0);
             }
             // ランクの札と箱の縁の光（GDR-ANIM-028）
             if let Some(h) = hyp {
@@ -800,21 +826,42 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                         let (x0, y0, x1, y1) = (bx0 + dx - th, by0 + dy - th, bx1 + dx + th, by1 + dy + th);
                         let rb = Hype::upto(gg, h.rainbow_to);
                         let side = |j: usize| if rb { rainbow(tr * h.rainbow_speed + j as f64 * 0.25) } else { h.rank_edge_color };
-                        rect(&mut buf, dim, x0, y0, x1, y0 + th, side(0), ea);
-                        rect(&mut buf, dim, x1 - th, y0, x1, y1, side(1), ea);
-                        rect(&mut buf, dim, x0, y1 - th, x1, y1, side(2), ea);
-                        rect(&mut buf, dim, x0, y0, x0 + th, y1, side(3), ea);
+                        rect(buf, dim, x0, y0, x1, y0 + th, side(0), ea);
+                        rect(buf, dim, x1 - th, y0, x1, y1, side(1), ea);
+                        rect(buf, dim, x0, y1 - th, x1, y1, side(2), ea);
+                        rect(buf, dim, x0, y0, x0 + th, y1, side(3), ea);
                     }
                     if let Some(Some((o, ow))) = ranks.get(k) {
                         let u = if h.rank_time > 0.0 { (e / h.rank_time).min(1.0) } else { 1.0 };
                         let ra = (1.0 - (e - h.rank_time) / 0.4).clamp(0.0, 1.0);
                         if ra > 0.0 {
-                            blit_scaled(&mut buf, dim, o, *ow, (bx0 + bx1) / 2.0 + dx, (by0 + by1) / 2.0 + dy, 1.0 - 0.5 * ease_out(u), ra);
+                            blit_scaled(buf, dim, o, *ow, (bx0 + bx1) / 2.0 + dx, (by0 + by1) / 2.0 + dy, 1.0 - 0.5 * ease_out(u), ra);
                         }
                     }
                 }
             }
         }
+    }
+
+    /// 飛んでいる図形（描いた順）（`write` の 1 コマから出した。中身は同じ。GDR-DEV-011）
+    fn draw_flying(&self, inp: &Input, t: f64, buf: &mut [f64]) {
+        let n = self.n;
+        let grp = &self.grp;
+        let p = &self.p;
+        let dim = self.dim;
+        let sc = self.sc;
+        let ox = self.ox;
+        let oy = self.oy;
+        let bx0 = self.bx0;
+        let by0 = self.by0;
+        let clip = self.clip;
+        let geo = &self.geo;
+        let cell = &self.cell;
+        let fitk = &self.fitk;
+        let al = self.al;
+        let hy = self.hy;
+        let col = |i: usize| inp.shapes[i].color;
+        let to_screen = |i: usize, px: f64, py: f64, ang: f64, scale: f64| self.to_screen(i, px, py, ang, scale);
         // 飛んでいる図形（描いた順）。箱と飛び始めは不透明、着くにつれて作風の不透明度へ
         for i in 0..n {
             if p.aval[i] || t < p.launch[i] || t >= p.launch[i] + p.dur[i] {
@@ -846,8 +893,28 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
             let (px, py) = (u * u * sx + 2.0 * u * e * mx + e * e * ex, u * u * sy + 2.0 * u * e * my + e * e * ey);
             let scale = fitk[i] + (sc_end - fitk[i]) * e;
             let ang = (1.0 - e) * (rnd(i, 3) - 0.5) * 2.0 * PI;
-            fill_shape(&mut buf, dim, &to_screen(i, px, py, ang, scale), col(i), 1.0 + (al - 1.0) * e, Some(clip), 1.0 - e);
+            fill_shape(buf, dim, &to_screen(i, px, py, ang, scale), col(i), 1.0 + (al - 1.0) * e, Some(clip), 1.0 - e);
         }
+    }
+
+    /// 完成度のメーター（数字の列は ms にコマをまたぐ状態を持つ）（`write` の 1 コマから出した。中身は同じ。GDR-DEV-011）
+    fn draw_meter(&self, inp: &Input, t: f64, tr: f64, ms: &mut MeterState, buf: &mut [f64]) {
+        let n = self.n;
+        let p = &self.p;
+        let slow_mo = &self.slow_mo;
+        let dim = self.dim;
+        let meter_box = self.meter_box;
+        let meter_over = self.meter_over;
+        let hyp = self.hyp;
+        let glyphs = &self.glyphs;
+        let mcol = &self.mcol;
+        let mark_gl = &self.mark_gl;
+        let areas = &self.areas;
+        let area_all = self.area_all;
+        let meter_end = self.meter_end;
+        let lead = self.lead;
+        let mark_idx = &self.mark_idx;
+        let MeterState { mut shown, mut budget, mut hold_until, mut trail, mut first_vis } = *ms;
         // 完成度のメーター（GDR-ANIM-028）
         if let (Some(h), Some((mx0, my0, mx1, my1))) = (hyp.filter(|h| h.meter), meter_box) {
             let ma = ((tr - 0.3) / 0.5).clamp(0.0, 1.0).min(((meter_end + 0.3 - tr) / 0.3).clamp(0.0, 1.0));
@@ -855,12 +922,12 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                 let landed: Vec<usize> = (0..n).filter(|&i| t >= p.launch[i] + p.dur[i]).collect();
                 let frac = landed.iter().map(|&i| areas[i]).sum::<f64>() / area_all;
                 if meter_over {
-                    rect(&mut buf, dim, mx0, my0, mx1, my1, [0.0; 3], 0.45 * ma);
+                    rect(buf, dim, mx0, my0, mx1, my1, [0.0; 3], 0.45 * ma);
                 }
                 let pad = if meter_over { 8.0 } else { 0.0 };
                 let (bx_0, bx_1, by_1) = (mx0 + pad, mx1 - pad, my1 - pad.min(4.0));
-                rect(&mut buf, dim, bx_0, by_1 - h.meter_bar, bx_1, by_1, [70.0, 72.0, 80.0], ma);
-                rect(&mut buf, dim, bx_0, by_1 - h.meter_bar, bx_0 + (bx_1 - bx_0) * frac.min(1.0), by_1, h.meter_color, ma);
+                rect(buf, dim, bx_0, by_1 - h.meter_bar, bx_1, by_1, [70.0, 72.0, 80.0], ma);
+                rect(buf, dim, bx_0, by_1 - h.meter_bar, bx_0 + (bx_1 - bx_0) * frac.min(1.0), by_1, h.meter_color, ma);
                 if let (Some(gl), Some(dg)) = (&glyphs, inp.digit.as_ref().filter(|d| h.meter_digits != Some(false) && !d.glyphs.cell)) {
                     // 数字を並べる（GDR-FIT-016）: 着いた数字を右から詰め、あふれたら左から消す（折り返さない）
                     let tgt = landed.len();
@@ -937,28 +1004,57 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                             None => gl,
                         };
                         let one = c.to_string();
-                        g.draw(&mut buf, dim, &one, x, ty, ma);
+                        g.draw(buf, dim, &one, x, ty, ma);
                         x += gl.width(&one);
                     }
                 } else if let Some(gl) = &glyphs {
                     let pct = (frac * 100.0).floor().min(100.0) as usize;
                     let ty = (by_1 - h.meter_bar - 2.0 - gl.h as f64).max(my0);
                     if !h.meter_pct.is_empty() {
-                        gl.draw(&mut buf, dim, &meter_text(&h.meter_pct, pct, landed.len(), n), bx_0, ty, ma);
+                        gl.draw(buf, dim, &meter_text(&h.meter_pct, pct, landed.len(), n), bx_0, ty, ma);
                     }
                     if !h.meter_cnt.is_empty() {
                         let s = meter_text(&h.meter_cnt, pct, landed.len(), n);
-                        gl.draw(&mut buf, dim, &s, bx_1 - gl.width(&s), ty, ma);
+                        gl.draw(buf, dim, &s, bx_1 - gl.width(&s), ty, ma);
                     }
                 }
             }
         }
+        *ms = MeterState { shown, budget, hold_until, trail, first_vis };
+    }
+
+    /// 重ねる物: 題・集中線・大きな文字・完成形・完成形の文字・閃光・画面の揺れ（`write` の 1 コマから出した。中身は同じ。GDR-DEV-011）
+    fn draw_overlays(&self, inp: &Input, t: f64, tr: f64, shk: (f64, f64), buf: &mut [f64]) {
+        let w = self.w;
+        let h = self.h;
+        let p = &self.p;
+        let dim = self.dim;
+        let pw = self.pw;
+        let ph = self.ph;
+        let ox = self.ox;
+        let oy = self.oy;
+        let by0 = self.by0;
+        let by1 = self.by1;
+        let tx = self.tx;
+        let txw = self.txw;
+        let sw = self.sw;
+        let sh = self.sh;
+        let bigs = &self.bigs;
+        let titles = &self.titles;
+        let hyp = self.hyp;
+        let cs = self.cs;
+        let ce = self.ce;
+        let ftext = &self.ftext;
+        let fin_src = &self.fin_src;
+        let finale = &self.finale;
+        let t_full = self.t_full;
+        let hy = self.hy;
         // 題: 0.3〜0.8 秒で現れ、しめの間の 0.5 秒前から消える（GDR-ANIM-015）
         if !titles.is_empty() {
             let fa = ((t - 0.3) / 0.5).clamp(0.0, 1.0).min(((p.t_gap - t) / 0.5).clamp(0.0, 1.0));
             if fa > 0.0 {
-                for (o, x, y, tw2) in &titles {
-                    blit(&mut buf, dim, o, *tw2, *x as f64, *y as f64, fa);
+                for (o, x, y, tw2) in titles.iter() {
+                    blit(buf, dim, o, *tw2, *x as f64, *y as f64, fa);
                 }
             }
         }
@@ -976,7 +1072,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                 let (ca, sa) = (a.cos(), a.sin());
                 let wd = h.charge_width * (0.6 + 0.8 * rnd(j, 33)) * 2.0;
                 let tri = [(pcx + ca * rin, pcy + sa * rin), (pcx + ca * rout - sa * wd, pcy + sa * rout + ca * wd), (pcx + ca * rout + sa * wd, pcy + sa * rout - ca * wd)];
-                fill(&mut buf, dim, &tri, h.charge_color, la, None, 1.0);
+                fill(buf, dim, &tri, h.charge_color, la, None, 1.0);
             }
         }
         // 大きな文字（しめの間・完成形）
@@ -993,9 +1089,9 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                     Some(h) => {
                         let u = ((tr - cs) / (ce - cs).max(1e-6)).clamp(0.0, 1.0);
                         let kk = 1.0 + h.charge_pulse_size * (PI * h.charge_pulses as f64 * u).sin().powi(2);
-                        blit_scaled(&mut buf, dim, o, txw, tx + txw as f64 / 2.0, y0 + BH as f64 / 2.0, kk, fa);
+                        blit_scaled(buf, dim, o, txw, tx + txw as f64 / 2.0, y0 + BH as f64 / 2.0, kk, fa);
                     }
-                    None => blit(&mut buf, dim, o, txw, tx, y0, fa),
+                    None => blit(buf, dim, o, txw, tx, y0, fa),
                 }
             }
         }
@@ -1030,38 +1126,88 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         }
         // 完成形に重ねる文字（GDR-ANIM-030）: 段ごとに帯と文字。現れてから脈打つ
         if let Some(ft) = &inp.finale_text {
-            for (o, y, hh, t0, r) in &ftext {
+            for (o, y, hh, t0, r) in ftext.iter() {
                 let e = tr - t0;
                 if e < 0.0 {
                     continue;
                 }
                 let a = if ft.fade > 0.0 { (e / ft.fade).min(1.0) } else { 1.0 };
                 if r.band > 0.0 {
-                    rect(&mut buf, dim, 0.0, *y, sw as f64, y + hh, r.band_color, r.band * a);
+                    rect(buf, dim, 0.0, *y, sw as f64, y + hh, r.band_color, r.band * a);
                 }
                 let k = 1.0 + r.pulse * (PI * ft.pulse_speed * e).sin().powi(2);
-                blit_scaled(&mut buf, dim, o, sw, sw as f64 / 2.0, y + hh / 2.0, k, a);
+                blit_scaled(buf, dim, o, sw, sw as f64 / 2.0, y + hh / 2.0, k, a);
             }
         }
         // 答えの閃光（GDR-ANIM-028）
         if let Some(h) = hyp.filter(|h| h.flash > 0.0 && h.flash_time > 0.0)
             && (0.0..h.flash_time).contains(&(tr - ce))
         {
-            rect(&mut buf, dim, 0.0, 0.0, sw as f64, sh as f64, h.flash_color, (0.45 * h.flash).min(1.0) * (1.0 - (tr - ce) / h.flash_time));
+            rect(buf, dim, 0.0, 0.0, sw as f64, sh as f64, h.flash_color, (0.45 * h.flash).min(1.0) * (1.0 - (tr - ce) / h.flash_time));
         }
         // 揺れ（画面全体。GDR-ANIM-028）
         if hy.is_some_and(|h| !h.shake_picture) {
-            shift(&mut buf, dim, (0.0, 0.0, sw as f64, sh as f64), shk.0, shk.1, PAGE);
+            shift(buf, dim, (0.0, 0.0, sw as f64, sh as f64), shk.0, shk.1, PAGE);
         }
+    }
+
+}
+
+/// メーターの数字の列のコマをまたぐ状態（GDR-FIT-016）: 出た数・遅らせの持ち越し・止めの終わり・流している印の終わり・前のコマの左の端の添字
+#[derive(Clone, Copy)]
+struct MeterState {
+    shown: usize,
+    budget: f64,
+    hold_until: f64,
+    trail: Option<(usize, f64)>,
+    first_vis: usize,
+}
+
+impl Default for MeterState {
+    fn default() -> Self {
+        MeterState { shown: 0, budget: 0.0, hold_until: f64::NEG_INFINITY, trail: None, first_vis: 0 }
+    }
+}
+
+pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Scene>), String> {
+    let pr = prepare(inp)?;
+    let (sw, sh, total) = (pr.sw, pr.sh, pr.total);
+    let mut mov = open(sw, sh, total).map_err(|e| format!("部品箱: {e}"))?;
+    let mut bytes = vec![0u8; sw * sh * 3];
+    let mut buf = vec![0.0; sw * sh * 3];
+    let mut cbytes = if pr.confetti.is_some() { vec![0u8; sw * sh * 3] } else { Vec::new() };
+    let mut ms = MeterState::default();
+    // 開始時の下地（GDR-FIT-025）: 背景は、はじける・写真へ移り始める時刻までに消える
+    let g_len = inp.ground.as_ref().map(|g| g.len((0..total).find(|&f| pr.time_of(inp, f).1 >= pr.p.t_sc).unwrap_or(total) as f64 / FPS));
+    let mut bg = Vec::new();
+    for f in 0..total {
+        let (fu, t) = pr.time_of(inp, f);
+        for q in buf.as_chunks_mut::<3>().0 {
+            q.copy_from_slice(&PAGE);
+        }
+        // 演出の経過は実際の時刻で数える（止めている間も進む。GDR-ANIM-028）
+        let tr = fu;
+        // 開始時の下地（GDR-FIT-025）: 今の地と下地の絵を背景の濃さで混ぜる濃さ
+        let gk = match (&inp.ground, g_len) {
+            (Some(g), Some(l)) => g.k(f as f64 / FPS, l),
+            _ => 0.0,
+        };
+        // 揺れ（GDR-ANIM-028）
+        let shk = pr.hy.map_or((0.0, 0.0), |h| shake_offset(h, &pr.grp, &pr.land_r, tr, pr.amp0));
+        pr.draw_picture(inp, t, tr, gk, shk, &mut buf, &mut bg);
+        pr.draw_boxes(inp, t, tr, &mut buf);
+        pr.draw_flying(inp, t, &mut buf);
+        pr.draw_meter(inp, t, tr, &mut ms, &mut buf);
+        pr.draw_overlays(inp, t, tr, shk, &mut buf);
         for (o, v) in bytes.iter_mut().zip(&buf) {
             *o = v.round().clamp(0.0, 255.0) as u8;
         }
         // 紙吹雪: 答えの始まりから。写しに描いて、出入りの濃さで混ぜる（エフェクトの confetti。GDR-ANIM-028）
-        if let (Some(fx), Some(h)) = (&confetti, hyp) {
-            let fe = tr - ce;
+        if let (Some(fx), Some(h)) = (&pr.confetti, pr.hyp) {
+            let fe = tr - pr.ce;
             if fe >= 0.0 && fe < h.confetti_time {
                 let out = |rest: f64| if h.confetti_fade > 0.0 { (rest / h.confetti_fade).clamp(0.0, 1.0) } else { 1.0 };
-                let ca = (fe / 0.1).clamp(0.0, 1.0) * out(h.confetti_time - fe).min(out(v_end - tr));
+                let ca = (fe / 0.1).clamp(0.0, 1.0) * out(h.confetti_time - fe).min(out(pr.v_end - tr));
                 if ca > 0.0 {
                     cbytes.copy_from_slice(&bytes);
                     fx.draw(&mut cbytes, fe);
@@ -1074,12 +1220,12 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         mov.push(&bytes).map_err(|e| format!("部品箱: {e}"))?;
     }
     let out = mov.finish().map_err(|e| format!("部品箱: {e}"))?;
-    let mut table = if inp.reverse { scenes_rev(&grp, pause, inp.avalanche) } else { scenes(&grp, pause, inp.avalanche) };
+    let mut table = if inp.reverse { scenes_rev(&pr.grp, pr.pause, inp.avalanche) } else { scenes(&pr.grp, pr.pause, inp.avalanche) };
     // 完成形を延ばした分は、区切りの表の最後の行だけに足す（GDR-IO-019）
     if let Some(last) = table.last_mut() {
         last.end += inp.extra;
     }
-    if let Some(st) = &slow_mo {
+    if let Some(st) = &pr.slow_mo {
         for sc in &mut table {
             sc.start = st.to_video(sc.start);
             sc.end = st.to_video(sc.end);

@@ -39,6 +39,17 @@ pub(super) struct Plan {
     pub(super) av: Option<Avalanche>,
 }
 
+impl Plan {
+    /// 箱に入る部品（まとめた箱は 3 段ぶん。GDR-ANIM-008）
+    pub(super) fn in_box(&self, g: usize) -> Vec<usize> {
+        match &self.av {
+            Some(av) if av.g == g => av.tiers.iter().flat_map(|&(gg, _)| self.members[gg].clone()).collect(),
+            _ if self.box_in[g].is_nan() => Vec::new(),
+            _ => self.members[g].clone(),
+        }
+    }
+}
+
 /// 雪崩: まとめた箱を代表するグループ（最初の段）・段（グループと雪崩の始まり）・最後が着く時刻
 pub(super) struct Avalanche {
     pub(super) g: usize,
