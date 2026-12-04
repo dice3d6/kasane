@@ -493,7 +493,7 @@ There is no requirement to state that you used kasane. You need to include somet
 It is not a license obligation, but when you publish what you make, it would make me happy if you mentioned in the description or credits that it was made with kasane. For example (any wording is fine):
 
 ```text
-Made with kasane https://github.com/dice3d6/kasane
+powered by kasane: https://github.com/dice3d6/kasane
 ```
 
 | Use | Requirement |

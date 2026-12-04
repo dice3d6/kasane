@@ -493,7 +493,7 @@ kasane が書き出したファイル（SVG・HTML・動画）に、このライ
 ライセンスの上の義務ではありませんが、作ったものを公開するときに、説明欄やクレジットなどに kasane で作ったことを書いていただけるとうれしいです。たとえば次のように書けます（書き方は自由です）。
 
 ```text
-kasane で作りました https://github.com/dice3d6/kasane
+powered by kasane: https://github.com/dice3d6/kasane
 ```
 
 | 使い方 | 求めること |
