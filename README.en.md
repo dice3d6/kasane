@@ -34,6 +34,7 @@ The default settings aim for a quality that can be viewed as a faithful copy of 
 - [Good fits and poor fits](#good-fits-and-poor-fits)
 - [Measuring quality (development)](#measuring-quality-development)
 - [Structure and iOS (development)](#structure-and-ios-development)
+- [Contact](#contact)
 - [License](#license)
 
 ## Getting started (from clone to running)
@@ -468,6 +469,11 @@ The "PSNR within the evaluation" that kasane prints at the end comes out about 0
 - From an app, include the Rust library (`cargo rustc --lib --release --target aarch64-apple-ios --crate-type staticlib`) and the same Swift files, and call the C entry point `kasane_run(argc, argv)` (same arguments as the CLI; header is `platform/include/kasane.h`)
 - `scripts/ios_check.sh INPUT_IMAGE OUTPUT_DIR` builds for the iOS Simulator and runs as far as the parts box video in the running simulator
 - To check whether video frames have changed, set `KASANE_RAW_MOV=1` to write `OUTPUT.mp4.raw.mov` (uncompressed QuickTime) instead of MP4. This lets you compare frames byte for byte without compression noise (`ffmpeg -i ... -f framemd5 -`)
+
+## Contact
+
+- X: [@dice_3d6](https://x.com/dice_3d6)
+- Bug reports and requests are also welcome as Issues on the repository ([CONTRIBUTING.md](CONTRIBUTING.md))
 
 ## License
 

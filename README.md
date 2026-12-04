@@ -34,6 +34,7 @@ kasane は、決まった手順と乱数から絵を生み出す**ジェネラ�
 - [向くもの・向かないもの](#向くもの向かないもの)
 - [画質を測る（開発）](#画質を測る開発)
 - [作りと iOS（開発）](#作りと-ios開発)
+- [連絡先](#連絡先)
 - [ライセンス](#ライセンス)
 
 ## はじめに（clone から実行まで）
@@ -468,6 +469,11 @@ kasane が最後に出す「評価の中の PSNR」は、描いた結果より 0
 - アプリからは、Rust のライブラリ（`cargo rustc --lib --release --target aarch64-apple-ios --crate-type staticlib`）と同じ Swift のファイルを入れ、C の入口 `kasane_run(argc, argv)`（CLI と同じ引数。ヘッダは `platform/include/kasane.h`）で呼びます
 - `scripts/ios_check.sh 入力の絵 出力の場所` で、iOS シミュレータ向けに作って、起動中のシミュレータで部品箱の動画まで走らせます
 - 動画のコマが変わっていないかを確かめるときは、`KASANE_RAW_MOV=1` を付けると MP4 の代わりに `出力.mp4.raw.mov`（圧縮しない QuickTime）を書きます。圧縮の揺れなしにコマをバイトで比べられます（`ffmpeg -i 〜 -f framemd5 -`）
+
+## 連絡先
+
+- X: [@dice_3d6](https://x.com/dice_3d6)
+- 不具合や要望は、リポジトリの Issue でも受け付けます（[CONTRIBUTING.md](CONTRIBUTING.md)）
 
 ## ライセンス
 
