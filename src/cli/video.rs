@@ -395,22 +395,6 @@ pub(super) fn hi_photo(work: &Work, photo: &[f64]) -> (usize, usize, f64, Vec<f6
     (iw, ih, ks, img)
 }
 
-/// 絵を、縦横比 w:h に真ん中で切り抜き、w×h へ伸び縮みさせる（透明な所は白。--effect-under。GDR-ANIM-031 の追記）
-pub(super) fn cover(src: &bmp::Image, w: usize, h: usize) -> Vec<f64> {
-    let (sw, sh) = (src.w as f64, src.h as f64);
-    let (cw, ch) = if sw / sh > w as f64 / h as f64 { ((sh * w as f64 / h as f64).round() as usize, src.h) } else { (src.w, (sw * h as f64 / w as f64).round() as usize) };
-    let (cw, ch) = (cw.clamp(1, src.w), ch.clamp(1, src.h));
-    let (x0, y0) = ((src.w - cw) / 2, (src.h - ch) / 2);
-    let mut px = Vec::with_capacity(cw * ch * 3);
-    for y in y0..y0 + ch {
-        for x in x0..x0 + cw {
-            let i = y * src.w + x;
-            px.extend(if src.opaque.as_ref().is_some_and(|o| !o[i]) { [255.0; 3] } else { src.px[i] });
-        }
-    }
-    if (cw, ch) == (w, h) { px } else { raster::resample(&px, cw, ch, w, h) }
-}
-
 /// 動画の start 秒のコマを、向きを直した元の大きさの絵にする（動画の入力で描く絵。GDR-ANIM-036）
 pub(super) fn video_poster(path: &str, start: f64) -> Result<bmp::Image, String> {
     let info = platform::video_info(path)?;
@@ -638,7 +622,7 @@ pub(super) fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t:
             for u in &o.effect_under {
                 // 動画は start 秒のコマを代わりの絵に（動画のコマは Feed から。GDR-ANIM-036）
                 let im = if effect::video::is_video(u) { video_poster(u, 0.0)? } else { bmp::load(u)? };
-                layers.push(cover(&im, iw, ih));
+                layers.push(raster::cover(&im, iw, ih));
             }
             if o.effect_under.is_empty() || fp.burn_last {
                 layers.push(if name == "wildfire" { drawn_hi(placed, t, avg, iw, ih, ks) } else { (0..iw * ih * 3).map(|i| fp.ground[i % 3]).collect() });

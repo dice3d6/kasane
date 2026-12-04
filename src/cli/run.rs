@@ -7,89 +7,9 @@ pub(super) fn hides_last_text(o: &Opt) -> bool {
     o.parts_quiz && o.parts_texts.as_deref().is_some_and(|t| t != "quiz" && t.rsplit(',').next().is_some_and(|x| !x.trim().is_empty()))
 }
 
-/// 絵を、縦横比 w:h に真ん中で切り抜き、w×h に縮める（面積平均。--morph の B。GDR-ANIM-002）
-pub(super) fn fit_to(src: &bmp::Image, w: usize, h: usize) -> Vec<f64> {
-    let (sw, sh) = (src.w as f64, src.h as f64);
-    let (cw, ch) = if sw / sh > w as f64 / h as f64 { (sh * w as f64 / h as f64, sh) } else { (sw, sw * h as f64 / w as f64) };
-    let (x0, y0) = ((sw - cw) / 2.0, (sh - ch) / 2.0);
-    let span = |i: usize, n: usize, o: f64, c: f64, lim: usize| {
-        let a = ((o + i as f64 * c / n as f64) as usize).min(lim - 1);
-        (a, ((o + (i + 1) as f64 * c / n as f64) as usize).clamp(a + 1, lim))
-    };
-    let mut px = vec![0.0; w * h * 3];
-    for y in 0..h {
-        let (ya, yb) = span(y, h, y0, ch, src.h);
-        for x in 0..w {
-            let (xa, xb) = span(x, w, x0, cw, src.w);
-            let (mut s, mut n) = ([0.0; 3], 0.0);
-            for yy in ya..yb {
-                for xx in xa..xb {
-                    let p = src.px[yy * src.w + xx];
-                    for c in 0..3 {
-                        s[c] += p[c];
-                    }
-                    n += 1.0;
-                }
-            }
-            for c in 0..3 {
-                px[(y * w + x) * 3 + c] = s[c] / n;
-            }
-        }
-    }
-    px
-}
-
-/// 絵を評価の大きさに縮める（面積平均）
+/// 絵を評価の大きさに縮める（面積平均。計算は `raster::shrink`。GDR-DEV-015）
 pub(super) fn shrink(src: &bmp::Image, size: f64) -> Work {
-    let k = size / (src.w.max(src.h) as f64);
-    let (w, h) = (((src.w as f64 * k) as usize).max(1), ((src.h as f64 * k) as usize).max(1));
-    let span = |i: usize, lim: usize| {
-        let a = ((i as f64 / k) as usize).min(lim - 1);
-        (a, (((i + 1) as f64 / k) as usize).clamp(a + 1, lim))
-    };
-    let mut px = vec![0.0; w * h * 3];
-    for y in 0..h {
-        for x in 0..w {
-            // 透明のある絵は、不透明な元の画素だけを平均する（なければ全部。GDR-IO-008）
-            let ((ya, yb), (xa, xb)) = (span(y, src.h), span(x, src.w));
-            let sum = |only: bool| {
-                let (mut s, mut n) = ([0.0; 3], 0.0);
-                for yy in ya..yb {
-                    for xx in xa..xb {
-                        if only && !src.opaque.as_ref().is_some_and(|o| o[yy * src.w + xx]) {
-                            continue;
-                        }
-                        let p = src.px[yy * src.w + xx];
-                        for c in 0..3 {
-                            s[c] += p[c];
-                        }
-                        n += 1.0;
-                    }
-                }
-                (s, n)
-            };
-            let (mut s, mut n) = if src.opaque.is_some() { sum(true) } else { ([0.0; 3], 0.0) };
-            // 拡大するとき、範囲に不透明がなくても中心の元の画素が不透明なら、その色（輪郭を黒くしない）
-            let c = ((((y as f64 + 0.5) / k) as usize).min(src.h - 1)) * src.w + (((x as f64 + 0.5) / k) as usize).min(src.w - 1);
-            if n == 0.0 && src.opaque.as_ref().is_some_and(|o| o[c]) {
-                (s, n) = (src.px[c], 1.0);
-            }
-            if n == 0.0 {
-                (s, n) = sum(false);
-            }
-            for c in 0..3 {
-                px[(y * w + x) * 3 + c] = s[c] / n;
-            }
-        }
-    }
-    let opaque = src.opaque.as_ref().map(|o| {
-        (0..w * h)
-            .map(|i| {
-                let (cx, cy) = ((((i % w) as f64 + 0.5) / k) as usize, (((i / w) as f64 + 0.5) / k) as usize);
-                o[cy.min(src.h - 1) * src.w + cx.min(src.w - 1)]
-            })
-            .collect()
-    });
+    let (w, h, k, px, opaque) = raster::shrink(src, size);
     Work { ow: src.w, oh: src.h, w, h, k, px, opaque, orig: None, hi: None }
 }
 
@@ -221,7 +141,7 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
     }
     // 組み上がる 2 枚目（GDR-ANIM-045）: 1 枚目を描く前に読み、評価の大きさに切り抜く（読めなければ描く前に誤り）
     let hole_to = o.hole_set.str("to").trim().to_string();
-    let hole_b: Option<Vec<f64>> = if o.effect.is_some() && !hole_to.is_empty() { Some(fit_to(&bmp::load(&hole_to)?, work.w, work.h)) } else { None };
+    let hole_b: Option<Vec<f64>> = if o.effect.is_some() && !hole_to.is_empty() { Some(raster::fit_to(&bmp::load(&hole_to)?, work.w, work.h)) } else { None };
     // 部品箱の全画面の完成形は、入力が評価の大きさより大きければ元の解像度から作る（不透明な絵だけ。GDR-ANIM-013）
     // エフェクトの背景も同じ（GDR-ANIM-017）
     if (o.parts.is_some() && o.parts_quiz || o.effect.is_some()) && src.opaque.is_none() && src.w > work.w {
@@ -283,7 +203,7 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
         say!("→ {}（描いた結果の画質は scripts/quality.sh で測る）", o.output);
         if let (Some(mp4), Some(to)) = (&o.morph, &o.to) {
             // モーフィング: B を A と同じ大きさ・設定で描き、図形どうしを補間する（GDR-ANIM-002）
-            let mut wb = Work { px: fit_to(&bmp::load(to)?, work.w, work.h), ow: work.ow, oh: work.oh, w: work.w, h: work.h, k: work.k, opaque: None, orig: None, hi: None };
+            let mut wb = Work { px: raster::fit_to(&bmp::load(to)?, work.w, work.h), ow: work.ow, oh: work.oh, w: work.w, h: work.h, k: work.k, opaque: None, orig: None, hi: None };
             if let Some(st) = o.style {
                 prep::apply(&mut wb.px, wb.w, wb.h, st.prep);
             }

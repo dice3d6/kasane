@@ -1,5 +1,7 @@
-//! 画素の並びの計算（基盤のコードの層。絵の型 `bmp` のほかは知らない）: 大きさを変える（面積平均・双一次）・1 点の双一次・箱のぼかし。
-//! `src/movie.rs` から移した（GDR-DEV-015）
+//! 画素の並びの計算（基盤のコードの層。絵の型 `bmp` のほかは知らない）: 大きさを変える（面積平均・双一次）・1 点の双一次・箱のぼかし・評価の大きさに縮める・真ん中を切り抜いて合わせる。
+//! `src/movie.rs` と `src/cli/` から移した（GDR-DEV-015）
+
+use crate::bmp::Image;
 
 /// 箱のぼかし（横と縦に半径 r の平均。端は範囲の中だけ）
 pub fn box_blur(px: &[f64], w: usize, h: usize, r: i64) -> Vec<f64> {
@@ -86,6 +88,108 @@ pub fn bilinear(px: &[f64], w: usize, h: usize, u: f64, v: f64) -> [f64; 3] {
         let b = at(x0, y1, k) * (1.0 - fx) + at(x1, y1, k) * fx;
         a * (1.0 - fy) + b * fy
     })
+}
+
+/// 絵を、縦横比 w:h に真ん中で切り抜き、w×h に縮める（面積平均。区切りは整数の画素に落とす。透明は見ない。`--morph` の B・`--effect-hole-to` の 2 枚目。GDR-ANIM-002）
+pub fn fit_to(src: &Image, w: usize, h: usize) -> Vec<f64> {
+    let (sw, sh) = (src.w as f64, src.h as f64);
+    let (cw, ch) = if sw / sh > w as f64 / h as f64 { (sh * w as f64 / h as f64, sh) } else { (sw, sw * h as f64 / w as f64) };
+    let (x0, y0) = ((sw - cw) / 2.0, (sh - ch) / 2.0);
+    let span = |i: usize, n: usize, o: f64, c: f64, lim: usize| {
+        let a = ((o + i as f64 * c / n as f64) as usize).min(lim - 1);
+        (a, ((o + (i + 1) as f64 * c / n as f64) as usize).clamp(a + 1, lim))
+    };
+    let mut px = vec![0.0; w * h * 3];
+    for y in 0..h {
+        let (ya, yb) = span(y, h, y0, ch, src.h);
+        for x in 0..w {
+            let (xa, xb) = span(x, w, x0, cw, src.w);
+            let (mut s, mut n) = ([0.0; 3], 0.0);
+            for yy in ya..yb {
+                for xx in xa..xb {
+                    let p = src.px[yy * src.w + xx];
+                    for c in 0..3 {
+                        s[c] += p[c];
+                    }
+                    n += 1.0;
+                }
+            }
+            for c in 0..3 {
+                px[(y * w + x) * 3 + c] = s[c] / n;
+            }
+        }
+    }
+    px
+}
+
+/// 絵を評価の大きさに縮める（面積平均）
+pub fn shrink(src: &Image, size: f64) -> (usize, usize, f64, Vec<f64>, Option<Vec<bool>>) {
+    let k = size / (src.w.max(src.h) as f64);
+    let (w, h) = (((src.w as f64 * k) as usize).max(1), ((src.h as f64 * k) as usize).max(1));
+    let span = |i: usize, lim: usize| {
+        let a = ((i as f64 / k) as usize).min(lim - 1);
+        (a, (((i + 1) as f64 / k) as usize).clamp(a + 1, lim))
+    };
+    let mut px = vec![0.0; w * h * 3];
+    for y in 0..h {
+        for x in 0..w {
+            // 透明のある絵は、不透明な元の画素だけを平均する（なければ全部。GDR-IO-008）
+            let ((ya, yb), (xa, xb)) = (span(y, src.h), span(x, src.w));
+            let sum = |only: bool| {
+                let (mut s, mut n) = ([0.0; 3], 0.0);
+                for yy in ya..yb {
+                    for xx in xa..xb {
+                        if only && !src.opaque.as_ref().is_some_and(|o| o[yy * src.w + xx]) {
+                            continue;
+                        }
+                        let p = src.px[yy * src.w + xx];
+                        for c in 0..3 {
+                            s[c] += p[c];
+                        }
+                        n += 1.0;
+                    }
+                }
+                (s, n)
+            };
+            let (mut s, mut n) = if src.opaque.is_some() { sum(true) } else { ([0.0; 3], 0.0) };
+            // 拡大するとき、範囲に不透明がなくても中心の元の画素が不透明なら、その色（輪郭を黒くしない）
+            let c = ((((y as f64 + 0.5) / k) as usize).min(src.h - 1)) * src.w + (((x as f64 + 0.5) / k) as usize).min(src.w - 1);
+            if n == 0.0 && src.opaque.as_ref().is_some_and(|o| o[c]) {
+                (s, n) = (src.px[c], 1.0);
+            }
+            if n == 0.0 {
+                (s, n) = sum(false);
+            }
+            for c in 0..3 {
+                px[(y * w + x) * 3 + c] = s[c] / n;
+            }
+        }
+    }
+    let opaque = src.opaque.as_ref().map(|o| {
+        (0..w * h)
+            .map(|i| {
+                let (cx, cy) = ((((i % w) as f64 + 0.5) / k) as usize, (((i / w) as f64 + 0.5) / k) as usize);
+                o[cy.min(src.h - 1) * src.w + cx.min(src.w - 1)]
+            })
+            .collect()
+    });
+    (w, h, k, px, opaque)
+}
+
+/// 絵を、縦横比 w:h に真ん中で切り抜き、w×h へ伸び縮みさせる（`resample`。透明な所は白。`fit_to` と違い広げることもある。`--effect-under`。GDR-ANIM-031 の追記）
+pub fn cover(src: &Image, w: usize, h: usize) -> Vec<f64> {
+    let (sw, sh) = (src.w as f64, src.h as f64);
+    let (cw, ch) = if sw / sh > w as f64 / h as f64 { ((sh * w as f64 / h as f64).round() as usize, src.h) } else { (src.w, (sw * h as f64 / w as f64).round() as usize) };
+    let (cw, ch) = (cw.clamp(1, src.w), ch.clamp(1, src.h));
+    let (x0, y0) = ((src.w - cw) / 2, (src.h - ch) / 2);
+    let mut px = Vec::with_capacity(cw * ch * 3);
+    for y in y0..y0 + ch {
+        for x in x0..x0 + cw {
+            let i = y * src.w + x;
+            px.extend(if src.opaque.as_ref().is_some_and(|o| !o[i]) { [255.0; 3] } else { src.px[i] });
+        }
+    }
+    if (cw, ch) == (w, h) { px } else { resample(&px, cw, ch, w, h) }
 }
 
 #[cfg(test)]
