@@ -102,7 +102,7 @@ fn twice_and_limits() {
 #[test]
 fn hand_names_match_arms() {
     let src = include_str!("args.rs");
-    let body = &src[src.find("fn parse_args(").unwrap()..];
+    let body = &src[src.find("fn read_args(").unwrap()..];
     let body = &body[..body.find("s if o.hype_set.take").unwrap()];
     for line in body.lines().map(str::trim).filter(|l| l.starts_with('"') && l.contains("=>")) {
         let head = &line[..line.find("=>").unwrap()];

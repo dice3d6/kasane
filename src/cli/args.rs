@@ -111,7 +111,8 @@ pub(super) fn text(k: &str, v: Option<String>) -> Result<String, String> {
     v.ok_or(format!("{k} に値がありません"))
 }
 
-pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
+/// 引数を読む（手書きのオプションの腕・表のオプション・位置の引数）。入力と出力も入れる
+pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
     let mut pos = Vec::new();
     let mut o = Opt {
         input: String::new(),
@@ -472,6 +473,13 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
     if pos.len() != 2 {
         return Err("入力と出力を指定してください".into());
     }
+    o.output = pos.pop().unwrap();
+    o.input = pos.pop().unwrap();
+    Ok(o)
+}
+
+/// 色の数とパレットの重なり・作風の既定（明示 > 作風 > 段階。GDR-CLI-002）
+pub(super) fn apply_style(o: &mut Opt) -> Result<(), String> {
     if o.colors.is_some() && o.palette.is_some() {
         return Err("--colors と --palette は一緒に使えません".into());
     }
@@ -518,6 +526,11 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
             o.digit_set.preset(k, v)?;
         }
     }
+    Ok(())
+}
+
+/// 検査: 不透明度・数の上限（GDR-CLI-009）・層とプレビュー・`--no-paper`・カメラ・まばたき・モーフィング（`parse_args` から。引数を読んだ時の名前だけの検査）
+pub(super) fn check_basics(o: &Opt) -> Result<(), String> {
     if !(o.alpha > 0.0 && o.alpha <= 1.0) {
         return Err("--alpha は 0 より大きく 1 以下です".into());
     }
@@ -585,6 +598,11 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
             return Err("--morph は図形の種類が 1 つのときだけ使えます（--shape で 1 つにする）".into());
         }
     }
+    Ok(())
+}
+
+/// 検査: 画面の比（動画と一緒に・部品箱は 9:16 か 16:9。GDR-ANIM-010）
+pub(super) fn check_aspect(o: &Opt) -> Result<(), String> {
     if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() && o.anim.is_none() && o.morph.is_none() && o.parts.is_none() && o.effect.is_none() {
         return Err("--aspect は動画（--movie・--quiz・--camera・--anim・--morph・--parts・--effect）と一緒に使います".into());
     }
@@ -602,10 +620,11 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
     {
         return Err(format!("--parts の --aspect は 9:16（縦長 720×1280。既定）か 16:9（横長 1280×720）です: {}:{}", a.0, a.1));
     }
-    // 数字の図形（GDR-FIT-016）
-    check_digit(&mut o)?;
-    // 開始時の下地（GDR-FIT-025）
-    check_ground(&o)?;
+    Ok(())
+}
+
+/// 検査: 刺激のメーターの印・ストリーム UI・一枚の UI・`--parts-ui`・演出の台本・メーターの数字
+pub(super) fn check_parts_ui(o: &Opt) -> Result<(), String> {
     hype::mark_ranges(o.hype_set.str("meter-digits-mark"))?;
     // ストリーム UI（--parts-ui stream。GDR-FIT-016 の追記）
     if let Some(k) = o.stream_set.given()
@@ -656,6 +675,11 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
     if o.hype_set.str("meter-digits") == "on" && o.kinds.only() != Some(Kind::Glyph) {
         return Err("--parts-hype-meter-digits on は --shape digit と一緒に使います".into());
     }
+    Ok(())
+}
+
+/// 検査: エフェクト（GDR-ANIM-017 ほか。野火・黒い穴を含む）
+pub(super) fn check_effect(o: &Opt) -> Result<(), String> {
     // エフェクト（GDR-ANIM-017）
     if !o.effect_under.is_empty() && o.effect.is_none() {
         return Err("--effect-under は --effect と一緒に使います（--effect-type wildfire・wildfire-away）".into());
@@ -728,7 +752,7 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
                 return Err("--effect-under と --effect-fire-ground は、--effect-fire-last burn のときだけ一緒に使えます（最後の絵が燃えて焼け野原が現れる）".into());
             }
             // 長さと燃え広がる時間（GDR-ANIM-031 の追記・GDR-ANIM-032 の段）
-            fp.plan(fire_stages(&o, &fp), o.effect_len)?;
+            fp.plan(fire_stages(o, &fp), o.effect_len)?;
         }
         // 黒い穴（GDR-ANIM-041）
         if let Some(k) = o.hole_set.given()
@@ -825,6 +849,11 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
             return Err("--effect-wind は角度（度）です".into());
         }
     }
+    Ok(())
+}
+
+/// 検査: `--quiz-from`・`--parts` の拡張子と枚数・`--parts` と一緒に使うもの・刺激
+pub(super) fn check_parts(o: &Opt) -> Result<(), String> {
     if o.quiz_color_len.is_some() && !o.quiz_lines {
         return Err("--quiz-color-len は --quiz-from lines と一緒に使います".into());
     }
@@ -857,6 +886,11 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
     {
         return Err(format!("{k} は --parts-hype と一緒に使います"));
     }
+    Ok(())
+}
+
+/// 検査: 部品箱の音（合図の表・曲・効果音・はまる音・ジャジャーン・完成形の文字・箱の音・ドラムロール・ジングル）。名前だけで、ファイルに触る `check_audio` は `run` の頭
+pub(super) fn check_parts_sound(o: &Opt) -> Result<(), String> {
     // 合図の表（GDR-ANIM-029）
     if let Some(k) = o.cue_set.given().or(o.cues.as_ref().map(|_| "--parts-cues".into())).or(o.no_cues.then(|| "--no-parts-cues".into()))
         && o.parts.is_none()
@@ -935,7 +969,7 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
         return Err(format!("{k} は --parts-finale-text か --parts-finale-cta と一緒に使います"));
     }
     if has_ft {
-        finale::FinaleText::from(&finale_rows(&o), &o.finale_set)?;
+        finale::FinaleText::from(&finale_rows(o), &o.finale_set)?;
     }
     // 箱の音（GDR-IO-021）
     if let Some(k) = o.whoosh_set.given()
@@ -997,6 +1031,11 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
     if !le.is_nan() && le <= o.music_set.num("start") {
         return Err("--parts-music-loop-end は --parts-music-start より後にします".into());
     }
+    Ok(())
+}
+
+/// 検査と値を決める所: 逆向きの型・**クイズの演出（`parts_quiz`）と雪崩（`parts_avalanche`）を決める**・文言の数・題・`--quiz-texts`・`--answer`・`--quiz` と `--movie` の拡張子
+pub(super) fn settle_parts(o: &mut Opt) -> Result<(), String> {
     if o.hype && o.parts_reverse {
         return Err("--parts-hype は --parts-reverse とは一緒に使えません（逆向きの型は完成へ向かう流れがなく、メーター・溜めが成り立たない）".into());
     }
@@ -1049,8 +1088,11 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
             return Err("--movie は 1 枚で描くときだけ使えます（--layers と一緒には使えません）".into());
         }
     }
-    o.output = pos.pop().unwrap();
-    o.input = pos.pop().unwrap();
+    Ok(())
+}
+
+/// 検査と値を決める所: 動画の入力・`--video`（**図形の数の既定を入れる**）・動画の層
+pub(super) fn check_video(o: &mut Opt) -> Result<(), String> {
     // 動画の層（GDR-ANIM-036）: 入力の動画は野火だけ・--effect-video-* は動画の層が要る
     let wild = o.effect.is_some() && o.effect_type.as_deref().is_some_and(|t| t.starts_with("wildfire"));
     if effect::video::is_video(&o.input) && !wild && o.video_out.is_none() {
@@ -1116,6 +1158,11 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
             return Err(format!("--effect-video-audio の層 {k} がありません（層 0 が入力・層 1〜{} が --effect-under）", o.effect_under.len()));
         }
     }
+    Ok(())
+}
+
+/// 検査: 途中の SVG の枚数・書き出しの拡張子と名前の字面の重なり（GDR-CLI-007）
+pub(super) fn check_outputs(o: &Opt) -> Result<(), String> {
     // 途中の SVG の枚数（-n を -q の倍率で増やした後の数 ÷ -e。GDR-CLI-009）
     if let Some(e) = o.every {
         let lv = &LEVELS[o.quality];
@@ -1138,7 +1185,27 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
     {
         return Err(format!("--preview は .html のファイルです: {v}"));
     }
-    iocheck::names(&inputs(&o, &[]), &outputs(&o, &[]))?;
+    iocheck::names(&inputs(o, &[]), &outputs(o, &[]))?;
+    Ok(())
+}
+
+/// 引数を読み、作風の既定を入れ、検査する。検査は最初の誤りで止まるので、呼ぶ順を変えると出る誤りが変わる（GDR-DEV-012）
+pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, String> {
+    let mut o = read_args(args)?;
+    apply_style(&mut o)?;
+    check_basics(&o)?;
+    check_aspect(&o)?;
+    // 数字の図形（GDR-FIT-016）
+    check_digit(&mut o)?;
+    // 開始時の下地（GDR-FIT-025）
+    check_ground(&o)?;
+    check_parts_ui(&o)?;
+    check_effect(&o)?;
+    check_parts(&o)?;
+    check_parts_sound(&o)?;
+    settle_parts(&mut o)?;
+    check_video(&mut o)?;
+    check_outputs(&o)?;
     Ok(o)
 }
 
