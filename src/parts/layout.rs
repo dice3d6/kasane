@@ -164,17 +164,17 @@ pub(super) fn blurred_bg(photo: &[f64], w: usize, h: usize, sw: usize, sh: usize
     for y in 0..mh {
         for x in 0..mw {
             let (u, v) = (((x * 8 + 4) as f64 - sw as f64 / 2.0) / s + w as f64 / 2.0 - 0.5, ((y * 8 + 4) as f64 - sh as f64 / 2.0) / s + h as f64 / 2.0 - 0.5);
-            small[(y * mw + x) * 3..(y * mw + x) * 3 + 3].copy_from_slice(&crate::movie::bilinear(photo, w, h, u, v));
+            small[(y * mw + x) * 3..(y * mw + x) * 3 + 3].copy_from_slice(&crate::raster::bilinear(photo, w, h, u, v));
         }
     }
     let rad = ((0.04 * sw.min(sh) as f64) / 8.0).round().max(1.0) as i64;
     for _ in 0..3 {
-        small = crate::movie::box_blur(&small, mw, mh, rad);
+        small = crate::raster::box_blur(&small, mw, mh, rad);
     }
     let mut out = vec![0.0; sw * sh * 3];
     for y in 0..sh {
         for x in 0..sw {
-            let c = crate::movie::bilinear(&small, mw, mh, (x as f64 + 0.5) / 8.0 - 0.5, (y as f64 + 0.5) / 8.0 - 0.5);
+            let c = crate::raster::bilinear(&small, mw, mh, (x as f64 + 0.5) / 8.0 - 0.5, (y as f64 + 0.5) / 8.0 - 0.5);
             for k in 0..3 {
                 out[(y * sw + x) * 3 + k] = c[k] * 0.6;
             }

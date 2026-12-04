@@ -347,7 +347,7 @@ fn prepare<'a>(inp: &'a Input) -> Result<Prep<'a>, String> {
         let r = full_rect(w, h, sw as f64, sh as f64);
         let (tw, th) = ((r.2.round() as usize).max(1), (r.3.round() as usize).max(1));
         let (x0, y0) = (((sw as f64 - tw as f64) / 2.0).round(), ((sh as f64 - th as f64) / 2.0).round());
-        (crate::movie::resample(hp, hw, hh, tw, th), tw, th, (x0, y0, tw as f64, th as f64))
+        (crate::raster::resample(hp, hw, hh, tw, th), tw, th, (x0, y0, tw as f64, th as f64))
     });
     let finale = inp.full_finale.then(|| (blurred_bg(inp.photo, inp.w, inp.h, sw, sh), fin_src.as_ref().map_or_else(|| full_rect(w, h, sw as f64, sh as f64), |f| f.3)));
     let t_full = p.t_sc + SCATTER;
@@ -911,10 +911,10 @@ impl Prep<'_> {
                     let o = (y * sw + x) * 3;
                     let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
                     if px >= rx && px < rx + rw && py >= ry && py < ry + rh {
-                        let mut c = crate::movie::bilinear(inp.photo, inp.w, inp.h, (px - rx) / rw * w - 0.5, (py - ry) / rh * h - 0.5);
+                        let mut c = crate::raster::bilinear(inp.photo, inp.w, inp.h, (px - rx) / rw * w - 0.5, (py - ry) / rh * h - 0.5);
                         // 元の解像度の絵へ、広がる進み具合で移る（u = 0 は今と同じ。レビュー A-1）
                         if let Some((rp, tw, th, _)) = &fin_src {
-                            let d = crate::movie::bilinear(rp, *tw, *th, (px - rx) / rw * *tw as f64 - 0.5, (py - ry) / rh * *th as f64 - 0.5);
+                            let d = crate::raster::bilinear(rp, *tw, *th, (px - rx) / rw * *tw as f64 - 0.5, (py - ry) / rh * *th as f64 - 0.5);
                             for k in 0..3 {
                                 c[k] = c[k] * (1.0 - u) + d[k] * u;
                             }

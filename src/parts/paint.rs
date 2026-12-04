@@ -335,7 +335,7 @@ pub(super) fn zoom(buf: &mut [f64], (sw, _): (usize, usize), r: (f64, f64, f64, 
     for y in 0..h {
         for x in 0..w {
             let (u, v) = ((x as f64 + 0.5 - cx) / z + cx - 0.5, (y as f64 + 0.5 - cy) / z + cy - 0.5);
-            let c = crate::movie::bilinear(&src, w, h, u, v);
+            let c = crate::raster::bilinear(&src, w, h, u, v);
             let o = ((y0 + y) * sw + x0 + x) * 3;
             buf[o..o + 3].copy_from_slice(&c);
         }

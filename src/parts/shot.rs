@@ -211,7 +211,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     let (tracer, flash, hit, hs, hc) = (s.color("tracer"), s.num("flash"), s.num("hit"), s.num("hit-size"), s.color("hit-color"));
     // 銃口: 画面の下の真ん中（少し外）
     let muzzle = (sw as f64 / 2.0, sh as f64 + 30.0);
-    let photo: Vec<f64> = crate::movie::resample(inp.photo, inp.w, inp.h, pwi, phi);
+    let photo: Vec<f64> = crate::raster::resample(inp.photo, inp.w, inp.h, pwi, phi);
     // 完成形の文字（GDR-ANIM-030）
     let mut ftext: Vec<(Overlay, f64, f64, f64, &crate::finale::Row)> = Vec::new();
     if let Some(ft) = &inp.finale_text {

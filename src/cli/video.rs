@@ -391,7 +391,7 @@ pub(super) fn hi_photo(work: &Work, photo: &[f64]) -> (usize, usize, f64, Vec<f6
         Some((hw, hh, px)) => (*hw, *hh, &px[..]),
         None => (w, h, photo),
     };
-    let img = if (iw, ih) == (sw, sh) { src.to_vec() } else { movie::resample(src, sw, sh, iw, ih) };
+    let img = if (iw, ih) == (sw, sh) { src.to_vec() } else { raster::resample(src, sw, sh, iw, ih) };
     (iw, ih, ks, img)
 }
 
@@ -408,7 +408,7 @@ pub(super) fn cover(src: &bmp::Image, w: usize, h: usize) -> Vec<f64> {
             px.extend(if src.opaque.as_ref().is_some_and(|o| !o[i]) { [255.0; 3] } else { src.px[i] });
         }
     }
-    if (cw, ch) == (w, h) { px } else { movie::resample(&px, cw, ch, w, h) }
+    if (cw, ch) == (w, h) { px } else { raster::resample(&px, cw, ch, w, h) }
 }
 
 /// 動画の start 秒のコマを、向きを直した元の大きさの絵にする（動画の入力で描く絵。GDR-ANIM-036）
@@ -857,7 +857,7 @@ pub(super) fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t:
         }
         f *= 0.995;
     };
-    let img = if (iw, ih) == (sw, sh) { src.to_vec() } else { movie::resample(src, sw, sh, iw, ih) };
+    let img = if (iw, ih) == (sw, sh) { src.to_vec() } else { raster::resample(src, sw, sh, iw, ih) };
     let scr = movie::Screen::new(iw, ih, o.aspect);
     let mut base = scr.render(&img);
     let opts = effect::Opts { wind: o.effect_wind.unwrap_or(inf.wind.unwrap_or(180.0)), amount: o.effect_amount.unwrap_or(1.0), len: o.effect_len.unwrap_or(15.0), seed: o.seed, dim: o.effect_dim.unwrap_or(0.0) };

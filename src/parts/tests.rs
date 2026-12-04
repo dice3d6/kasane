@@ -174,18 +174,6 @@ fn reverse_plan() {
 }
 
 #[test]
-fn resamples() {
-    // 縮めるときは面積平均（2×2 → 1×1 は平均）、同じ大きさは変わらない（GDR-ANIM-013）
-    let px = vec![0.0, 0.0, 0.0, 100.0, 100.0, 100.0, 50.0, 50.0, 50.0, 250.0, 250.0, 250.0];
-    assert_eq!(crate::movie::resample(&px, 2, 2, 1, 1), vec![100.0; 3]);
-    assert_eq!(crate::movie::resample(&px, 2, 2, 2, 2), px);
-    // 比 1.5（3 → 2 画素）: 重なりの割合で重み（0,1 番目と 1,2 番目を半分ずつ）
-    let row = vec![0.0, 0.0, 0.0, 30.0, 30.0, 30.0, 90.0, 90.0, 90.0];
-    let r = crate::movie::resample(&row, 3, 1, 2, 1);
-    assert!((r[0] - 10.0).abs() < 1e-9 && (r[3] - 70.0).abs() < 1e-9);
-}
-
-#[test]
 fn full_rects() {
     // 比が同じなら画面と一致、近ければ覆う（はみ出す）、遠ければ収まる（GDR-ANIM-011）
     let r = full_rect(800.0, 450.0, 1280.0, 720.0);

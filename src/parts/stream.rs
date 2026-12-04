@@ -281,7 +281,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     let landed = |i: usize| place(i, dest[i].0, dest[i].1, dest[i].2, dest[i].3);
     let al = inp.alpha;
     // 写真（絵の場所の大きさ）
-    let photo: Vec<f64> = crate::movie::resample(inp.photo, inp.w, inp.h, pwi, phi);
+    let photo: Vec<f64> = crate::raster::resample(inp.photo, inp.w, inp.h, pwi, phi);
     // 完成形の文字（GDR-ANIM-030）
     let mut ftext: Vec<(Overlay, f64, f64, f64, &crate::finale::Row)> = Vec::new();
     if let Some(ft) = &inp.finale_text {

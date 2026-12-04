@@ -43,6 +43,7 @@ mod parts;
 mod platform;
 mod prep;
 mod quiz;
+mod raster;
 mod rng;
 mod scenario;
 mod silhouette;
@@ -68,6 +69,7 @@ mod arch {
         ("iocheck", 0),
         ("silhouette", 0),
         ("rng", 0),
+        ("raster", 0),
         // 1 中核
         ("fit", 1),
         ("palette", 1),
