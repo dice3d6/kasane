@@ -1,5 +1,5 @@
 #!/bin/bash
-# 前後比べの道具（GDR-DEV-006・007・011）: 振る舞いを変えない整理の前後で、同じ入力に同じ出力を返すかを比べる。正解のファイルは持たない。
+# 前後比べの道具（GDR-DEV-006・007・011・013）: 振る舞いを変えない整理の前後で、同じ入力に同じ出力を返すかを比べる。正解のファイルは持たない。
 # 字形は OS のフォントから取るので、基準は機器に依る。基準はコミットせず、整理の前のコミットで save、段ごとに check する。macOS 専用の開発の道具
 # 使い方: scripts/golden.sh save|check [基準の置き場所（既定 tmp/golden）]
 # 比べるもの: SVG・知らせの文（経過の秒と出力の場所を消す）・--digit-text のテキスト・部品箱の区切りの表・動画（KASANE_RAW_MOV=1 の .raw.mov）・誤りの文
@@ -118,6 +118,14 @@ case_ box_reverse "$img" a.svg "${bx[@]}" --parts-reverse
 case_ box_no_av "$img" a.svg "${bx[@]}" --no-parts-avalanche --no-parts-burst --parts-finale-text おわり
 case_ box_texts "$img" a.svg "${bx[@]}" --parts-texts quiz --parts-hype --title かさね
 case_ box_tall "$img" a.svg "${bx[@]}" --aspect 9:16 --parts-avalanche
+# 野火と黒い穴（GDR-DEV-013 の段 0）: 既定・紙と虹のパレット・2 段と重ねと最後の燃え方／golden と spiral の軌跡・2 枚の絵とまっすぐの道と筋
+fx=(-q draft -n 100 -s 200 --effect e.mp4)
+case_ fire_build "$img" a.svg "${fx[@]}" --effect-type wildfire --effect-len 10
+case_ fire_away "$img" a.svg "${fx[@]}" --effect-type wildfire-away --effect-len 10 --effect-fire-style paper --effect-fire-palette rainbow
+case_ fire_stages "$img" a.svg "${fx[@]}" --effect-type wildfire --effect-under "$img" --effect-fire-spread 4 --effect-fire-overlap 1 --effect-fire-last burn
+case_ hole_away "$img" a.svg "${fx[@]}" --effect-type blackhole-away --effect-len 12 --effect-hole-trail golden
+case_ hole_build "$img" a.svg "${fx[@]}" --effect-type blackhole-build --effect-len 12 --effect-hole-trail spiral
+case_ hole_move "$img" a.svg "${fx[@]}" --effect-type blackhole-move --effect-hole-to "$img" --effect-hole-path straight --effect-hole-streak 0.8
 # 読み戻し
 "$k" "$img" "$work/m.svg" --style binary --digit-grid 24 --digit-message かさね > /dev/null 2>&1
 echo "read_back $("$k" --digit-read "$work/m.svg" 2>&1 | shasum -a 256 | cut -d' ' -f1)" >> "$sums"
