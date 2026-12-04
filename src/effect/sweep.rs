@@ -41,7 +41,7 @@ pub fn moved(s: &Shape, dx: f64, dy: f64, k: f64, ang: f64) -> Shape {
     let e = match s.e {
         Geom::Ellipse(e) => Geom::Ellipse(Ellipse { x: e.x + dx, y: e.y + dy, rx: e.rx * k, ry: e.ry * k, a: e.a + ang }),
         Geom::Rect(e) => Geom::Rect(Ellipse { x: e.x + dx, y: e.y + dy, rx: e.rx * k, ry: e.ry * k, a: e.a + ang }),
-        Geom::Digit { e, d } => Geom::Digit { e: Ellipse { x: e.x + dx, y: e.y + dy, rx: e.rx * k, ry: e.ry * k, a: e.a + ang }, d },
+        Geom::Glyph { e, d } => Geom::Glyph { e: Ellipse { x: e.x + dx, y: e.y + dy, rx: e.rx * k, ry: e.ry * k, a: e.a + ang }, d },
         Geom::Tri(p) => {
             let (si, co) = ang.sin_cos();
             Geom::Tri(p.map(|(x, y)| {

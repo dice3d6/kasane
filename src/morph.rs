@@ -42,7 +42,7 @@ pub fn between(a: &Shape, b: &Shape, t: f64) -> Option<Shape> {
     let e = match (&a.e, &b.e) {
         (Geom::Ellipse(p), Geom::Ellipse(q)) => Geom::Ellipse(lerp_e(p, q, t)),
         (Geom::Rect(p), Geom::Rect(q)) => Geom::Rect(lerp_e(p, q, t)),
-        (Geom::Digit { e: p, d }, Geom::Digit { e: q, d: dq }) if d == dq => Geom::Digit { e: lerp_e(p, q, t), d: *d },
+        (Geom::Glyph { e: p, d }, Geom::Glyph { e: q, d: dq }) if d == dq => Geom::Glyph { e: lerp_e(p, q, t), d: *d },
         (Geom::Tri(p), Geom::Tri(q)) => Geom::Tri([0, 1, 2].map(|i| (lerp(p[i].0, q[i].0, t), lerp(p[i].1, q[i].1, t)))),
         _ => return None,
     };

@@ -173,7 +173,7 @@ fn order_label_short() {
 fn digit_grid_args() {
     // 作風 binary は数字の表の値を持つ（付けたオプション > 作風 > 表の既定。GDR-FIT-018）
     let o = args("a.png b.svg --style binary").unwrap();
-    assert_eq!(o.kinds.only(), Some(Kind::Digit));
+    assert_eq!(o.kinds.only(), Some(Kind::Glyph));
     assert_eq!((o.digit_set.str("set"), o.digit_set.num("grid"), o.digit_set.str("font")), ("01", 96.0, "Menlo-Bold"));
     assert_eq!(o.size, Some(960.0));
     let o = args("a.png b.svg --style binary --digit-grid 48 --digit-set 10").unwrap();

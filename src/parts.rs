@@ -129,7 +129,7 @@ pub fn polygon(g: &Geom) -> Vec<(f64, f64)> {
                 .collect()
         }
         // 数字は字の箱の 4 つの角で代わりにする（部品箱では使わない。GDR-FIT-016）
-        Geom::Rect(e) | Geom::Digit { e, .. } => e.corners().to_vec(),
+        Geom::Rect(e) | Geom::Glyph { e, .. } => e.corners().to_vec(),
         Geom::Tri(p) => p.to_vec(),
     }
 }
@@ -1187,7 +1187,7 @@ pub fn marks(inp: &Input, short: Option<&[(usize, usize)]>) -> Result<(Vec<Mark>
         inp.shapes
             .iter()
             .map(|s| match s.e {
-                Geom::Digit { d: k, .. } => d.label(k),
+                Geom::Glyph { d: k, .. } => d.label(k),
                 _ => None,
             })
             .collect()
@@ -1361,7 +1361,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
         .iter()
         .map(|s| {
             let (c, cs, convex) = match (&s.e, &inp.digit) {
-                (Geom::Digit { e, d }, Some(dg)) => {
+                (Geom::Glyph { e, d }, Some(dg)) => {
                     let (si, co) = e.a.sin_cos();
                     let cs: Vec<Vec<(f64, f64)>> = dg.glyphs.g[*d as usize].contours.iter().map(|c| c.iter().map(|q| (e.ry * (q.0 * co - q.1 * si), e.ry * (q.0 * si + q.1 * co))).collect()).collect();
                     ((e.x, e.y), cs, false)
@@ -1965,7 +1965,7 @@ pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Sc
                         by_t.sort_by(|&a, &b| (p.launch[a] + p.dur[a]).total_cmp(&(p.launch[b] + p.dur[b])).then(a.cmp(&b)));
                         by_t.truncate(shown);
                         for i in by_t {
-                            if let Geom::Digit { d, .. } = inp.shapes[i].e {
+                            if let Geom::Glyph { d, .. } = inp.shapes[i].e {
                                 s.push((b'0' + d) as char);
                             }
                         }

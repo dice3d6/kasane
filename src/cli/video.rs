@@ -55,7 +55,7 @@ pub(super) fn synth_tap(s: &Shape, w: usize, h: usize) -> synth::Tap {
         Geom::Ellipse(e) => synth::Form::Ellipse(asp(e)),
         Geom::Rect(e) => synth::Form::Rect(asp(e)),
         Geom::Tri(_) => synth::Form::Tri,
-        Geom::Digit { e, .. } => synth::Form::Rect(asp(e)),
+        Geom::Glyph { e, .. } => synth::Form::Rect(asp(e)),
     };
     synth::Tap { form, area_pct: parts::area(&parts::polygon(&s.e)) / (w * h) as f64 * 100.0, color: s.color, x: s.e.center().0 / w as f64 }
 }

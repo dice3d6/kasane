@@ -637,7 +637,7 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
         }
     }
     if o.parts_stream {
-        if o.kinds.only() != Some(Kind::Digit) && ["look", "color", "mark", "mark-color"].iter().any(|k| o.stream_set.is_given(k)) {
+        if o.kinds.only() != Some(Kind::Glyph) && ["look", "color", "mark", "mark-color"].iter().any(|k| o.stream_set.is_given(k)) {
             return Err("--parts-stream-look・-color・-mark・-mark-color は数字の図形（--shape digit）のときだけ使えます（ほかの図形は部品の色のまま流れる）".into());
         }
         if o.parts_reverse || o.parts_quiz || o.parts_texts.is_some() || o.hype || o.parts_av.is_some() || o.parts_burst.is_some() || o.title.is_some() {
@@ -648,7 +648,7 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
         }
         hype::mark_ranges(o.stream_set.str("mark"))?;
     }
-    if o.hype_set.str("meter-digits") == "on" && o.kinds.only() != Some(Kind::Digit) {
+    if o.hype_set.str("meter-digits") == "on" && o.kinds.only() != Some(Kind::Glyph) {
         return Err("--parts-hype-meter-digits on は --shape digit と一緒に使います".into());
     }
     // エフェクト（GDR-ANIM-017）
@@ -760,13 +760,13 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
                     return Err(format!("--effect-hole-to は {k} と一緒に使えません（2 枚目を描くとその出力を上書きする）"));
                 }
             }
-            if o.kinds.only() == Some(Kind::Digit) {
+            if o.kinds.only() == Some(Kind::Glyph) {
                 return Err("--effect-hole-to は --shape digit と一緒に使えません".into());
             }
             let ts = o.hole_set.str("to-shape").trim();
             if !ts.is_empty() {
                 let k = Kinds::parse(ts).map_err(|e| format!("--effect-hole-to-shape: {e}"))?;
-                if k.only() == Some(Kind::Digit) {
+                if k.only() == Some(Kind::Glyph) {
                     return Err("--effect-hole-to-shape に digit は使えません".into());
                 }
             }
@@ -836,7 +836,7 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
         let lv = &LEVELS[o.quality];
         let n = (o.shapes * lv.num / lv.den).max(1);
         // 数字の格子は -n を使わず、割り付けの後にマスの数で確かめる（GDR-ANIM-039）
-        let grid = o.kinds.only() == Some(Kind::Digit) && o.digit_set.num("grid") > 0.0;
+        let grid = o.kinds.only() == Some(Kind::Glyph) && o.digit_set.num("grid") > 0.0;
         if !grid && n > parts::MAX_SHAPES {
             return Err(format!("--parts は図形 {} 枚までです（今は {n} 枚。--style mosaic -n 2000 などで描いてください。3000 枚を超えると超極小の部品の箱が加わります）", parts::MAX_SHAPES));
         }
@@ -1075,7 +1075,7 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
             ("--colors（絵から選ぶパレット）・パレットを絵から選ぶ作風（--palette で色を決めれば使えます）", o.colors.is_some()),
             ("格子・縁の線のある作風", st.is_some_and(|st| st.grid.is_some() || st.stroke.is_some())),
             ("--no-paper（動画は透明を持てない）", o.no_paper),
-            ("--digit-order", o.digit_set.str("order") != "free" && o.kinds.only() == Some(Kind::Digit)),
+            ("--digit-order", o.digit_set.str("order") != "free" && o.kinds.only() == Some(Kind::Glyph)),
             ("文の順（--digit-order-text・--digit-order-file）", o.digit_set.is_given("order-text") || o.digit_set.is_given("order-file")),
             ("--layers", o.layers.is_some()),
             ("--region・--holes", o.region.is_some() || o.holes.is_some()),

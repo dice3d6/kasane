@@ -188,7 +188,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
         .shapes
         .iter()
         .map(|sh_| match (&sh_.e, dg) {
-            (Geom::Digit { d, .. }, Some(dg)) if whole(*d as usize) => (2.0 * dg.glyphs.g[*d as usize].hw * half * 1.12).ceil(),
+            (Geom::Glyph { d, .. }, Some(dg)) if whole(*d as usize) => (2.0 * dg.glyphs.g[*d as usize].hw * half * 1.12).ceil(),
             _ => pitch,
         })
         .collect();
@@ -204,7 +204,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
         .shapes
         .iter()
         .map(|sh_| match (&sh_.e, dg) {
-            (Geom::Digit { e, d }, Some(dg)) => (Outline { convex: false, cs: dg.glyphs.g[*d as usize].contours.clone() }, e.ry, e.a.sin().atan2(e.a.cos())),
+            (Geom::Glyph { e, d }, Some(dg)) => (Outline { convex: false, cs: dg.glyphs.g[*d as usize].contours.clone() }, e.ry, e.a.sin().atan2(e.a.cos())),
             (g, _) => {
                 let pts = polygon(g);
                 let k = pts.len() as f64;
@@ -262,7 +262,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
         .enumerate()
         .map(|(i, sh_)| {
             let (cx, cy) = match &sh_.e {
-                Geom::Digit { e, .. } => (e.x, e.y),
+                Geom::Glyph { e, .. } => (e.x, e.y),
                 g => {
                     let pts = polygon(g);
                     let k = pts.len() as f64;
@@ -275,7 +275,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     // 列の見た目: 数字の text は列の色（印は印の色）でまっすぐ、part とほかの図形は部品の色と向きのまま（数字の印は印の色）
     let part = dg.is_none() || s.str("look") == "part";
     // 字でない図形（文の順を図形で補ったもの。GDR-FIT-021）はいつも part
-    let part_i = |i: usize| part || !matches!(inp.shapes[i].e, Geom::Digit { .. });
+    let part_i = |i: usize| part || !matches!(inp.shapes[i].e, Geom::Glyph { .. });
     let tick_col = |i: usize| if let Some(c) = mcol[i] { c } else if part_i(i) { inp.shapes[i].color } else { col_t };
     let tick_ang = |i: usize| if part_i(i) { unit[i].2 } else { 0.0 };
     let landed = |i: usize| place(i, dest[i].0, dest[i].1, dest[i].2, dest[i].3);

@@ -21,7 +21,7 @@ pub(super) fn shape_svg_id(b: &Shape, id: &str) -> String {
         Geom::Rect(e) => poly(&e.corners()),
         Geom::Tri(p) => poly(p),
         // 数字: 字形は <defs> に 1 回だけ書き、<use> で置く（GDR-FIT-016）
-        Geom::Digit { e, d } => format!(
+        Geom::Glyph { e, d } => format!(
             r##"<use href="#{id}{d}" transform="translate({} {}) rotate({}) scale({})" fill="{}"/>"##,
             num1(e.x),
             num1(e.y),

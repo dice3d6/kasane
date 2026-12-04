@@ -159,7 +159,7 @@ impl Prep {
             }
             Geom::Rect(e) => Prep::Poly { v: e.corners(), n: 4 },
             Geom::Tri(p) => Prep::Poly { v: [p[0], p[1], p[2], (0.0, 0.0)], n: 3 },
-            Geom::Digit { .. } => unreachable!("数字は cover_rows_digit で数える"),
+            Geom::Glyph { .. } => unreachable!("数字は cover_rows_digit で数える"),
         }
     }
 
@@ -306,7 +306,7 @@ impl Target {
     /// 内側 [xi0, xi1) はすべての線が覆う（割合 1）。縁 [xa, xi0) と [xi1, xb) の割合は weight で求める
     #[inline]
     pub fn cover_rows<F: FnMut(usize, usize, usize, usize, usize, &[(f64, f64)])>(&self, g: &Geom, mut f: F) {
-        if let Geom::Digit { e, d } = g {
+        if let Geom::Glyph { e, d } = g {
             self.cover_rows_digit(e, *d, f);
             return;
         }
@@ -389,7 +389,7 @@ impl Target {
     fn digit_geom(&self, x: f64, y: f64, s: f64, a: f64, d: u8) -> Geom {
         let dg = self.digit.as_ref().expect("数字の字形の表がありません");
         let s = s.min(self.params.cap).max(self.params.digit_min);
-        Geom::Digit { e: Ellipse { x, y, rx: s * dg.glyphs.g[d as usize].hw, ry: s, a }, d }
+        Geom::Glyph { e: Ellipse { x, y, rx: s * dg.glyphs.g[d as usize].hw, ry: s, a }, d }
     }
 
     /// 数字の向きの乱択（傾けてよい幅の中。GDR-FIT-016）
@@ -530,7 +530,7 @@ impl Target {
             }
             Kind::Triangle => Geom::Tri(random_tri(r, x, y, max_r, self.params.min_h)),
             // 数字: 大きさは下限から（下限で切り上げて後半が全部下限ちょうどにならないように。GDR-FIT-016）
-            Kind::Digit => {
+            Kind::Glyph => {
                 let u = r.f();
                 let a = self.digit_angle(r);
                 let dg = self.digit.as_ref().expect("数字の字形の表がありません");
@@ -625,7 +625,7 @@ impl Target {
                 (e.rx >= g / 2.0 && e.ry >= g / 2.0).then(|| Geom::Rect(self.snap(e)))
             }
             Geom::Rect(e) => Some(Geom::Rect(step(e, r))),
-            Geom::Digit { e, d } => {
+            Geom::Glyph { e, d } => {
                 // 位置・大きさ・向き（楕円と同じ）と、並びの縛りがないときだけ数字を替える（GDR-FIT-016）
                 let free = self.digit.as_ref().is_some_and(|g| g.order.is_free());
                 let (mut x, mut y, mut s, mut a, mut d) = (e.x, e.y, e.ry, e.a, d);
@@ -826,7 +826,7 @@ impl Target {
             }
             Geom::Tri(p) => Geom::Tri(p.map(|(x, y)| (r1(x), r1(y)))),
             // 数字: 中心・大きさは 0.1、向きは 0〜360 度の 0.1 度（GDR-FIT-016）
-            Geom::Digit { e, d } => {
+            Geom::Glyph { e, d } => {
                 let cap = (self.params.cap * 10.0).floor() / 10.0;
                 let deg = r1(e.a.to_degrees().rem_euclid(360.0)) % 360.0;
                 self.digit_geom(r1(e.x), r1(e.y), r1(e.ry).min(cap), deg.to_radians(), d)
@@ -840,7 +840,7 @@ impl Target {
     /// 形は 0.1 単位にそろえてあること。`digit_geom` の下限・上限は通さない（字がマスからはみ出さない）
     pub fn digit_fixed(&self, cur: &[f64], x: f64, y: f64, s: f64, d: u8) -> Shape {
         let dg = self.digit.as_ref().expect("数字の字形の表がありません");
-        let e = Geom::Digit { e: Ellipse { x, y, rx: s * dg.glyphs.g[d as usize].hw, ry: s, a: 0.0 }, d };
+        let e = Geom::Glyph { e: Ellipse { x, y, rx: s * dg.glyphs.g[d as usize].hw, ry: s, a: 0.0 }, d };
         let free = self.eval(cur, e);
         self.eval_with(cur, e, Some(free.color.map(|c| c.round().clamp(0.0, 255.0))))
     }
@@ -1039,7 +1039,7 @@ mod tests {
             }
             Geom::Rect(e) => poly(&e.corners()),
             Geom::Tri(p) => poly(p),
-            Geom::Digit { .. } => unreachable!("数字は digit_cover_matches_fine_sampling で確かめる"),
+            Geom::Glyph { .. } => unreachable!("数字は digit_cover_matches_fine_sampling で確かめる"),
         }
     }
 
@@ -1502,7 +1502,7 @@ mod tests {
         t.digit = Some(odd_digits("free"));
         for (i, &(x, y, s, a)) in [(20.0, 20.0, 12.0, 0.0), (17.3, 21.9, 15.5, 0.7), (3.0, 35.0, 9.0, 2.5)].iter().enumerate() {
             let d = i as u8;
-            let g = Geom::Digit { e: Ellipse { x, y, rx: s * t.digit.as_ref().unwrap().glyphs.g[0].hw, ry: s, a }, d };
+            let g = Geom::Glyph { e: Ellipse { x, y, rx: s * t.digit.as_ref().unwrap().glyphs.g[0].hw, ry: s, a }, d };
             let ed = crate::glyph::edges(&t.digit.as_ref().unwrap().glyphs.g[0], x, y, s, a);
             let mut got = vec![0.0; 40 * 40];
             t.cover(&g, |i, w| got[i / 3] += w);
@@ -1533,7 +1533,7 @@ mod tests {
         let mut ds = Vec::new();
         let mut cur = vec![128.0; 48 * 32 * 3];
         t.run(&mut cur, &plan(40, 4, 3), |_, b, _| {
-            if let Some(Shape { e: Geom::Digit { d, .. }, .. }) = b {
+            if let Some(Shape { e: Geom::Glyph { d, .. }, .. }) = b {
                 ds.push(*d);
             }
             Ok(())
@@ -1570,9 +1570,9 @@ mod tests {
         };
         let a = run(1);
         assert_eq!(a, run(3));
-        let digits: Vec<u8> = a.iter().filter_map(|e| if let Geom::Digit { d, .. } = e { Some(*d) } else { None }).collect();
+        let digits: Vec<u8> = a.iter().filter_map(|e| if let Geom::Glyph { d, .. } = e { Some(*d) } else { None }).collect();
         assert_eq!(digits, vec![3, 1, 4]);
-        assert!(a[..3].iter().all(|e| matches!(e, Geom::Digit { .. })));
+        assert!(a[..3].iter().all(|e| matches!(e, Geom::Glyph { .. })));
         assert!(a.len() > 10 && a[3..].iter().all(|e| matches!(e, Geom::Rect(_) | Geom::Tri(_))));
         assert!(a.iter().any(|e| matches!(e, Geom::Rect(_))) && a.iter().any(|e| matches!(e, Geom::Tri(_))));
     }

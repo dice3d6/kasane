@@ -170,7 +170,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
         .shapes
         .iter()
         .map(|sh_| match (&sh_.e, dg) {
-            (Geom::Digit { e, d }, Some(dg)) => (Outline { convex: false, cs: dg.glyphs.g[*d as usize].contours.clone() }, e.ry, e.a.sin().atan2(e.a.cos())),
+            (Geom::Glyph { e, d }, Some(dg)) => (Outline { convex: false, cs: dg.glyphs.g[*d as usize].contours.clone() }, e.ry, e.a.sin().atan2(e.a.cos())),
             (g, _) => {
                 let pts = polygon(g);
                 let k = pts.len() as f64;
@@ -192,7 +192,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
         .enumerate()
         .map(|(i, sh_)| {
             let (cx, cy) = match &sh_.e {
-                Geom::Digit { e, .. } => (e.x, e.y),
+                Geom::Glyph { e, .. } => (e.x, e.y),
                 g => {
                     let pts = polygon(g);
                     let k = pts.len() as f64;

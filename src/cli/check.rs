@@ -187,11 +187,11 @@ pub(super) fn check_ground(o: &Opt) -> Result<(), String> {
 
 pub(super) fn check_digit(o: &mut Opt) -> Result<(), String> {
     if let Some(k) = o.digit_set.given()
-        && o.kinds.only() != Some(Kind::Digit)
+        && o.kinds.only() != Some(Kind::Glyph)
     {
         return Err(format!("{k} は --shape digit と一緒に使います"));
     }
-    if o.kinds.only() == Some(Kind::Digit) {
+    if o.kinds.only() == Some(Kind::Glyph) {
         digits_file(o)?;
         if o.layers.is_some() || o.morph.is_some() || o.effect.is_some() {
             return Err("数字の図形（--shape digit）は --layers・--morph・--effect と一緒に使えません".into());
@@ -363,7 +363,7 @@ pub(super) fn check_digit(o: &mut Opt) -> Result<(), String> {
 pub(super) fn src_images(o: &Opt) -> Vec<iocheck::File> {
     let ds = &o.digit_set;
     let unit = ds.str("order-unit");
-    if o.kinds.only() != Some(Kind::Digit) || !["image", "mixed"].contains(&unit) {
+    if o.kinds.only() != Some(Kind::Glyph) || !["image", "mixed"].contains(&unit) {
         return Vec::new();
     }
     let text = if ds.is_given("order-text") {

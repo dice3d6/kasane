@@ -122,7 +122,7 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
             let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
             let base = std::path::Path::new(f).parent().unwrap_or(std::path::Path::new("."));
             let ls = layers::parse(&text, base, o.shapes, o.grow).map_err(|e| format!("{f}: {e}"))?;
-            if ls.iter().any(|l| l.kinds.as_slice().contains(&Kind::Digit)) {
+            if ls.iter().any(|l| l.kinds.as_slice().contains(&Kind::Glyph)) {
                 return Err(format!("{f}: 数字の図形（shape = digit）は層の設定では使えません"));
             }
             ls
@@ -578,7 +578,7 @@ pub(super) fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Ins
                 Kind::Triangle => 1,
                 Kind::Rect => 2,
                 // 数字はほかの種類と並べない（GDR-FIT-016）。図形で補うときだけ内訳を出す（GDR-FIT-021）
-                Kind::Digit => 3,
+                Kind::Glyph => 3,
             }] += 1;
         }
         if o.every.is_some() && n % every == 0 && n != ly.n {

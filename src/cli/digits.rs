@@ -145,7 +145,7 @@ pub(super) fn digits_file(o: &mut Opt) -> Result<(), String> {
 
 /// 数字の図形の設定（GDR-FIT-016）: 字形をフォントから取り、置いてよい数字と並びを決めて束ねる（`run` から。GDR-DEV-006）
 pub(super) fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std::sync::Arc<digit::Digits>>, String> {
-    Ok(if o.kinds.only() == Some(Kind::Digit) {
+    Ok(if o.kinds.only() == Some(Kind::Glyph) {
         let ds = &o.digit_set;
         // 文字の格子（GDR-FIT-019）は --digit-chars の字・字の枠の位置のまま
         let chars = (!ds.str("chars").is_empty()).then(|| glyph::parse_chars(ds.str("chars"))).transpose()?;
@@ -252,7 +252,7 @@ pub(super) fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std
 /// --digit-order-fill の補う種類（--shape と同じ書き方。数字は誤り。GDR-FIT-021）
 pub(super) fn fill_kinds(s: &str) -> Result<Kinds, String> {
     let k = Kinds::parse(s).map_err(|e| format!("--digit-order-fill: {e}"))?;
-    if k.as_slice().contains(&Kind::Digit) {
+    if k.as_slice().contains(&Kind::Glyph) {
         return Err("--digit-order-fill は ellipse・triangle・rect・mix（カンマで並べる）か repeat です（digit は使えません）".into());
     }
     Ok(k)
