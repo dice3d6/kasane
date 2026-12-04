@@ -61,7 +61,7 @@ kasane in.png out.svg --shape digit -a 1 -n 600 --digit-min 5 --digit-tilt 30 \
 - 同じ字に効く値は、キーごとに後の行が勝ちます
 - `--parts-script` は何回でも書け、書いた順に行をつなぎます。組み込みの名前（`pi-feynman`）・`none`（台本なし）・ファイルのパスの順に解きます（同じ名前のファイルは `./none`）
 - `--parts-script` を書かず、印のオプションが `auto` なら、src の既定の台本を読みます（今は円周率 → `pi-feynman` だけ）。印のオプションに範囲を書くと、それが台本の行の近道になります（1 つ目の範囲は色と時間の効果、2 つ目からは色だけ）。`off` で印なし。印のオプションの番号は小数の桁（ファインマン・ポイントは 762-767）、台本の `n=` は列の番号（763-768）です
-- 撃ち込む UI（`--parts-ui shot`）では使えません。`t=`・`cue=`・`speed`・`zoom`・`shake`・`flash`・`text`・`se` は使えません（先の版のために取ってあります）
+- `t=`・`cue=`・`speed`・`zoom`・`shake`・`flash`・`text`・`se` は使えません（先の版のために取ってあります）
 - 数字の列のファイル: `--digit-order-file 名前.txt --digit-order-file-as digits` で、0〜9 と空白だけのファイルを数字の列（`--digit-order` の数字の列と同じ。箱 UI のメーターも使える）として読みます。`scripts/digits.sh 名前 桁の数` は、`bc` で無理数の桁を求めて数字だけを書き出します（多めに求めて切る。頭の 0 は落とす）
 - `--digit-order-point auto|on|off`: メーター・流れる列で頭の字の後に小数点を書くか（`auto` は `--digit-order pi` のときだけ on）。`on` なら e も `2.718…` と流れます
 - `--layers`・`--morph`・`--effect`・縁の線や格子の作風（`stainedglass`・`pixelart`）とは一緒に使えません
@@ -161,7 +161,7 @@ kasane in.jpg out.svg --shape digit --digit-grid 64 --digit-order pi -a 1 -s 120
 - 字の大きさは列の数と評価の大きさ（`-s`）で決まります。いちばん細かい格子の字が `--digit-min` より小さいと誤りになり、足りる `-s` を出します
 - 並びの縛り（`--digit-order`）・埋める文（下）があれば、マスの順（上の行から、行の中は左から右へ）にその字を置き、色だけを合わせます
 - `-n`・`-k`・`--batch`・`--pow`・`--seed`・`--digit-tilt`・`--movie`・`--quiz`・`-e`・`--region`・`--holes` とは一緒に使えません。`--video` とは使えます（粒度で列を 2 で割っていき、格子が段ごとに 2 倍ずつ細かくなる）
-- 部品箱の動画（`--parts`）とも使えます。ストリーム UI（`--parts-ui stream`）・撃ち込む UI では、0/1 の列が流れ、マスの順（上の行から）に 1 字ずつはまって画面が印字のように埋まります。文を埋めると、流れる列が文のビットになります。箱 UI は面積で箱に分けます。マスは 6000 までなので列を指定します（例 `--style binary --digit-grid 48 --parts out.mp4 --parts-ui stream`。超えると、その絵で入るいちばん大きい列を出します）。透明のある絵では、透明なマスの字も部品として飛びます
+- 部品箱の動画（`--parts`）とも使えます。ストリーム UI（`--parts-ui stream`）では、0/1 の列が流れ、マスの順（上の行から）に 1 字ずつはまって画面が印字のように埋まります。文を埋めると、流れる列が文のビットになります。箱 UI は面積で箱に分けます。マスは 6000 までなので列を指定します（例 `--style binary --digit-grid 48 --parts out.mp4 --parts-ui stream`。超えると、その絵で入るいちばん大きい列を出します）。透明のある絵では、透明なマスの字も部品として飛びます
 
 ## 文字の格子・線の AA（`--digit-chars`・`--style aa`・`--digit-text`）
 
