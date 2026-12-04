@@ -931,3 +931,18 @@ fn missing_value_messages() {
         assert_eq!(args(&format!("a.png b.svg {k}")).unwrap_err(), e);
     }
 }
+
+/// 動画のコマを描く働き手の数のオプション（GDR-PERF-003）
+#[test]
+fn frame_options() {
+    assert_eq!(memory_size("--frame-memory", "512m"), Ok(512 << 20));
+    assert_eq!(memory_size("--frame-memory", "1G"), Ok(1 << 30));
+    assert_eq!(memory_size("--frame-memory", "1.5g"), Ok(3 << 29));
+    assert!(memory_size("--frame-memory", "100k").unwrap_err().contains("1m〜1t"));
+    assert!(memory_size("--frame-memory", "1x").unwrap_err().contains("512m・1g"));
+    let o = args("a.png b.svg --frame-threads 2 --frame-memory 64m").unwrap();
+    assert_eq!((o.frame_threads, o.frame_memory), (Some(2), 64 << 20));
+    let o = args("a.png b.svg -j 3").unwrap();
+    assert_eq!(frame_cfg(&o).threads, 3);
+    assert!(args("a.png b.svg --frame-threads 0").unwrap_err().contains("1〜1024"));
+}

@@ -8,6 +8,11 @@ pub(super) fn hides_last_text(o: &Opt) -> bool {
 }
 
 /// 絵を評価の大きさに縮める（面積平均。計算は `raster::shrink`。GDR-DEV-015）
+/// 動画のコマを描く働き手の数の指定（--frame-threads・--frame-memory。GDR-PERF-003）
+pub(super) fn frame_cfg(o: &Opt) -> movie::FrameCfg {
+    movie::FrameCfg { threads: o.frame_threads.unwrap_or(o.threads), memory: o.frame_memory }
+}
+
 pub(super) fn shrink(src: &bmp::Image, size: f64) -> Work {
     let (w, h, k, px, opaque) = raster::shrink(src, size);
     Work { ow: src.w, oh: src.h, w, h, k, px, opaque, orig: None, hi: None }
@@ -639,7 +644,7 @@ pub(super) fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Ins
                 c.t = st.to_video(c.t);
             }
         }
-        let scenes = parts::write(&inp, movie::open_with_audio(mp4, audio_fn(o, &q, &placed, w, h)))?.1;
+        let scenes = parts::write(&inp, &frame_cfg(o), movie::open_with_audio(mp4, audio_fn(o, &q, &placed, w, h)))?.1;
         if inp.extra > 0.0 {
             say!("完成形を {:.2} 秒延ばしました（ジングルを鳴り終わるまで・完成形の文字を読む時間まで。--parts-jingle-extend・--parts-finale-text-read）", inp.extra);
         }

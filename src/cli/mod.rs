@@ -49,6 +49,8 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --batch M      1 回に同時に探す数（既定は段階による。normal は 16。重ならないものだけ置く）
       --pow P        図形の大きさの移り方（大きいほど早く細かくなる。既定 12）
   -j, --threads N    スレッドの数（既定 CPU の数。結果は変わらず、速さだけが変わる）
+      --frame-threads N  動画のコマを描くスレッドの数（部品箱など。既定は -j。結果は変わらない）
+      --frame-memory 大きさ  動画のコマを描く作業用の記憶の上限（512m・1g など。既定 1g。超えないようにスレッドを減らす）
       --draft        -q draft の別名（速く粗く試す）
       --movie FILE   制作の過程を MP4 の動画（10 秒ほど）に書く（macOS・iOS だけ。1 枚で描くときだけ）
       --video FILE   入力の動画（.mp4・.mov・.m4v）の各コマを図形で描いた MP4。図形の粒度が時刻で変わる（粗い → 細かい など。
@@ -143,6 +145,9 @@ struct Opt {
     batch: Option<usize>,
     pow: f64,
     threads: usize,
+    /// 動画のコマを描くスレッドの数（--frame-threads。なければ -j）と、作業用の領域の上限（--frame-memory。バイト。GDR-PERF-003）
+    frame_threads: Option<usize>,
+    frame_memory: u64,
     /// 精度の段階（LEVELS の添字）と、指定した名前（--draft との食い違いの確かめ）
     quality: usize,
     quality_set: Option<&'static str>,

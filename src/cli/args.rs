@@ -91,7 +91,7 @@ pub(super) fn hand_name(a: &str) -> Option<&'static str> {
     ];
     const HAND: &[&str] = &[
         "--alpha", "--anim", "--answer", "--aspect", "--batch", "--camera", "--colors", "--draft", "--effect", "--effect-alpha", "--effect-amount", "--effect-at", "--effect-color",
-        "--effect-count", "--effect-dim", "--effect-len", "--effect-region", "--effect-slide", "--effect-sway", "--effect-type", "--effect-under", "--effect-wind", "--every", "--fill",
+        "--effect-count", "--effect-dim", "--effect-len", "--effect-region", "--effect-slide", "--effect-sway", "--effect-type", "--effect-under", "--effect-wind", "--every", "--fill", "--frame-memory", "--frame-threads",
         "--ground", "--grow", "--help", "--holes", "--layers", "--morph", "--movie", "--no-paper", "--no-parts-cues", "--palette", "--parts", "--parts-avalanche", "--parts-burst", "--parts-cues",
         "--parts-finale-cta", "--parts-finale-text", "--parts-hype", "--parts-jingle", "--parts-jingle-extend", "--parts-music", "--parts-music-loop", "--parts-pause", "--parts-quiz",
         "--parts-reverse", "--parts-script", "--parts-se", "--parts-texts", "--parts-ui", "--pow", "--preview", "--preview-mode", "--quality", "--quiz", "--quiz-color-len",
@@ -107,6 +107,29 @@ pub(super) fn num<T: std::str::FromStr>(k: &str, v: Option<String>) -> Result<T,
 }
 
 /// 値の要るオプションの値（無いときの文は `num` と同じ）
+/// 記憶の大きさ（`512m`・`1g`・`800k`。単位は 1024 倍ずつ。単位なしはバイト）。1 MB〜1 TB（GDR-PERF-003）
+pub(super) fn memory_size(k: &str, v: &str) -> Result<u64, String> {
+    let t = v.trim().to_ascii_lowercase();
+    let (num, unit) = match t.char_indices().find(|(_, c)| c.is_ascii_alphabetic()) {
+        Some((i, _)) => (&t[..i], &t[i..]),
+        None => (&t[..], ""),
+    };
+    let mul: u64 = match unit {
+        "" | "b" => 1,
+        "k" | "kb" => 1 << 10,
+        "m" | "mb" => 1 << 20,
+        "g" | "gb" => 1 << 30,
+        "t" | "tb" => 1 << 40,
+        _ => return Err(format!("{k} は 512m・1g のように書きます: {v}")),
+    };
+    let x: f64 = num.trim().parse().map_err(|_| format!("{k} は 512m・1g のように書きます: {v}"))?;
+    let b = x * mul as f64;
+    if !(b >= (1u64 << 20) as f64 && b <= (1u64 << 40) as f64) {
+        return Err(format!("{k} は 1m〜1t です: {v}"));
+    }
+    Ok(b as u64)
+}
+
 pub(super) fn text(k: &str, v: Option<String>) -> Result<String, String> {
     v.ok_or(format!("{k} に値がありません"))
 }
@@ -126,6 +149,8 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
         batch: None,
         pow: 12.0,
         threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
+        frame_threads: None,
+        frame_memory: 1 << 30,
         quality: NORMAL,
         quality_set: None,
         movie: None,
@@ -283,6 +308,14 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
                     return Err(format!("--threads は 1〜{LIMIT_THREADS} です"));
                 }
             }
+            "--frame-threads" => {
+                let n: usize = num(&a, it.next())?;
+                if !(1..=LIMIT_THREADS).contains(&n) {
+                    return Err(format!("--frame-threads は 1〜{LIMIT_THREADS} です"));
+                }
+                o.frame_threads = Some(n);
+            }
+            "--frame-memory" => o.frame_memory = memory_size(&a, &text(&a, it.next())?)?,
             "--draft" => set_quality(&mut o, "draft")?,
             "-q" | "--quality" => {
                 let v = it.next().ok_or("-q に値がありません（draft・low・normal・high・max）")?;

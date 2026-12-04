@@ -104,6 +104,8 @@ These are the main options. The options for videos, the parts box, effects, and 
 | `--pow P` | How shape size changes over time. Larger values get fine sooner | 12 |
 | `--seed N` | Random seed (same version, same environment, and same settings give the same result regardless of `-j`) | 0 |
 | `-j, --threads N` | Number of threads (up to 1024). The result does not change, only the speed | number of CPUs |
+| `--frame-threads N` | Number of threads that draw video frames (the parts-box video, etc.). The result does not change | same as `-j` |
+| `--frame-memory SIZE` | Upper limit of working memory for drawing video frames (`512m`, `1g`, ...; 1m to 1t). Fewer frame threads are used to stay under it (the result does not change) | `1g` |
 | `-q, --quality LEVEL` | Quality level (table below). The level's multiplier is applied to `-n` and to a layer's `n` | `normal` |
 | `--draft` | Alias for `-q draft` | — |
 | `--movie FILE.mp4` | Also write a video of the drawing process (see "Video" below) | none |

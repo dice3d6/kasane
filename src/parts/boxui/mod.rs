@@ -405,57 +405,90 @@ impl Default for MeterState {
     }
 }
 
-/// 部品箱の動画のコマを .mov に書く。区切りの時刻の表を返す
-pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Scene>), String> {
-    let pr = prepare(inp)?;
-    let (sw, sh, total) = (pr.sw, pr.sh, pr.total);
-    let mut mov = open(sw, sh, total).map_err(|e| format!("部品箱: {e}"))?;
-    let mut bytes = vec![0u8; sw * sh * 3];
-    let mut buf = vec![0.0; sw * sh * 3];
-    let mut cbytes = if pr.confetti.is_some() { vec![0u8; sw * sh * 3] } else { Vec::new() };
-    let mut ms = MeterState::default();
-    // 開始時の下地（GDR-FIT-025）: 背景は、はじける・写真へ移り始める時刻までに消える
-    let g_len = inp.ground.as_ref().map(|g| g.len((0..total).find(|&f| pr.time_of(inp, f).1 >= pr.p.t_sc).unwrap_or(total) as f64 / FPS));
-    let mut bg = Vec::new();
-    for f in 0..total {
-        let (fu, t) = pr.time_of(inp, f);
-        for q in buf.as_chunks_mut::<3>().0 {
-            q.copy_from_slice(&PAGE);
-        }
-        // 演出の経過は実際の時刻で数える（止めている間も進む。GDR-ANIM-028）
+/// 1 つの働き手の作業用の領域（コマを並列に描くとき、働き手ごとに 1 回だけ確保して使い回す。GDR-PERF-003）。
+/// どれも毎コマ頭で書き直し、前のコマの値は読まない（`bg` は下地があるとき `draw_picture` の頭で書き直す）
+struct Worker {
+    buf: Vec<f64>,
+    bytes: Vec<u8>,
+    bg: Vec<f64>,
+    cbytes: Vec<u8>,
+}
+
+impl Prep<'_> {
+    /// コマ f の時刻と値: 場面の時刻 t・実際の時刻 tr（演出の経過は実際の時刻で数える。止めている間も進む。GDR-ANIM-028）・
+    /// 下地の濃さ gk（GDR-FIT-025）・揺れ shk（GDR-ANIM-028）。先にメーターの状態を求めるときと本番で同じ値を使う
+    fn tick(&self, inp: &Input, f: usize, g_len: Option<f64>) -> (f64, f64, f64, (f64, f64)) {
+        let (fu, t) = self.time_of(inp, f);
         let tr = fu;
-        // 開始時の下地（GDR-FIT-025）: 今の地と下地の絵を背景の濃さで混ぜる濃さ
         let gk = match (&inp.ground, g_len) {
             (Some(g), Some(l)) => g.k(f as f64 / FPS, l),
             _ => 0.0,
         };
-        // 揺れ（GDR-ANIM-028）
-        let shk = pr.hy.map_or((0.0, 0.0), |h| shake_offset(h, &pr.grp, &pr.land_r, tr, pr.amp0));
-        pr.draw_picture(inp, t, tr, gk, shk, &mut buf, &mut bg);
-        pr.draw_boxes(inp, t, tr, &mut buf);
-        pr.draw_flying(inp, t, &mut buf);
-        pr.draw_meter(inp, t, tr, &mut ms, &mut buf);
-        pr.draw_overlays(inp, t, tr, shk, &mut buf);
-        for (o, v) in bytes.iter_mut().zip(&buf) {
+        let shk = self.hy.map_or((0.0, 0.0), |h| shake_offset(h, &self.grp, &self.land_r, tr, self.amp0));
+        (t, tr, gk, shk)
+    }
+
+    /// コマ f を描いて、働き手の `bytes` に RGB を作る（ms はそのコマの前のメーターの状態）
+    fn frame(&self, inp: &Input, f: usize, g_len: Option<f64>, ms: MeterState, w: &mut Worker) {
+        let (t, tr, gk, shk) = self.tick(inp, f, g_len);
+        for q in w.buf.as_chunks_mut::<3>().0 {
+            q.copy_from_slice(&PAGE);
+        }
+        let mut ms = ms;
+        self.draw_picture(inp, t, tr, gk, shk, &mut w.buf, &mut w.bg);
+        self.draw_boxes(inp, t, tr, &mut w.buf);
+        self.draw_flying(inp, t, &mut w.buf);
+        self.draw_meter(inp, t, tr, &mut ms, &mut w.buf);
+        self.draw_overlays(inp, t, tr, shk, &mut w.buf);
+        for (o, v) in w.bytes.iter_mut().zip(&w.buf) {
             *o = v.round().clamp(0.0, 255.0) as u8;
         }
         // 紙吹雪: 答えの始まりから。写しに描いて、出入りの濃さで混ぜる（エフェクトの confetti。GDR-ANIM-028）
-        if let (Some(fx), Some(h)) = (&pr.confetti, pr.hyp) {
-            let fe = tr - pr.ce;
+        if let (Some(fx), Some(h)) = (&self.confetti, self.hyp) {
+            let fe = tr - self.ce;
             if fe >= 0.0 && fe < h.confetti_time {
                 let out = |rest: f64| if h.confetti_fade > 0.0 { (rest / h.confetti_fade).clamp(0.0, 1.0) } else { 1.0 };
-                let ca = (fe / 0.1).clamp(0.0, 1.0) * out(h.confetti_time - fe).min(out(pr.v_end - tr));
+                let ca = (fe / 0.1).clamp(0.0, 1.0) * out(h.confetti_time - fe).min(out(self.v_end - tr));
                 if ca > 0.0 {
-                    cbytes.copy_from_slice(&bytes);
-                    fx.draw(&mut cbytes, fe);
-                    for (b, c) in bytes.iter_mut().zip(&cbytes) {
+                    w.cbytes.copy_from_slice(&w.bytes);
+                    fx.draw(&mut w.cbytes, fe);
+                    for (b, c) in w.bytes.iter_mut().zip(&w.cbytes) {
                         *b = (*b as f64 * (1.0 - ca) + *c as f64 * ca).round() as u8;
                     }
                 }
             }
         }
-        mov.push(&bytes).map_err(|e| format!("部品箱: {e}"))?;
     }
+}
+
+/// 部品箱の動画のコマを .mov に書く。区切りの時刻の表を返す。
+/// コマは働き手（`--frame-threads`・`--frame-memory` で数を抑える）で並列に描く。コマをまたぐ状態はメーターの数字の列（`MeterState`）だけで、先に全部のコマについて順に求める（GDR-PERF-003）。
+/// コマをまたぐ状態を足すときも、先に集める形にする
+pub fn write<S: Sink>(inp: &Input, fc: &crate::movie::FrameCfg, open: impl Open<S>) -> Result<(S::Out, Vec<Scene>), String> {
+    let pr = prepare(inp)?;
+    let (sw, sh, total) = (pr.sw, pr.sh, pr.total);
+    let mut mov = open(sw, sh, total).map_err(|e| format!("部品箱: {e}"))?;
+    // 開始時の下地（GDR-FIT-025）: 背景は、はじける・写真へ移り始める時刻までに消える
+    let g_len = inp.ground.as_ref().map(|g| g.len((0..total).find(|&f| pr.time_of(inp, f).1 >= pr.p.t_sc).unwrap_or(total) as f64 / FPS));
+    // 働き手の数（1 コマの領域: f64 の絵・u8 のコマ・下地の写し・紙吹雪の写し）
+    let px = (sw * sh * 3) as u64;
+    let per_frame = px * 9 + if inp.ground.is_some() { px * 8 } else { 0 } + if pr.confetti.is_some() { px } else { 0 };
+    let (nw, limited) = crate::movie::frame_workers(fc, per_frame, total);
+    if limited {
+        eprintln!("部品箱: --frame-memory {} MB に収めるため、コマを描くスレッドを {nw} 本にします（1 コマ {} MB）", fc.memory >> 20, per_frame >> 20);
+    }
+    let mut works: Vec<Worker> = (0..nw)
+        .map(|_| Worker { buf: vec![0.0; sw * sh * 3], bytes: vec![0u8; sw * sh * 3], bg: Vec::new(), cbytes: if pr.confetti.is_some() { vec![0u8; sw * sh * 3] } else { Vec::new() } })
+        .collect();
+    // コマ f の前のメーターの状態を、先に順に求める（描く先は働き手の 1 枚を借りる。本番の頭で全画素を塗り直す）
+    let mut states = Vec::with_capacity(total);
+    let mut ms = MeterState::default();
+    for f in 0..total {
+        states.push(ms);
+        let (t, tr, _, _) = pr.tick(inp, f, g_len);
+        pr.draw_meter(inp, t, tr, &mut ms, &mut works[0].buf);
+    }
+    crate::movie::push_frames(&mut mov, total, &mut works, |w, f| pr.frame(inp, f, g_len, states[f], w), |w| &w.bytes).map_err(|e| format!("部品箱: {e}"))?;
     let out = mov.finish().map_err(|e| format!("部品箱: {e}"))?;
     let mut table = if inp.reverse { scenes_rev(&pr.grp, pr.pause, inp.avalanche) } else { scenes(&pr.grp, pr.pause, inp.avalanche) };
     // 完成形を延ばした分は、区切りの表の最後の行だけに足す（GDR-IO-019）

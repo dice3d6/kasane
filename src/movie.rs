@@ -24,6 +24,42 @@ pub trait Sink {
     fn finish(self) -> std::io::Result<Self::Out>;
 }
 
+/// 動画のコマを描く働き手の数の指定（GDR-PERF-003）: スレッドの数（`--frame-threads`。既定は `-j`）と、作業用の領域の上限（`--frame-memory`。バイト）
+#[derive(Clone, Copy, Debug)]
+pub struct FrameCfg {
+    pub threads: usize,
+    pub memory: u64,
+}
+
+/// 働き手の数: スレッドの数・上限 ÷ 1 コマの領域・コマの数のいちばん小さいもの（少なくとも 1）。上限で抑えたかも返す
+pub fn frame_workers(c: &FrameCfg, per_frame: u64, total: usize) -> (usize, bool) {
+    let by_mem = (c.memory / per_frame.max(1)).max(1) as usize;
+    let n = c.threads.max(1).min(by_mem).min(total.max(1));
+    (n, by_mem < c.threads.max(1).min(total.max(1)))
+}
+
+/// コマを並列に描いて、コマの順に書く（GDR-PERF-003）。働き手は `works` の数（`-j` 個）で、働き手ごとの作業用の領域を使い回す。
+/// `draw(働き手, コマの番号)` が働き手の中にそのコマの RGB を作り、`bytes(働き手)` がそれを返す。1 回りで働き手の数だけ描き、働き手の順（= コマの順）に書く。
+/// コマをまたぐ状態は、呼ぶ側が先に全部のコマについて求めておく（描く順はコマの順でないため）
+pub fn push_frames<S: Sink, W: Send>(mov: &mut S, total: usize, works: &mut [W], draw: impl Fn(&mut W, usize) + Sync, bytes: impl Fn(&W) -> &[u8]) -> std::io::Result<()> {
+    assert!(!works.is_empty(), "働き手が 0 です");
+    let mut f = 0;
+    while f < total {
+        let k = works.len().min(total - f);
+        let draw = &draw;
+        std::thread::scope(|sc| {
+            for (i, w) in works[..k].iter_mut().enumerate() {
+                sc.spawn(move || draw(w, f + i));
+            }
+        });
+        for w in &works[..k] {
+            mov.push(bytes(w))?;
+        }
+        f += k;
+    }
+    Ok(())
+}
+
 impl<W: Write> Sink for MovWriter<W> {
     type Out = W;
     fn push(&mut self, rgb: &[u8]) -> std::io::Result<()> {
@@ -471,6 +507,34 @@ pub fn check_tool() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 働き手の数はスレッドの数・記憶の上限・コマの数のいちばん小さいもの。並列に描いてもコマの順に書く（GDR-PERF-003）
+    #[test]
+    fn frame_workers_and_order() {
+        let c = |t, m| FrameCfg { threads: t, memory: m };
+        assert_eq!(frame_workers(&c(8, 1 << 30), 25 << 20, 100), (8, false));
+        assert_eq!(frame_workers(&c(8, 100 << 20), 25 << 20, 100), (4, true));
+        assert_eq!(frame_workers(&c(8, 1 << 20), 25 << 20, 100), (1, true));
+        assert_eq!(frame_workers(&c(8, 1 << 30), 25 << 20, 3), (3, false));
+        assert_eq!(frame_workers(&c(0, 1 << 30), 25 << 20, 0), (1, false));
+        struct V(Vec<u8>);
+        impl Sink for V {
+            type Out = Vec<u8>;
+            fn push(&mut self, rgb: &[u8]) -> std::io::Result<()> {
+                self.0.extend_from_slice(rgb);
+                Ok(())
+            }
+            fn finish(self) -> std::io::Result<Vec<u8>> {
+                Ok(self.0)
+            }
+        }
+        for k in 1..5 {
+            let mut v = V(Vec::new());
+            let mut works = vec![0u8; k];
+            push_frames(&mut v, 7, &mut works, |w, f| *w = f as u8, std::slice::from_ref).unwrap();
+            assert_eq!(v.0, (0..7).collect::<Vec<u8>>(), "働き手 {k}");
+        }
+    }
 
     #[test]
     fn thresholds_start_slow() {
