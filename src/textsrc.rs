@@ -1,6 +1,6 @@
 //! 文の源（GDR-DEV-006）: 字の列をどこから得るか。ファイルの読み方（text・lossy・bytes・hex。GDR-FIT-021）・
 //! Windows-1252・行の中の時刻（GDR-FIT-020）・組み込みの顔文字の一覧（GDR-FIT-022）。字の列を返すだけで、
-//! 何番目に置くか（並び）・束ねは知らない。知らせの文は組み立て（`src/cli.rs`）が出す。
+//! 何番目に置くか（並び）・束ねは知らない。知らせの文は組み立て（`src/cli/digits.rs`）が出す。
 
 use crate::glyph::is_text_char;
 use std::fmt::Write;

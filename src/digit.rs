@@ -1,5 +1,5 @@
 //! 数字の図形の束ね（GDR-DEV-006）: 字形の表（`src/glyph.rs`）と並びと置いてよい数字を 1 つに束ね、
-//! 数字の図形のオプションの表（`--digit-*`。GDR-FIT-016）を持つ。引数 `Opt` と知らせの文は知らない（組み立ては `src/cli.rs`）。
+//! 数字の図形のオプションの表（`--digit-*`。GDR-FIT-016）を持つ。引数 `Opt` と知らせの文は知らない（組み立ては `src/cli/digits.rs`）。
 
 use crate::glyph::Glyphs;
 use crate::order::Order;
