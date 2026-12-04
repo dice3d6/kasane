@@ -1,5 +1,7 @@
 # kasane（重ね）
 
+日本語 | [English](README.en.md)
+
 **macOS・iOS 向けのツールです。** コマンドとして macOS で、ライブラリとして iOS・macOS のアプリから使えます。
 
 見本（1 枚の絵から描いた SVG・作風・動画と、そのコマンド）は [examples/index.html](examples/index.html) にあります。
