@@ -40,20 +40,21 @@ pub fn frame_workers(c: &FrameCfg, per_frame: u64, total: usize) -> (usize, bool
 
 /// コマを並列に描いて、コマの順に書く（GDR-PERF-003）。働き手は `works` の数（`-j` 個）で、働き手ごとの作業用の領域を使い回す。
 /// `draw(働き手, コマの番号)` が働き手の中にそのコマの RGB を作り、`bytes(働き手)` がそれを返す。1 回りで働き手の数だけ描き、働き手の順（= コマの順）に書く。
-/// コマをまたぐ状態は、呼ぶ側が先に全部のコマについて求めておく（描く順はコマの順でないため）
-pub fn push_frames<S: Sink, W: Send>(mov: &mut S, total: usize, works: &mut [W], draw: impl Fn(&mut W, usize) + Sync, bytes: impl Fn(&W) -> &[u8]) -> std::io::Result<()> {
+/// コマをまたぐ状態は、呼ぶ側が先に全部のコマについて求めておく（描く順はコマの順でないため）。
+/// 働き手 i が描くのは i・i + 働き手の数・… の順（増える一方）なので、前のコマの絵に描き足していく形（育つ絵）は働き手ごとに持てる
+pub fn push_frames<S: Sink, W: Send>(mov: &mut S, total: usize, works: &mut [W], draw: impl Fn(&mut W, usize) -> Result<(), String> + Sync, bytes: impl Fn(&W) -> &[u8]) -> Result<(), String> {
     assert!(!works.is_empty(), "働き手が 0 です");
     let mut f = 0;
     while f < total {
         let k = works.len().min(total - f);
         let draw = &draw;
-        std::thread::scope(|sc| {
-            for (i, w) in works[..k].iter_mut().enumerate() {
-                sc.spawn(move || draw(w, f + i));
-            }
+        let res: Vec<Result<(), String>> = std::thread::scope(|sc| {
+            let hs: Vec<_> = works[..k].iter_mut().enumerate().map(|(i, w)| sc.spawn(move || draw(w, f + i))).collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
         });
+        res.into_iter().collect::<Result<Vec<()>, String>>()?;
         for w in &works[..k] {
-            mov.push(bytes(w))?;
+            mov.push(bytes(w)).map_err(|e| e.to_string())?;
         }
         f += k;
     }
@@ -531,7 +532,11 @@ mod tests {
         for k in 1..5 {
             let mut v = V(Vec::new());
             let mut works = vec![0u8; k];
-            push_frames(&mut v, 7, &mut works, |w, f| *w = f as u8, std::slice::from_ref).unwrap();
+            push_frames(&mut v, 7, &mut works, |w, f| {
+                *w = f as u8;
+                Ok(())
+            }, std::slice::from_ref)
+            .unwrap();
             assert_eq!(v.0, (0..7).collect::<Vec<u8>>(), "働き手 {k}");
         }
     }

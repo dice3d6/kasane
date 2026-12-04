@@ -70,15 +70,20 @@ pub fn transforms(layers: &[LayerImg], moves: &[(Move, f64)], t: f64) -> Vec<Xf>
     out
 }
 
-/// 動きの動画のコマを .mov に書く（カメラは止める）
-pub fn write<S: Sink>(layers: &[LayerImg], moves: &[(Move, f64)], w: usize, h: usize, scr: &Screen, open: impl Open<S>) -> std::io::Result<S::Out> {
+/// 動きの動画のコマを .mov に書く（カメラは止める）。コマは働き手で並列に描く（どのコマも前のコマを読まない。GDR-PERF-003）
+pub fn write<S: Sink>(layers: &[LayerImg], moves: &[(Move, f64)], w: usize, h: usize, scr: &Screen, fc: &crate::movie::FrameCfg, open: impl Open<S>) -> std::io::Result<S::Out> {
     let mut mov = open(scr.fw, scr.fh, FRAMES)?;
     let zero = vec![0.0; layers.len()];
     let one = vec![1.0; layers.len()];
-    for f in 0..FRAMES {
+    let per_frame = (w * h * 4 * 8 + scr.fw * scr.fh * 3) as u64;
+    let (nw, _) = crate::movie::frame_workers(fc, per_frame, FRAMES);
+    let mut works: Vec<Vec<u8>> = vec![Vec::new(); nw];
+    crate::movie::push_frames(&mut mov, FRAMES, &mut works, |b, f| {
         let xf = transforms(layers, moves, f as f64 / FPS);
-        mov.push(&scr.render(&camera::compose_xf(layers, w, h, &zero, &one, &xf)))?;
-    }
+        *b = scr.render(&camera::compose_xf(layers, w, h, &zero, &one, &xf));
+        Ok(())
+    }, |b| b)
+    .map_err(std::io::Error::other)?;
     mov.finish()
 }
 
@@ -122,7 +127,11 @@ mod tests {
     fn writes_all_frames() {
         let ls = imgs();
         let scr = Screen::new(40, 30, None);
-        let out = write(&ls, &[(Move::None, 0.0), (Move::Nod, 6.0), (Move::Blink, 6.0)], 40, 30, &scr, crate::movie::mem).unwrap();
+        let mv = [(Move::None, 0.0), (Move::Nod, 6.0), (Move::Blink, 6.0)];
+        let fc = |t| crate::movie::FrameCfg { threads: t, memory: 1 << 30 };
+        let out = write(&ls, &mv, 40, 30, &scr, &fc(3), crate::movie::mem).unwrap();
+        // 並列に描いても 1 本と同じ（GDR-PERF-003）
+        assert_eq!(out, write(&ls, &mv, 40, 30, &scr, &fc(1), crate::movie::mem).unwrap());
         let mdat = u32::from_be_bytes(out[20..24].try_into().unwrap()) as usize;
         assert_eq!(mdat, 8 + FRAMES * scr.fw * scr.fh * 3);
     }

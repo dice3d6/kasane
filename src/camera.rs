@@ -159,17 +159,27 @@ fn read4(ly: &LayerImg, w: usize, h: usize, u: f64, v: f64) -> ([f64; 3], f64) {
     (c, wt)
 }
 
-/// カメラの動画のコマを .mov に書く
-pub fn write<S: Sink>(layers: &[LayerImg], w: usize, h: usize, scr: &Screen, open: impl Open<S>) -> std::io::Result<S::Out> {
+/// カメラのコマ f（どのコマも前のコマを読まない）
+fn camera_frame(layers: &[LayerImg], w: usize, h: usize, scr: &Screen, f: usize) -> Vec<u8> {
+    let (s1, scale) = motion(f);
+    let shifts: Vec<f64> = layers.iter().map(|l| l.depth * s1 * w as f64).collect();
+    let scales = vec![scale; layers.len()];
+    scr.render(&compose(layers, w, h, &shifts, &scales))
+}
+
+/// カメラの動画のコマを .mov に書く。コマは働き手で並列に描く（GDR-PERF-003）
+pub fn write<S: Sink>(layers: &[LayerImg], w: usize, h: usize, scr: &Screen, fc: &crate::movie::FrameCfg, open: impl Open<S>) -> std::io::Result<S::Out> {
     let mut mov = open(scr.fw, scr.fh, FRAMES + HOLD)?;
-    let mut last = Vec::new();
-    for f in 0..FRAMES {
-        let (s1, scale) = motion(f);
-        let shifts: Vec<f64> = layers.iter().map(|l| l.depth * s1 * w as f64).collect();
-        let scales = vec![scale; layers.len()];
-        last = scr.render(&compose(layers, w, h, &shifts, &scales));
-        mov.push(&last)?;
-    }
+    // 1 コマの領域: 重ねた絵（f64）とその重み・画面の RGB
+    let per_frame = (w * h * 4 * 8 + scr.fw * scr.fh * 3) as u64;
+    let (nw, _) = crate::movie::frame_workers(fc, per_frame, FRAMES);
+    let mut works: Vec<Vec<u8>> = vec![Vec::new(); nw];
+    crate::movie::push_frames(&mut mov, FRAMES, &mut works, |b, f| {
+        *b = camera_frame(layers, w, h, scr, f);
+        Ok(())
+    }, |b| b)
+    .map_err(std::io::Error::other)?;
+    let last = camera_frame(layers, w, h, scr, FRAMES - 1);
     for _ in 0..HOLD {
         mov.push(&last)?;
     }
@@ -255,7 +265,10 @@ mod tests {
     fn writes_all_frames() {
         let (ls, _, _, _) = layers();
         let scr = Screen::new(40, 30, Some((1, 1)));
-        let out = write(&ls, 40, 30, &scr, crate::movie::mem).unwrap();
+        let fc = |t| crate::movie::FrameCfg { threads: t, memory: 1 << 30 };
+        let out = write(&ls, 40, 30, &scr, &fc(3), crate::movie::mem).unwrap();
+        // 並列に描いても 1 本と同じ（GDR-PERF-003）
+        assert_eq!(out, write(&ls, 40, 30, &scr, &fc(1), crate::movie::mem).unwrap());
         let mdat = u32::from_be_bytes(out[20..24].try_into().unwrap()) as usize;
         assert_eq!(mdat, 8 + (FRAMES + HOLD) * scr.fw * scr.fh * 3);
     }

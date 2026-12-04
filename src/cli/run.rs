@@ -275,7 +275,7 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
                 camera::prepare(c, m, work.w, work.h, l.depth)
             })
             .collect();
-        camera::write(&imgs, work.w, work.h, &scr, movie::open(mp4)).map_err(|e| format!("カメラ: {e}"))?;
+        camera::write(&imgs, work.w, work.h, &scr, &frame_cfg(o), movie::open(mp4)).map_err(|e| format!("カメラ: {e}"))?;
         say!("→ {mp4}（カメラの動画）");
     }
     if let Some(mp4) = &o.anim {
@@ -292,7 +292,7 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
             })
             .collect();
         let moves: Vec<(anim::Move, f64)> = drawn.iter().map(|(l, _)| (l.mv, l.angle)).collect();
-        anim::write(&imgs, &moves, work.w, work.h, &scr, movie::open(mp4)).map_err(|e| format!("動き: {e}"))?;
+        anim::write(&imgs, &moves, work.w, work.h, &scr, &frame_cfg(o), movie::open(mp4)).map_err(|e| format!("動き: {e}"))?;
         say!("→ {mp4}（動きの動画）");
     }
     if let Some(p) = &o.preview && o.scroll {

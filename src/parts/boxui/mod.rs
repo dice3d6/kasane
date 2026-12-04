@@ -488,7 +488,10 @@ pub fn write<S: Sink>(inp: &Input, fc: &crate::movie::FrameCfg, open: impl Open<
         let (t, tr, _, _) = pr.tick(inp, f, g_len);
         pr.draw_meter(inp, t, tr, &mut ms, &mut works[0].buf);
     }
-    crate::movie::push_frames(&mut mov, total, &mut works, |w, f| pr.frame(inp, f, g_len, states[f], w), |w| &w.bytes).map_err(|e| format!("部品箱: {e}"))?;
+    crate::movie::push_frames(&mut mov, total, &mut works, |w, f| {
+        pr.frame(inp, f, g_len, states[f], w);
+        Ok(())
+    }, |w| &w.bytes).map_err(|e| format!("部品箱: {e}"))?;
     let out = mov.finish().map_err(|e| format!("部品箱: {e}"))?;
     let mut table = if inp.reverse { scenes_rev(&pr.grp, pr.pause, inp.avalanche) } else { scenes(&pr.grp, pr.pause, inp.avalanche) };
     // 完成形を延ばした分は、区切りの表の最後の行だけに足す（GDR-IO-019）
