@@ -490,6 +490,12 @@ This section is a summary of the license conditions. The exact conditions are th
 
 There is no requirement to state that you used kasane. You need to include something only when you distribute kasane itself (all or part of the source, or binaries) to others.
 
+It is not a license obligation, but when you publish what you make, it would make me happy if you mentioned in the description or credits that it was made with kasane. For example (any wording is fine):
+
+```text
+Made with kasane https://github.com/dice3d6/kasane
+```
+
 | Use | Requirement |
 |---|---|
 | Running kasane on your own machine | None |
