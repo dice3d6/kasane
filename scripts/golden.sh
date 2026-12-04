@@ -1,5 +1,5 @@
 #!/bin/bash
-# 前後比べの道具（GDR-DEV-006）: 振る舞いを変えない整理の前後で、同じ入力に同じ出力を返すかを比べる。正解のファイルは持たない。
+# 前後比べの道具（GDR-DEV-006・007）: 振る舞いを変えない整理の前後で、同じ入力に同じ出力を返すかを比べる。正解のファイルは持たない。
 # 字形は OS のフォントから取るので、基準は機器に依る。基準はコミットせず、整理の前のコミットで save、段ごとに check する。macOS 専用の開発の道具
 # 使い方: scripts/golden.sh save|check [基準の置き場所（既定 tmp/golden）]
 # 比べるもの: SVG・知らせの文（経過の秒と出力の場所を消す）・--digit-text のテキスト・部品箱の区切りの表・動画（KASANE_RAW_MOV=1 の .raw.mov）・誤りの文
@@ -104,6 +104,14 @@ case_ ground_box "$img" a.svg "${gs[@]}" --ground-fade 2 --ground-fade-curve lin
 case_ ground_keep_svg "$img" a.svg "${c[@]}" -n 40 --ground "$img" --ground-fit contain
 case_ ground_keep_stream "$img" a.svg "${gs[@]}" --parts-ui stream --parts-stream-build 2 --parts-stream-hold 0 --parts-stream-fade 0 --parts-stream-end 0 --ground-fade 0 --ground-margin-fade 0.3
 case_ ground_keep_box "$img" a.svg "${gs[@]}" --ground-fade 0
+# 字の図形でない所（GDR-DEV-007 の段 0）: エフェクト・クイズ・パレットを使う作風・動画を図形で描く・層の設定
+lay=$work/layers.txt
+printf 'bg n=150 depth=0.2\nfg n=80 depth=1 shape=rect\n' > "$lay"
+case_ other_effect "$img" a.svg -q low -n 100 -s 200 --effect e.mp4 --effect-type snow --effect-len 10
+case_ other_quiz "$img" a.svg -n 100 -s 200 --quiz q.mp4
+case_ other_poster "$img" a.svg --style poster -n 200 -s 200
+case_ other_video "$mov" a.svg --video v.mp4 -n 200 -s 160 --video-len 1 --video-size 240
+case_ other_layers "$img" a.svg --layers "$lay" --preview p.html -s 200
 # 読み戻し
 "$k" "$img" "$work/m.svg" --style binary --digit-grid 24 --digit-message かさね > /dev/null 2>&1
 echo "read_back $("$k" --digit-read "$work/m.svg" 2>&1 | shasum -a 256 | cut -d' ' -f1)" >> "$sums"
