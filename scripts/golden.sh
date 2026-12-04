@@ -1,5 +1,5 @@
 #!/bin/bash
-# 前後比べの道具（GDR-DEV-006・007・011・013・015）: 振る舞いを変えない整理の前後で、同じ入力に同じ出力を返すかを比べる。正解のファイルは持たない。
+# 前後比べの道具（GDR-DEV-006・007・011・013・015・GDR-PERF-003）: 振る舞いを変えない整理の前後で、同じ入力に同じ出力を返すかを比べる。正解のファイルは持たない。
 # 字形は OS のフォントから取るので、基準は機器に依る。基準はコミットせず、整理の前のコミットで save、段ごとに check する。macOS 専用の開発の道具
 # 使い方: scripts/golden.sh save|check [基準の置き場所（既定 tmp/golden）]。組を足したら既定の場所に save し直す（違うときは基準と今の行数と、基準に無い組の数を出す）
 # 比べるもの: SVG・知らせの文（経過の秒と出力の場所を消す）・--digit-text のテキスト・部品箱の区切りの表・動画（KASANE_RAW_MOV=1 の .raw.mov）・誤りの文
@@ -120,6 +120,19 @@ case_ box_texts "$img" a.svg "${bx[@]}" --parts-texts quiz --parts-hype --title 
 case_ box_tall "$img" a.svg "${bx[@]}" --aspect 9:16 --parts-avalanche
 # 全画面の完成形のぼかした地（box_blur）と元の解像度の写真（GDR-DEV-015 の段 0）
 case_ box_quiz "$img" a.svg "${bx[@]}" --parts-quiz
+# コマを並列に描く（GDR-PERF-003 の段 0）: -j を変えても同じ出力か。数字の列のメーター・印・止め・流し／下地と紙吹雪／ほかの UI・カメラ・アニメ
+case_ par_mark_j1 "$img" a.svg "${c[@]}" "${b[@]}" --parts-hype-meter-digits-mark 20-25 --parts-hype-meter-digits-mark-step 0.1 --parts-hype-meter-digits-mark-hold 0.5 --parts-hype-meter-digits-mark-scroll 0.05 --parts-hype-meter-digits-mark-color 00ff00 -j 1
+case_ par_mark_j3 "$img" a.svg "${c[@]}" "${b[@]}" --parts-hype-meter-digits-mark 20-25 --parts-hype-meter-digits-mark-step 0.1 --parts-hype-meter-digits-mark-hold 0.5 --parts-hype-meter-digits-mark-scroll 0.05 --parts-hype-meter-digits-mark-color 00ff00 -j 3
+case_ par_ground_j3 "$img" a.svg "${gs[@]}" --ground-fade 2 --ground-fade-curve linear --parts-hype -j 3
+case_ par_stream_j3 "$img" a.svg "${gs[@]}" --parts-ui stream --parts-stream-build 2 --parts-stream-hold 0 --parts-stream-fade 0 --parts-stream-end 0 --ground-fade 1 --ground-fade-start 0.5 -j 3
+case_ par_shot_j3 "$img" a.svg "${gs[@]}" --parts-ui shot --ground-fade 1 --ground-ui-in 0.5 -j 3
+eye=$work/eye.txt
+echo '300 300 600 300 600 600 300 600' > "$eye"
+lay2=$work/layers2.txt
+# region は層の設定のファイルからの相対で書く（層の SVG に設定の行が入るので、作業の場所の絶対パスを書かない）
+printf 'bg n=150 depth=0.2\nhead n=80 region=eye.txt move=nod\n' > "$lay2"
+case_ par_camera_j3 "$img" a.svg --layers "$lay" --camera c.mp4 -s 200 -j 3
+case_ par_anim_j3 "$img" a.svg --layers "$lay2" --anim an.mp4 -s 200 -j 3
 # 野火と黒い穴（GDR-DEV-013 の段 0）: 既定・紙と虹のパレット・2 段と重ねと最後の燃え方／golden と spiral の軌跡・2 枚の絵とまっすぐの道と筋
 fx=(-q draft -n 100 -s 200 --effect e.mp4)
 case_ fire_build "$img" a.svg "${fx[@]}" --effect-type wildfire --effect-len 10
