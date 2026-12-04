@@ -9,6 +9,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 base=${2:-$root/tmp/golden}
 k=$root/target/release/kasane
 img=$root/examples/in_00.jpg
+# 動画を入力にする組の入力（見本のページには載せていない。前後比べのために残す）
 mov=$root/examples/in_00/effect_aurora.mp4
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 out=$work/out; mkdir -p "$out"

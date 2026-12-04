@@ -188,32 +188,6 @@ kasane in_00.jpg in_00/effect.svg -q low \
         <p class="meta">15 秒のループ・画面全体に風上から花びらが吹き込む（降る族。絵に桜がなくても使える）</p></div>
     </div>
     <div class="card wide">
-      <video src="in_00/effect_aurora.mp4" controls muted playsinline preload="metadata" loop></video>
-      <div class="body"><h3>エフェクト・オーロラ（<code>--effect-type aurora</code>）</h3>
-        <pre>kasane in_00.jpg in_00/effect.svg -q low \
-  --effect in_00/effect_aurora.mp4 --effect-type aurora --effect-dim 0.6</pre>
-        <p class="meta">15 秒のループ・絵の上半分に光の幕が揺らめく</p></div>
-    </div>
-    <div class="card wide">
-      <video src="in_00/effect_tornado.mp4" controls muted playsinline preload="metadata" loop></video>
-      <div class="body"><h3>エフェクト・竜巻（<code>--effect-type tornado</code>）</h3>
-        <pre>kasane in_00.jpg in_00/effect.svg -q low \
-  --effect in_00/effect_tornado.mp4 --effect-type tornado</pre>
-        <p class="meta">15 秒のループ・渦を回し、小さな図形を巻き上げる</p></div>
-    </div>
-    <div class="card wide">
-      <video src="in_00/effect_tornado-away-build.mp4" controls muted playsinline preload="metadata"></video>
-      <div class="body"><h3>エフェクト・竜巻で崩れる／組み上げる（<code>--effect-type tornado-away</code>・<code>tornado-build</code>）</h3>
-        <pre># 竜巻で崩れる（左）
-kasane in_00.jpg in_00/effect.svg -q low \
-  --effect in_00/effect_tornado-away.mp4 --effect-type tornado-away --effect-at 300,700
-
-# 竜巻が組み上げる（右）
-kasane in_00.jpg in_00/effect.svg -q low \
-  --effect in_00/effect_tornado-build.mp4 --effect-type tornado-build --effect-at 300,700</pre>
-        <p class="meta">15 秒（一度きり）・左は、写真 → 描いた絵 → 左下に竜巻が立ち、近い細かい図形から剥がれて吸い込まれる → キャンバス。右はその逆再生で、竜巻が図形を吐き出して絵を組み上げ、最後に写真になる。<code>--effect-at</code> で竜巻の足元を選ぶ（見本の動画は 2 本を 640 幅に縮めて並べている）</p></div>
-    </div>
-    <div class="card wide">
       <video src="in_00/effect_sway.mp4" controls muted playsinline preload="metadata" loop></video>
       <div class="body"><h3>エフェクト・そよぐ（<code>--effect-type sway</code>）</h3>
         <pre>kasane in_00.jpg in_00/effect.svg \
