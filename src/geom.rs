@@ -1,5 +1,5 @@
 //! 図形の種類と形（GDR-FIT-006）。楕円・三角形（3 つの頂点）・長方形（楕円と同じ 5 つの数）。
-//! 覆われた割合は fit.rs（GDR-FIT-005）。
+//! 覆われた割合は fit/cover.rs（GDR-FIT-005）。
 
 /// 楕円（長方形も同じ数で持つ。rx・ry は半分の幅と高さ）
 #[derive(Clone, Copy, Debug, PartialEq)]
