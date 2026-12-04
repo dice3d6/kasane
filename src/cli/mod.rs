@@ -90,7 +90,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
                     lightning 雷・sparkle 光の粒・stars 星空・moon 月・sun 太陽・butterflies 蝶 ／ 揺らす: mirage 蜃気楼・ripple 波紋 ／
                     崩す（一度きり）: tornado-away 竜巻で崩れる・tornado-build 竜巻が組み上げる・sand 砂になって描いた絵へ・sand-away 砂になって消える・
                     wildfire 野火で描いた絵へ・wildfire-away 野火で燃え尽きる（値は --effect-fire-*。使い方の終わり）・
-                    blackhole-away 黒い穴に吸い込まれる・blackhole-build 黒い穴から組み上がる・blackhole-move 黒い穴が動いて組み上げ直す（値は --effect-hole-*。使い方の終わり））
+                    blackhole-away 黒い穴に吸い込まれる・blackhole-build 黒い穴から組み上がる（値は --effect-hole-*。使い方の終わり））
       --effect-under FILE  野火で下に現れる絵（描いた絵・焼け野原の代わり。写真の縦横比に真ん中で切り抜く。--effect-alpha とは使えない）。
                     何回でも書け、書いた順に 写真 → 1 枚目 → 2 枚目 … と燃え継ぐ（8 枚まで。最後の絵は残す。燃やすなら --effect-fire-last burn）。
                     段ごとの火の付く所は --effect-at を段の数だけ（書かなければ 下の真ん中 → 左下 → 右下 を回す）
@@ -110,8 +110,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
                     （既定 tol=48・amp=1・speed=1・near=0.022。region はその組だけの範囲で --region と同じ形（いくつでも。region= の繰り返しでもよい。どれかの中なら選ぶ）。
                     --effect-region は全部の組の範囲。--effect-color 色 だけでも 1 組になる）
       --effect-at X,Y  竜巻の足元・砂の崩れの始まり・野火の火の付く所・黒い穴の中心（元の絵の座標。tornado・tornado-away・tornado-build・sand・sand-away・wildfire・wildfire-away・
-                    blackhole-away・blackhole-build・blackhole-move。既定は種類ごと。竜巻は下の端の真ん中・砂と黒い穴は真ん中・野火は横 0.5・縦 0.9。
-                    blackhole-move は 2 回まで: 吸い込む穴・組み上げる穴（既定は横 30% と、それを左右に返した所）
+                    blackhole-away・blackhole-build。既定は種類ごと。竜巻は下の端の真ん中・砂と黒い穴は真ん中・野火は横 0.5・縦 0.9。
       --shape 種類   図形の種類（ellipse・triangle・rect をカンマで並べる。mix は 3 種。digit は数字の形で単独。既定 ellipse）
       --colors N     絵から N 色（2〜64）を選び、図形の色をその中から選ぶ
       --palette 色   図形の色を指定の色から選ぶ（rrggbb をカンマで並べる。# は付けなくてよい）
@@ -348,7 +347,7 @@ fn usage() -> String {
     let fi = opts::Set::new(finale::PREFIX, finale::SPECS).usage();
     let ji = opts::Set::new(audio::JINGLE_PREFIX, audio::JINGLE_SPECS).usage();
     let fire = effect::fire::defaults().usage();
-    let hole = effect::hole::defaults().usage();
+    let hole = effect::hole::defaults().usage_without(effect::hole::MOVE_KEYS);
     let video = effect::video::defaults().usage();
     let grain = grain::defaults().usage();
     let digit = digit::defaults().usage();

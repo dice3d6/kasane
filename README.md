@@ -298,7 +298,7 @@ kasane in.png out.svg -q low --effect fire.mp4 --effect-type wildfire --effect-a
 | 降る | `snow` 雪・`rain` 雨・`confetti` 紙吹雪・`sakura-storm` 桜吹雪・`bubbles` シャボン玉 | 画面全体に新しく作る粒 | 使わない（付けると誤り） | 紙吹雪の紙の色だけ |
 | 光る | `fireflies` 蛍・`aurora` オーロラ・`rainbow` 虹・`meteor` 流れ星・`meteor-shower` 流星群・`lightning` 雷・`sparkle` 光の粒・`stars` 星空・`moon` 月・`sun` 太陽・`butterflies` 蝶 | 範囲の中に新しく作る光（蝶・虹は半透明） | 出る所（既定は種類ごと。空のものは絵の上半分） | 光の色（使う種類だけ） |
 | 揺らす | `mirage` 蜃気楼（陽炎）・`ripple` 波紋・`sway` そよぐ | 写真そのものをずらす（`sway` は描いた図形を動かす） | 揺らす所（既定は絵の下 1/3・下半分。`sway` はそよがせる図形を選ぶ範囲） | 使わない（付けると誤り。`sway` はそよがせる色） |
-| 崩す（一度きり） | `tornado-away` 竜巻で崩れる・`tornado-build` 竜巻が組み上げる・`sand` 砂になって描いた絵へ・`sand-away` 砂になって消える・`wildfire` 野火で描いた絵へ・`wildfire-away` 野火で燃え尽きる・`blackhole-away` 黒い穴に吸い込まれる・`blackhole-build` 黒い穴から組み上がる・`blackhole-move` 黒い穴が動いて組み上げ直す | 描いた図形の全部（竜巻・黒い穴）・写真と描いた絵（砂・野火） | 使わない（付けると誤り） | 竜巻・黒い穴は使わない（付けると誤り）・砂は縁の光の色（`sand`）か現れる地の色（`sand-away`）・野火は炎の色 |
+| 崩す（一度きり） | `tornado-away` 竜巻で崩れる・`tornado-build` 竜巻が組み上げる・`sand` 砂になって描いた絵へ・`sand-away` 砂になって消える・`wildfire` 野火で描いた絵へ・`wildfire-away` 野火で燃え尽きる・`blackhole-away` 黒い穴に吸い込まれる・`blackhole-build` 黒い穴から組み上がる | 描いた図形の全部（竜巻・黒い穴）・写真と描いた絵（砂・野火） | 使わない（付けると誤り） | 竜巻・黒い穴は使わない（付けると誤り）・砂は縁の光の色（`sand`）か現れる地の色（`sand-away`）・野火は炎の色 |
 
 詳しい説明とオプションの一覧は [docs/effects.md](docs/effects.md) にあります。
 

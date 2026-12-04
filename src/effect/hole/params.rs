@@ -57,6 +57,9 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "trail-shadow", ty: Ty::Num(0.0, 1.0, 0.7), help: "溝の影の濃さ（右下に 1 画素。0 でなし）" },
 ];
 
+/// blackhole-move だけの値の名前（使い方から隠す。読み方は変えない。ユーザーの依頼。2026-12-04）
+pub const MOVE_KEYS: &[&str] = &["move", "move-spin", "flow", "lag", "path", "snake-amp", "snake-waves", "streak", "streak-width", "streak-life", "streak-color", "to", "to-shape", "to-n", "suck"];
+
 /// 軌跡の値の名前（trail が none のまま付けたら誤り）
 pub(super) const TRAIL_KEYS: [&str; 12] = ["trail-size", "trail-squares", "trail-in", "trail-rotate", "trail-flip", "trail-angle", "trail-color", "trail-width", "trail-alpha", "trail-grid", "trail-shadow", "trail"];
 

@@ -126,8 +126,11 @@ pub fn info(name: &str) -> Option<&'static Info> {
 
 /// 種類の名前の一覧（使い方・誤りの文に使う）
 pub fn names() -> String {
-    INFOS.iter().map(|i| i.name).collect::<Vec<_>>().join("・")
+    INFOS.iter().map(|i| i.name).filter(|n| !HIDDEN.contains(n)).collect::<Vec<_>>().join("・")
 }
+
+/// 使い方・種類の一覧から隠す種類（コードと動きは残す。ユーザーの依頼。2026-12-04）
+pub const HIDDEN: &[&str] = &["blackhole-move"];
 
 /// 共通の指定
 #[derive(Clone, Debug, PartialEq)]

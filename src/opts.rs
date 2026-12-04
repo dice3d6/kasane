@@ -265,9 +265,19 @@ impl Set {
     }
 
     /// 使い方の文（1 行に 1 つ。名前・値の範囲・既定・説明）
+    /// 使い方の文から hide の名前を外す（隠した機能のオプション。読み方は変えない）
+    pub fn usage_without(&self, hide: &[&str]) -> String {
+        self.usage_of(|n| !hide.contains(&n))
+    }
+
     pub fn usage(&self) -> String {
+        self.usage_of(|_| true)
+    }
+
+    fn usage_of(&self, keep: impl Fn(&str) -> bool) -> String {
         self.specs
             .iter()
+            .filter(|s| keep(s.name))
             .map(|s| {
                 let (val, def) = match &s.ty {
                     Ty::Num(lo, hi, d) => (format!("{}〜{}", fmt(*lo), fmt(*hi)), fmt(*d)),
