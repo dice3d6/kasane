@@ -664,7 +664,6 @@ pub struct Wildfire<'a> {
 
 impl<'a> Wildfire<'a> {
     /// photo・under は front と同じ w×h。flame は natural の炎の色（段の `--effect-color`）・wind は風の向き（度）・amount は火の粉の量
-    #[allow(clippy::too_many_arguments)]
     pub fn new(front: &'a Front, photo: &'a [f64], under: Vec<f64>, scr: Screen, p: &Params, flame: [f64; 3], wind: f64, amount: f64, seed: u64) -> Wildfire<'a> {
         let (w, h) = (front.w, front.h);
         let u = w.max(h) as f64 / 1280.0;
@@ -790,7 +789,6 @@ impl<'a> Wildfire<'a> {
     }
 
     /// photo は燃やす側の絵・under は現れるもの・tu は tint が読む絵（動画の層ではその時刻のコマ。GDR-ANIM-036）
-    #[allow(clippy::too_many_arguments)]
     fn at_with(&self, photo: &[f64], under: &[f64], tu: &[f64], i: usize, x: usize, y: usize, t: f64) -> [f64; 3] {
         let p = &self.p;
         let a = t - self.front.tc[i];

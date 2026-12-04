@@ -939,7 +939,6 @@ impl Target {
 
     /// 1 コマぶん図形を引き継ぐ（GDR-FIT-017）。cur は地の色で埋めて渡す。
     /// upto = n(g)。帯は番号が band_lo より大きく upto 以下。renew はしきい（置いたときの面積あたりの Δ の何倍より悪くなったら捨てる）
-    #[allow(clippy::too_many_arguments)]
     pub fn follow(&self, fw: &mut Follow, cur: &mut [f64], plan: &Plan, seed: u64, upto: usize, band_lo: usize, renew: f64) -> FollowStats {
         let mut st = FollowStats::default();
         // 1. 粒度に合わせて捨てる

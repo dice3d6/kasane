@@ -88,7 +88,6 @@ pub struct Sway {
 impl Sway {
     /// shapes は描く大きさ（iw×ih）の図形（描いた順）。base はキャンバスの地。region は画面の座標で選ぶ範囲（None なら全部）、
     /// regions は組ごとの範囲（組と同じ数。None ならその組は全部）
-    #[allow(clippy::too_many_arguments)]
     pub fn new(t0: &Target, shapes: &[Shape], base: [f64; 3], scr: Screen, groups: Vec<Group>, region: Option<&Region>, regions: &[Option<Region>], o: &Opts) -> Sway {
         let (w, h) = (scr.w, scr.h);
         // 長さの基準は絵の長い辺（試作は 1280 幅の横長の絵の幅。GDR-ANIM-027）

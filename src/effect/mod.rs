@@ -472,7 +472,6 @@ pub(crate) mod draw {
     }
 
     /// 線（尾 (x0, y0) から頭 (x1, y1)。半分の太さ hw。濃さは尾 a0 から頭 a1 へ）。add なら光を足す
-    #[allow(clippy::too_many_arguments)]
     pub fn streak(buf: &mut [u8], w: usize, h: usize, (x0, y0): (f64, f64), (x1, y1): (f64, f64), hw: f64, col: [f64; 3], (a0, a1): (f64, f64), add_: bool) {
         if a0 <= 0.0 && a1 <= 0.0 {
             return;

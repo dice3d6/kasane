@@ -203,7 +203,6 @@ pub fn hold(new: &mut [u8], v: &[f64], prev: &[u8], base: &mut [f64], levels: us
 
 /// マスごとの字を決める: 並び seq があればマスの順にその字（繰り返し）、なければ選び方で。
 /// order は使う数字を墨の少ない順に並べたもの。返すのは字と値 v（Delta と seq のときも v は求める。動画で字を保つのに使う）
-#[allow(clippy::too_many_arguments)]
 pub fn choose(t: &crate::fit::Target, cur: &[f64], lay: &Layout, order: &[u8], seq: Option<&[u8]>, pick: Pick, rank: bool, ground: [f64; 3], threads: usize) -> (Vec<u8>, Vec<f64>) {
     let v = values(&t.px, t.w, t.h, lay, ground, rank);
     let ds: Vec<u8> = match seq {

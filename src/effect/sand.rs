@@ -45,7 +45,6 @@ pub struct Sand<'a> {
 impl<'a> Sand<'a> {
     /// photo・under は w×h。g は崩れの始まり（絵の座標。崩れ始めの時刻の画面の位置で、以後は絵と一緒に流れる）。
     /// slide は絵が流れる向き（度。0 右へ・90 上へ・180 左へ・270 下へ）と速さ（画素毎秒。0 なら流れない）。粒は o.wind の向きへ飛ぶ
-    #[allow(clippy::too_many_arguments)]
     pub fn new(photo: &'a [f64], under: Vec<f64>, w: usize, h: usize, scr: Screen, g: (f64, f64), glow: Option<[f64; 3]>, slide: (f64, f64), o: &Opts) -> Sand<'a> {
         let total = o.frames().1;
         let (t0, t1) = (HOLD0, (total - HOLD1).max(HOLD0 + 1.0));

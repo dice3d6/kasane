@@ -406,7 +406,7 @@ pub struct Golden {
 }
 
 /// 黄金の比
-pub const PHI: f64 = 1.618_033_988_749_895;
+pub const PHI: f64 = std::f64::consts::GOLDEN_RATIO;
 
 impl Golden {
     /// 横 φ・縦 1 の長方形から、正方形を 左 → 上 → 右 → 下 の順に n 枚切り取り、各正方形に 4 分の 1 円の弧を描く。
@@ -479,14 +479,12 @@ fn seg_dist(px: f64, py: f64, a: (f64, f64), b: (f64, f64)) -> f64 {
 
 impl<'a> BlackHole<'a> {
     /// t0 は評価の大きさの描く道具・g は穴の中心（評価の座標）
-    #[allow(clippy::too_many_arguments)]
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn new(name: &str, t0: &Target, shapes: &'a [Shape], photo: &'a [f64], base: [f64; 3], scr: Screen, g: (f64, f64), o: &Opts, p: Params) -> BlackHole<'a> {
         Self::with_move(name, t0, shapes, photo, base, scr, g, None, o, p)
     }
 
     /// g2 は blackhole-move の組み上げる穴の中心（評価の座標）
-    #[allow(clippy::too_many_arguments)]
     pub fn with_move(name: &str, t0: &Target, shapes: &'a [Shape], photo: &'a [f64], base: [f64; 3], scr: Screen, g: (f64, f64), g2: Option<(f64, f64)>, o: &Opts, p: Params) -> BlackHole<'a> {
         let canvas: Vec<f64> = (0..t0.w * t0.h * 3).map(|i| base[i % 3]).collect();
         // 吸い込まれる図形は範囲・透明な所で切り抜かない

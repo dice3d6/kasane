@@ -3,6 +3,17 @@
 //! 層の設定ファイルで複数の層を一度に描き、動かして見るプレビューの HTML も書ける。
 //! 精度を段階で選べ（GDR-CLI-001）、制作の過程を MP4 の動画に書ける（GDR-IO-003）。クイズの演出の動画も書ける（GDR-IO-005）。エフェクトの動画（GDR-ANIM-017）も書ける。
 
+
+// cargo clippy で crate 全体で許す lint（GDR-DEV-009。ほかは警告 0 を保つ。走らせるのは scripts/lint.sh）
+// 添え字のループ: 画素・係数の配列を同じ添え字で何本も読む数式のループで、zip に直すと読みにくくなる
+#![allow(clippy::needless_range_loop)]
+// 込み入った型: 関数の中の一時の組で、型の別名を作ると読む所が散る
+#![allow(clippy::type_complexity)]
+// 引数の多さ: 描く・評価する関数は数の引数が多い。構造体にまとめるのは意味のある組が見えたとき
+#![allow(clippy::too_many_arguments)]
+// 否定の比較: !(x > 0.0) は NaN も弾くためにわざと否定で書く（x <= 0.0 にすると NaN のとき逆になる）
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
+
 mod anim;
 mod audio;
 mod bmp;

@@ -89,7 +89,6 @@ fn smooth(x: f64) -> f64 {
 
 impl<'a> Sweep<'a> {
     /// c の範囲・位置・画面は評価の大きさ（倍率 1）。g は足元（評価の座標）
-    #[allow(clippy::too_many_arguments)]
     pub fn new(c: &Ctx, t0: &Target, shapes: &'a [Shape], photo: &'a [f64], base: [f64; 3], scr: Screen, g: (f64, f64), o: &Opts) -> Sweep<'a> {
         let canvas: Vec<f64> = (0..t0.w * t0.h * 3).map(|i| base[i % 3]).collect();
         // 剥がれて飛ぶ図形は範囲・透明な所で切り抜かない

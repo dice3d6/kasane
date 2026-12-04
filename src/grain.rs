@@ -248,7 +248,6 @@ pub fn ground(mean: [f64; 3], pal: &[[f64; 3]], base: Option<[f64; 3]>, prev: Op
 }
 
 /// 1 コマを描く: 目標の絵・地の色から、粒度 upto で図形を引き継ぐ（GDR-FIT-017）
-#[allow(clippy::too_many_arguments)]
 pub fn step(t: &Target, fw: &mut Follow, plan: &Plan, f: usize, avg: [f64; 3], upto: usize, band: f64, renew: f64) -> (Vec<f64>, FollowStats) {
     let mut cur: Vec<f64> = (0..t.w * t.h * 3).map(|i| avg[i % 3]).collect();
     let band_lo = ((1.0 - band) * upto as f64).floor() as usize;

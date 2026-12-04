@@ -260,6 +260,8 @@ pub fn petals_slide(c: &Ctx, vel: (f64, f64)) -> Petals {
                 vy,
                 flip: st.flip.0 + st.flip.1 * r.f(),
                 spin: (r.f() - 0.5) * st.spin,
+                // 6.28 は位相の幅。TAU にすると散る位相が変わり出力が変わるので、近い値のまま（GDR-DEV-009）
+                #[allow(clippy::approx_constant)]
                 ph: r.f() * 6.28,
                 sway: (st.sway.0 + st.sway.1 * r.f()) * u,
                 mode: {
