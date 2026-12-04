@@ -98,13 +98,15 @@ fn twice_and_limits() {
     err("a.png b.svg --fill", "--fill に値がありません");
 }
 
-/// 手書きのオプションの一覧（hand_name）が parse_args の腕と同じか（足し忘れると 2 回の誤りが効かない）
+/// 手書きのオプションの一覧（hand_name）が read_args の腕と同じか（足し忘れると 2 回の誤りが効かない）
 #[test]
 fn hand_names_match_arms() {
     let src = include_str!("args.rs");
     let body = &src[src.find("fn read_args(").unwrap()..];
     let body = &body[..body.find("s if o.hype_set.take").unwrap()];
-    for line in body.lines().map(str::trim).filter(|l| l.starts_with('"') && l.contains("=>")) {
+    let arms: Vec<&str> = body.lines().map(str::trim).filter(|l| l.starts_with('"') && l.contains("=>")).collect();
+    assert!(arms.len() >= 70, "腕が見つかりません（錨の fn read_args( を確かめる）: {}", arms.len());
+    for line in arms {
         let head = &line[..line.find("=>").unwrap()];
         for name in head.split('|').map(|s| s.trim().trim_matches('"')).filter(|s| s.starts_with('-') && *s != "--digit-read") {
             assert!(hand_name(name).is_some(), "hand_name に {name} がありません");

@@ -344,7 +344,6 @@ pub(super) fn run_grain(cm: &Common, work: &Work, mp4: &str, n: usize) -> Result
     Ok(())
 }
 
-/// 字の図形（GDR-FIT-016・018〜022・GDR-IO-025〜027）の引数の検査（`parse_args` から。誤りの文と返す順は変えない。GDR-DEV-006）
 /// 部品箱の動画の開始時の下地（GDR-FIT-025）: 画像・動画の下地を画面に合わせ、絵の無い所は描く場所の中を下地の色 avg・外を今の地の色で埋める。
 /// 背景を消す形（--ground-fade が 0 でない）のときだけ。色・auto・残す形は None（今と同じ地。残す形は探索の始めの絵が下地）
 pub(super) fn ground_of(o: &Opt, gpic: &Option<ground::Pic>, t: &Target, avg: [f64; 3]) -> Result<Option<parts::Ground>, String> {
