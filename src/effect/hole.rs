@@ -630,9 +630,7 @@ impl<'a> BlackHole<'a> {
             let l = m.e1 - m.s0;
             let u = ((t - m.s0) / l).clamp(0.0, 1.0);
             let pi = std::f64::consts::PI;
-            let rot = if !self.p.mv_reverse {
-                s * t
-            } else if t < m.s0 {
+            let rot = if !self.p.mv_reverse || t < m.s0 {
                 s * t
             } else if t < m.e1 {
                 s * (m.s0 + l * (pi * u).sin() / pi)

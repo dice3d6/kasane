@@ -488,7 +488,7 @@ fn option_conflicts() {
     let (v, files) = expand_args(["a.png".to_string(), "--args".into(), fp.clone(), "b.svg".into()].into_iter()).unwrap();
     let home = std::env::var("HOME").unwrap();
     assert_eq!(v, ["a.png", "--shape", "digit", "-n", "600", "--parts-stream-mark-color", "#ff3b30", "--title", "何の絵？ ~/x", &format!("{home}/out.mp4"), "~/q", "b.svg"]);
-    assert_eq!(files, [fp.clone()]);
+    assert_eq!(files, std::slice::from_ref(&fp));
     std::fs::write(&f, "--args x.txt\n").unwrap();
     assert!(expand_args(["--args".to_string(), fp.clone()].into_iter()).unwrap_err().contains("入れ子"));
     std::fs::write(&f, "--title \"x\n").unwrap();
