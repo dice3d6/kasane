@@ -98,24 +98,16 @@
         <pre>kasane in_00.jpg in_00/movie.svg -q low --movie in_00/movie.mp4</pre>
         <p class="meta">11 秒ほど</p></div>
     </div>
-    <div class="card">
-      <video src="in_00/quiz.mp4" controls muted playsinline preload="metadata"></video>
-      <div class="body"><h3>クイズ（<code>--quiz</code>）</h3>
+    <div class="card wide">
+      <video src="in_00/quiz_pair.mp4" controls muted playsinline preload="metadata"></video>
+      <div class="body"><h3>クイズ（<code>--quiz</code>）・左は文言なし・右は文言あり（<code>--quiz-texts</code>）</h3>
         <pre>kasane in_00.jpg in_00/quiz.svg -q low \
   --quiz in_00/quiz.mp4 \
   --title "これは何の柄でしょう？" \
-  --answer "撫子（なでしこ）の花柄"</pre>
-        <p class="meta">21 秒ほど</p></div>
-    </div>
-    <div class="card">
-      <video src="in_00/quiz_texts.mp4" controls muted playsinline preload="metadata"></video>
-      <div class="body"><h3>クイズの文言（<code>--quiz-texts</code>）</h3>
-        <pre>kasane in_00.jpg in_00/quiz_texts.svg -q low \
-  --quiz in_00/quiz_texts.mp4 \
-  --title "これは何の柄でしょう？" \
-  --answer "撫子（なでしこ）の花柄" \
+  --answer "撫子（なでしこ）の花柄"
+# 右: 上に足す
   --quiz-texts "ピンクの花びら,ふちがギザギザ,正解は？"</pre>
-        <p class="meta">ヒント 1・ヒント 2・正解は… の 3 か所の文言。空の席（<code>",,正解は？"</code>）は文字なしで止める</p></div>
+        <p class="meta">21 秒ほど・文言はヒント 1・ヒント 2・正解は… の 3 か所。空の席（<code>",,正解は？"</code>）は文字なしで止める（見本は 2 本を ffmpeg で左右に並べたもの）</p></div>
     </div>
     <div class="card wide">
       <video src="in_00/parts.mp4" controls muted playsinline preload="metadata"></video>
@@ -125,12 +117,14 @@
         <p class="meta">53 秒ほど・場面の時刻は <a href="in_00/parts.txt">parts.txt</a></p></div>
     </div>
     <div class="card wide">
-      <video src="in_00/parts_quiz.mp4" controls muted playsinline preload="metadata"></video>
-      <div class="body"><h3>部品箱のクイズの演出・文字なし（<code>--parts-quiz</code>・横長）</h3>
+      <video src="in_00/parts_quiz_pair.mp4" controls muted playsinline preload="metadata"></video>
+      <div class="body"><h3>部品箱のクイズの演出（<code>--parts-quiz</code>・横長）・左は箱の文言なし・右は文言あり（<code>--parts-texts quiz</code>）</h3>
         <pre>kasane in_00.jpg in_00/parts_quiz.svg --style mosaic -n 2000 \
   --parts in_00/parts_quiz.mp4 --parts-quiz --aspect 16:9 \
-  --title "これは何の柄でしょう？"</pre>
-        <p class="meta">53 秒ほど・箱の文言なしで雪崩と全画面の最後。<code>--parts-texts quiz</code> は演出 + 基本の文言・場面の時刻は <a href="in_00/parts_quiz.txt">parts_quiz.txt</a></p></div>
+  --title "これは何の柄でしょう？"
+# 右: 上に足す
+  --parts-texts quiz</pre>
+        <p class="meta">53 秒ほど・雪崩と全画面の最後。<code>--parts-texts quiz</code> は箱のラベル・しめの間と完成形の大きな文字を足す（見本は 2 本を ffmpeg で左右に並べたもの）・場面の時刻は <a href="in_00/parts_quiz.txt">parts_quiz.txt</a>（2 本とも同じ）</p></div>
     </div>
     <div class="card wide">
       <video src="in_00/parts_hype.mp4" controls muted playsinline preload="metadata"></video>
