@@ -907,3 +907,25 @@ fn svg_is_well_formed() {
     // metadata の中に -- があっても、コメントではないので壊れない
     assert_eq!(l.matches("<svg").count(), 1);
 }
+
+/// 値が無いときの文（GDR-CLI-009）。腕の名前と文の名前が同じ 36 腕と、文が別の 3 腕を字まで固定する（GDR-DEV-012 の段 0）
+#[test]
+fn missing_value_messages() {
+    const SAME: [&str; 36] = [
+        "--anim", "--answer", "--camera", "--effect", "--effect-at", "--effect-color", "--effect-count", "--effect-region", "--effect-slide", "--effect-sway", "--effect-type",
+        "--effect-under", "--fill", "--ground", "--holes", "--layers", "--morph", "--movie", "--palette", "--parts", "--parts-cues", "--parts-finale-text", "--parts-jingle",
+        "--parts-music", "--parts-script", "--parts-se", "--parts-texts", "--parts-ui", "--preview", "--quiz", "--quiz-texts", "--region", "--style", "--title", "--to", "--video",
+    ];
+    for k in SAME {
+        assert_eq!(args(&format!("a.png b.svg {k}")).unwrap_err(), format!("{k} に値がありません"));
+    }
+    let other = [
+        ("-q", "-q に値がありません（draft・low・normal・high・max）"),
+        ("--quality", "-q に値がありません（draft・low・normal・high・max）"),
+        ("--aspect", "--aspect に値がありません（例 9:16）"),
+        ("--shape", "--shape に値がありません（図形の数は -n / --shapes）"),
+    ];
+    for (k, e) in other {
+        assert_eq!(args(&format!("a.png b.svg {k}")).unwrap_err(), e);
+    }
+}
