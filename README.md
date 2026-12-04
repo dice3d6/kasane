@@ -4,7 +4,7 @@
 
 **macOS・iOS 向けのツールです。** コマンドとして macOS で、ライブラリとして iOS・macOS のアプリから使えます。
 
-見本（1 枚の絵から描いた SVG・作風・動画と、そのコマンド）は [examples/index.html](examples/index.html) にあります。
+見本（1 枚の絵から描いた SVG・作風・動画と、そのコマンド）は [examples/index.html](examples/index.html) にあります（クローンして、`examples/index.html` をブラウザで開いてください）。
 
 画像を、半透明の回転した楕円（既定）・三角形・長方形を重ねて模写し、SVG に書き出すコマンドです。層（背景・人物・手前の物など）に分けて描き、マウスで視差が付くプレビューも作れます。中身は Rust の標準ライブラリだけで書いています（外部の crate はありません）。絵の読み込み・文字・動画の書き出し・音の読み書きは、macOS・iOS の枠組みを使う小さな Swift の層に任せています（同じ層を iOS・macOS のアプリでも使えます）。
 
@@ -15,12 +15,30 @@ kasane は、決まった手順と乱数から絵を生み出す**ジェネラ�
 
 図形を置くたびに、元の絵との差がいちばん小さくなる楕円（位置・大きさ・向き）を探します。色は形が決まれば計算で決まるので、探すのは形だけです。候補は今の差の大きい所に置き、最初は大きな図形で、すぐに細かい図形になります。重ならない図形は同時に探すので、コアの数だけ速くなります。
 
-既定の設定は、元の絵の模写として見られる画質を目標にしています（長い辺 800px・図形 4 万 5 千枚ほど。Apple M4（10 コア）で 25 秒前後、SVG は 4MB ほど。図形の縁がどれだけ画素を覆うかまで数えるので、ブラウザで描いた結果に合います。コアが少ないとそのぶん遅く、1 コアでは数倍かかります）。
+既定の設定は、元の絵の模写として見られる画質を目標にしています（長い辺 800px・図形 4 万 5 千枚ほど。Apple M4（10 コア）で 23 秒ほど、SVG は 4MB ほど。図形の縁がどれだけ画素を覆うかまで数えるので、ブラウザで描いた結果に合います。コアが少ないとそのぶん遅く、1 コアでは数倍かかります）。
+
+- [動作環境](#動作環境)
+- [インストール](#インストール)
+- [使い方](#使い方)
+- [精度の段階](#精度の段階)
+- [作風](#作風)
+- [動画](#動画)
+- [クイズ](#クイズ)
+- [部品箱の動画](#部品箱の動画)
+- [エフェクト](#エフェクト)
+- [透明な絵・止めどころ](#透明な絵止めどころ)
+- [層に分けて動かす](#層に分けて動かす)
+- [図形の種類](#図形の種類)
+- [道具（`scripts/`）](#道具scripts)
+- [向くもの・向かないもの](#向くもの向かないもの)
+- [画質を測る（開発）](#画質を測る開発)
+- [作りと iOS（開発）](#作りと-ios開発)
+- [ライセンス](#ライセンス)
 
 ## 動作環境
 
 - macOS・iOS 向けに作っています。コマンドは macOS（Apple Silicon で確かめています）、iOS はライブラリとしてアプリから使います（下の「作りと iOS」）
-- Rust 1.85 以上（edition 2024）
+- Rust の新しい安定版（1.99 で確かめています。edition 2024）
 - macOS では Swift のコンパイラ（Xcode か Command Line Tools。`xcode-select --install`）。`build.rs` が `platform/swift` の Swift の層をつなぎます
 - macOS・iOS 以外は対象外です。作ることはできますが、読めるのは BMP だけで、動画・クイズ・部品箱の動画は使えません
 
@@ -69,14 +87,16 @@ kasane in.jpg out.svg -e 5000
 kasane in.jpg out.svg --shape triangle
 ```
 
-読むファイルと書き出すファイルは描く前に確かめます（GDR-CLI-007）。出力は `.svg`（`/dev/null` などには書けません）、動画は `.mp4`（`--effect-alpha` のときは `.mov`）、`--preview` は `.html` です。書き出しが読むファイル（入力・文のファイルなど）と同じとき、書き出しどうしが同じとき（`./` や大文字小文字だけの違いも）、書き出し先のフォルダや読むファイルが無いときは、描かずに止まります。部品箱の動画の横に書く区切りの表 `名前.txt`・合図の表 `名前.cues.txt` も比べます。同じオプションを 2 回書くと誤りです（`--args` のファイルの値もコマンドで上書きできません。何回でも書けるのは `--effect-under`・`--effect-at`・`--effect-sway`・`--parts-finale-text`・`--parts-script`。GDR-CLI-009）。誤りのときは誤りの 1 行と `kasane -h` の案内だけを出し、`kasane -h` の使い方は標準出力に出します（`kasane -h | less` で読めます）。
+読むファイルと書き出すファイルは描く前に確かめます。出力は `.svg`（`/dev/null` などには書けません）、動画は `.mp4`（`--effect-alpha` のときは `.mov`）、`--preview` は `.html` です。書き出しが読むファイル（入力・文のファイルなど）と同じとき、書き出しどうしが同じとき（`./` や大文字小文字だけの違いも）、書き出し先のフォルダや読むファイルが無いときは、描かずに止まります。部品箱の動画の横に書く区切りの表 `名前.txt`・合図の表 `名前.cues.txt` も比べます。同じオプションを 2 回書くと誤りです（`--args` のファイルの値もコマンドで上書きできません。何回でも書けるのは `--effect-under`・`--effect-at`・`--effect-sway`・`--parts-finale-text`・`--parts-script`）。誤りのときは誤りの 1 行と `kasane -h` の案内だけを出し、`kasane -h` の使い方は標準出力に出します（`kasane -h | less` で読めます）。
 
 入力の長い辺が 800 を超えるときは、800 に縮めて評価します（`-s` で変えられます）。SVG は元の絵の大きさで表示されます。作り直しに要る設定（版・入力のファイル名・オプション）を SVG の `<metadata>` に書きます。
+
+主なオプションです。動画・部品箱・エフェクト・数字の図形のオプションは各節に、全部の一覧は `kasane -h` にあります。
 
 | オプション | 意味 | 既定 |
 |---|---|---|
 | `-n, --shapes N` | 探索する図形の数（重なりで捨てた分だけ、置く数は少し減る。1〜1000000） | 45000 |
-| `-e, --every N` | N 枚ごとに途中の SVG も書く（`出力_N.svg`。1000 枚まで） | なし |
+| `-e, --every N` | N 枚ごとに途中の SVG も書く（`出力_N.svg`。途中の SVG は 1000 枚まで） | なし |
 | `-s, --size N` | 評価と書き出しの大きさ（長い辺の画素。8192 まで）。大きいほど細かく、遅い（8192 では 5.5 GB ほどのメモリを使う） | 入力の長い辺と 800 の小さいほう |
 | `-a, --alpha A` | 図形の不透明度 | 0.5 |
 | `-k, --searches K` | 1 枚あたりの探索の数（1024 まで）。多いほど良く、遅い | 4 |
@@ -89,7 +109,7 @@ kasane in.jpg out.svg --shape triangle
 | `--movie FILE.mp4` | 制作の過程の動画も書く（下の「動画」） | なし |
 | `--quiz FILE.mp4` | クイズの演出の動画も書く（下の「クイズ」） | なし |
 | `--title 文字` / `--answer 文字` | クイズの題と答え。部品箱の動画（`--parts`）では絵のまわりの余白に出す（`"上の行\|下の行"` で 2 行。横長は絵の上下、縦長は絵の上の帯） | 「これは何でしょう？」/ なし |
-| `--aspect 幅:高さ` | 動画（`--movie`・`--quiz`・`--camera`）の画面の比（1:3〜3:1）。絵は拡大せず真ん中に置き、余白はぼかした絵で埋める。`--parts` は `9:16`（既定）か `16:9`（横長 1280×720） | 絵の形 |
+| `--aspect 幅:高さ` | 動画（`--movie`・`--quiz`・`--camera`・`--morph`・`--effect`）の画面の比（1:3〜3:1）。絵は拡大せず真ん中に置き、余白はぼかした絵で埋める。`--parts` は `9:16`（既定）か `16:9`（横長 1280×720） | 絵の形 |
 | `--camera FILE.mp4` | 層の奥行きで横に流れ、ゆっくり寄るカメラの動画（8 秒ほど。`--layers` と一緒に） | なし |
 | `--anim FILE.mp4` | 層の動き（まばたき・うなずき）の動画（6 秒。`--layers` と一緒に。下の「層に分けて動かす」） | なし |
 | `--morph FILE.mp4 --to B` | 入力の絵から B の絵へ、図形が動いて変わる動画（6 秒。下の「モーフィング」） | なし |
@@ -106,7 +126,7 @@ kasane in.jpg out.svg --shape triangle
 | `--preview FILE` | 層を重ねて動かして見る HTML を書く（`--layers` と一緒に使う） | なし |
 | `--args FILE` | オプションのファイル。書いた語をその場所に差し込む（下） | なし |
 
-**オプションのファイル（`--args`。GDR-CLI-006）:** 長いコマンドをファイルに書いて `kasane --args e.args` のように使えます。何回でも書け、コマンドに直に書いたオプションと混ぜられます。
+**オプションのファイル（`--args`）:** 長いコマンドをファイルに書いて `kasane --args e.args` のように使えます。何回でも書け、コマンドに直に書いたオプションと混ぜられます。
 
 ```text
 # e.args（語の頭の # から行末はコメント。1 行に 1 つのオプションを勧めます）
@@ -179,7 +199,7 @@ out.svg
 - `placeholder` は、表示側でぼかして使うと自然です（例: CSS の `filter: blur(20px)`）
 - 平たい色の絵・文字・線画・図では、ほぼ描き終わると図形の数より前に止まります（下の「止めどころ」）
 - `sketch` から `neon` まで（と `pixelart`）は、描く前に写真を加工します（線を取り出す・白黒・セピア・ぼかし・彩度）。クイズの最後の「写真へ」は、加工する前の写真です。`--morph` の変わった先の絵にも同じ加工をします
-- 作り直すときは、SVG の `<metadata>` の値を `--style` と `-q` なしで渡してください。ただし作風の組にしかない値（`brush` などの細長さ・太さ、新しい作風の加工・点の大きさ・下地の色）があるので、作り直すときも `--style` を付けてください
+- 作り直すときは、SVG の `<metadata>` の値を `--style` と `-q` なしで渡してください。ただし作風の組にしかない値（`brush` などの細長さ・太さ、加工のある作風の加工・点の大きさ・下地の色）があるので、作り直すときも `--style` を付けてください
 - 大判の印刷: SVG はベクターなので、拡大しても縁が荒れません。細部を増やしたいときは `-q high` か `-q max`
 
 ## 動画
@@ -212,14 +232,14 @@ kasane in.mp4 out.svg --video out.mp4 --video-grain 0:1,5:0.05,10:1             
 kasane in.mp4 out.svg --video out.mp4 --style sketch                                  # 白い紙に線が増えていく
 ```
 
-入力の動画（`.mp4`・`.mov`・`.m4v`）の各コマを、その時刻の粒度で図形で描き上げた MP4 を書きます（GDR-ANIM-037）。`--movie` が 1 枚の絵の制作の過程なのに対し、`--video` は動画そのものを描きます。
+入力の動画（`.mp4`・`.mov`・`.m4v`）の各コマを、その時刻の粒度で図形で描き上げた MP4 を書きます。`--movie` が 1 枚の絵の制作の過程なのに対し、`--video` は動画そのものを描きます。
 
 - **粒度:** 0〜1 の数で、「図形を置く計画の何番目まで置くか」（先に置く図形ほど大きいので、粒度が小さいほど粗い）。`--video-grain 時刻:粒度,…` で時刻ごとに決めます（時刻は秒か、書き出す長さの割合 `80%`。既定 `0:0.005,80%:1` = 頭は 60 枚ほどの粗い絵から、長さの 8 割かけて細かく）。下げる・行って戻るも書けます。点の間のつなぎ方は `--video-grain-curve linear|ease|log`（既定 `log` = 図形の数の対数でまっすぐ。見た目の鮮明さがほぼ一定の速さで上がる）。`--video-grain-steps K` で K 段に区切ると、段が変わるコマで一気に細かくなります
-- **ちらつかない:** 図形はコマをまたいで引き継ぎます（GDR-FIT-017）。前のコマの図形の形を保ったまま色をそのコマに合わせ直し、置いたときより悪くなった図形（`--video-renew`。既定 0.5 倍）だけを今の粒度の上の帯（`--video-renew-band`。既定 0.5）で入れ替えます。止まった所では図形は動きません
+- **ちらつかない:** 図形はコマをまたいで引き継ぎます。前のコマの図形の形を保ったまま色をそのコマに合わせ直し、置いたときより悪くなった図形（`--video-renew`。既定 0.5 倍）だけを今の粒度の上の帯（`--video-renew-band`。既定 0.5）で入れ替えます。止まった所では図形は動きません
 - **区間と大きさ:** `--video-start 秒`・`--video-len 秒`（既定は終わりまで。600 秒まで）。評価の大きさの既定は長い辺 480（`-s` で変えられる）、書き出す画面の長い辺は `--video-size`（既定 1280。図形から描き直すのでぼけません）。図形の数の既定は 12000（`-n`・作風の数があればそちら）
 - **音:** 使う区間の動画の音を入れます（`--video-audio off` で入れない。`--video-volume`・`--video-audio-fade-in`・`fade-out`）
 - **時間:** 34 秒・720×1280 の動画が、既定で 2 分ほど（10 スレッド）
-- **使える設定:** 図形の種類・`--alpha`・`-n`・`-q`・`-s`・`-k`・`--batch`・`--pow`・`--seed`・`--palette`（決まった色の組）。作風は lowpoly・mosaic・abstract・brush・placeholder・sketch・pencil・pointillism・watercolor・mono・sepia・blueprint・chalk・popart・colorpencil・neon（下ごしらえはコマごと。GDR-ANIM-038）と binary（数字の格子。GDR-FIT-018）・aa（文字の格子。GDR-FIT-019）。poster・woodcut・icon・comic は `--palette` で色を決めれば使えます。`--colors`・pixelart・stainedglass・`--no-paper`・`--layers`・`--region`・`--aspect`・ほかの動画の出口とは一緒に使えません。SVG は最後のコマの図形です
+- **使える設定:** 図形の種類・`--alpha`・`-n`・`-q`・`-s`・`-k`・`--batch`・`--pow`・`--seed`・`--palette`（決まった色の組）。作風は lowpoly・mosaic・abstract・brush・placeholder・sketch・pencil・pointillism・watercolor・mono・sepia・blueprint・chalk・popart・colorpencil・neon（下ごしらえはコマごと）と binary（数字の格子）・aa（文字の格子）。poster・woodcut・icon・comic は `--palette` で色を決めれば使えます。`--colors`・pixelart・stainedglass・`--no-paper`・`--layers`・`--region`・`--aspect`・ほかの動画の出口とは一緒に使えません。SVG は最後のコマの図形です
 - **地の色:** パレットがあって下地のない作風（popart・`--palette`）は、地の色をコマの平均にいちばん近いパレットの色にし、前のコマの色を保ちます（`--video-ground-hold`。既定 0.2。0 でコマごと・1 で最初のコマの色のまま）
 
 ## クイズ
@@ -254,46 +274,46 @@ kasane in.png out.svg --style mosaic -n 2000 --parts parts.mp4 --parts-texts qui
 - **文言:** 既定は文字なしです。`--parts-texts "文言,文言,…"` で 7 つの席（箱 1〜5・しめの間・完成形。空なら出さない）に文言を入れられます。`--parts-texts quiz` は基本の組（「ここで分かったら「ガチ恋！」」「最推し級」「やや推しかな？」「ふつう！」「マ？」「正解は・・・」）です。quiz の最後は答えの文字を出さず、写真が画面いっぱいに広がります（比が違う絵は 25% まで切って広げ、残りはぼかした写真。`--answer` は要りません）。入力が描く大きさ（長い辺 800）より大きければ、この写真は元の解像度から作ります（縮めた絵ではなく元の絵を渡すと、最後がくっきりします）。図形の少ない絵で空の箱があるときは、その席は使われません
 - **クイズの演出だけ（文字なし）:** `--parts-quiz` を付けると、文言なしで quiz と同じ演出（雪崩が既定・最後は写真が画面いっぱい・元の解像度の写真）になります。`--parts-texts quiz` は `--parts-quiz` と基本の組を合わせたものです。自分の文言（7 つ）と一緒に付けると、7 つ目（完成形）は出しません（知らせを 1 行出します）。全画面の最後だけ欲しいなら `--parts-quiz --no-parts-avalanche`。文字を読む間が要らなければ `--parts-pause 0`。`--parts-reverse` とは一緒に使えません
 - **雪崩:** `--parts-avalanche` を付けると、大の箱の後に残りの部品（中・小・極小）を 3 段にまとめた箱が入り、中・小・極小の 3 つの雪崩が、絵の右下の部品から順に飛んではまります。次の雪崩は前の雪崩が終わる前に始まり、重なりながら 15 秒ほどで細かくなっていきます（モザイク 2000 枚で 53 秒ほど。雪崩なしは 75 秒ほど）。文言の席 3〜5 は雪崩の始まりごとに帯に出ます。**`--parts-texts quiz`・`--parts-quiz` のときは雪崩が既定**で、雪崩なしにするなら `--no-parts-avalanche` を付けます
-- **はじけるのありなし:** `--no-parts-burst` を付けると、最後の「はじける」の代わりに、描き終えた絵が動かずにそのまま写真へ移ります（同じ 2.4 秒。時刻と区切りの表の時刻は同じで、場面の名前が「写真へ移る」になります。GDR-ANIM-022）。逆向きの型では、最初に図形が集まる代わりに、写真がそのまま描いた絵へ移ります。`--parts-burst`（既定）ではじけます
-- **刺激の演出（`--parts-hype`）:** 短い動画で目を離させない演出を、今の流れの上に重ねます（GDR-ANIM-028）。図形がはまるたびに膨らんで光る（ポップ）・大きな図形が着くと画面が揺れ、特大は着く直前に一瞬溜めてからはまる・完成度のメーター（「完成度 37%」「×1284 個」）・箱が入るとランクの札（`SSR`・`SR`・`R`・`N`。特大は虹色の縁）・「正解は・・・」の間に集中線と寄りと文字の脈打ち・答えで閃光と紙吹雪。場面の長さと区切りの表の時刻は変わりません。`--parts-reverse` とは一緒に使えません
+- **はじけるのありなし:** `--no-parts-burst` を付けると、最後の「はじける」の代わりに、描き終えた絵が動かずにそのまま写真へ移ります（同じ 2.4 秒。時刻と区切りの表の時刻は同じで、場面の名前が「写真へ移る」になります）。逆向きの型では、最初に図形が集まる代わりに、写真がそのまま描いた絵へ移ります。`--parts-burst`（既定）ではじけます
+- **刺激の演出（`--parts-hype`）:** 短い動画で目を離させない演出を、元の流れの上に重ねます。図形がはまるたびに膨らんで光る（ポップ）・大きな図形が着くと画面が揺れ、特大は着く直前に一瞬溜めてからはまる・完成度のメーター（「完成度 37%」「×1284 個」）・箱が入るとランクの札（`SSR`・`SR`・`R`・`N`。特大は虹色の縁）・「正解は・・・」の間に集中線と寄りと文字の脈打ち・答えで閃光と紙吹雪。場面の長さと区切りの表の時刻は変わりません。`--parts-reverse` とは一緒に使えません
   - 値はすべて `--parts-hype-*` で変えられます（`kasane --help` の終わりの節に、名前・範囲・既定の一覧）。演出の名前だけのオプションは倍率で、0 でその演出なし（例 `--parts-hype-shake 2` で揺れを倍に・`--parts-hype-flash 0` で閃光なし）。秒はコマに丸め、「〜まで」の番号は大きさ（1 特大 … 6 超極小）、色は `rrggbb`（`#` は付けない）
   - 例: `--parts-hype-meter-pos overlay`（メーターを絵の下の端に重ね、配置を変えない。既定 `top` は絵と箱の間に帯を取る）・`--parts-hype-rank "神,超,良,並,並"`（札の文字。`off` で札なし）・`--parts-hype-meter-percent-text "進み {p}%"`・`--parts-hype-confetti 6`（紙吹雪を倍に）
   - 閃光と揺れを強くすると（`--parts-hype-flash 4`・`--parts-hype-shake 4` など）、強い光の点滅や揺れが苦手な人には負担になります。公開する動画では既定の強さを目安にしてください
-- **曲を差し込む（`--parts-music 曲`）:** 自分で用意した曲（MP3・M4A・WAV・AIFF など macOS・iOS が読める音）を、MP4 に AAC で入れます（GDR-IO-017）。曲は動画の長さで切り、終わりの 2 秒でフェードアウトします。**曲の使用条件（著作権・利用許諾）は使う人の責任です。** kasane は曲を同梱しません。買った曲など守られたファイルは読めません
+- **曲を差し込む（`--parts-music 曲`）:** 自分で用意した曲（MP3・M4A・WAV・AIFF など macOS・iOS が読める音）を、MP4 に AAC で入れます。曲は動画の長さで切り、終わりの 2 秒でフェードアウトします。**曲の使用条件（著作権・利用許諾）は使う人の責任です。** kasane は曲を同梱しません。買った曲など守られたファイルは読めません
   - 使う所と鳴らし方: `--parts-music-start 秒`（曲のどこから。サビから始めるなど。途中から始めると既定で 0.3 秒のフェードイン）・`--parts-music-volume 倍率`（0〜2）・`--parts-music-fade-in 秒`・`--parts-music-fade-out 秒`・`--parts-music-fade-curve sine|linear`・`--parts-music-delay 秒`（動画の何秒目から鳴らすか。曲を頭から聞かせたいときにも）
   - **ループ:** `--parts-music-loop` で、曲（使う区間）が動画より短いとき繰り返します。`--parts-music-loop-end 秒` で折り返す所、`--parts-music-loop-xfade 秒`（既定 0.5）で継ぎ目のクロスフェード（ループ用に作られた素材は 0 でそのまま継ぐ）、`--parts-music-loop-xfade-curve sine|linear`。ループ用の素材は WAV か M4A を使ってください（MP3 は頭と終わりに無音が入り、継ぎ目が空くことがあります）。繰り返さないときは、曲が先に終わるとその後は無音です（1 行知らせます）
   - 音の形式と抑え: `--parts-audio-rate 44100|48000`・`--parts-audio-channels 1|2`・`--parts-audio-bitrate kbps`（既定 48000 Hz・2 ch・192 kbps。書けない組は描き始める前に誤りになります）。最後に割れないよう抑えます（`--parts-audio-limiter lookahead`＝先読みで少し手前から音量を下げる・既定 ／ `soft`＝超えた分を曲線で縮める ／ `clip`＝切る。`--parts-audio-limit`・`--parts-audio-lookahead`・`--parts-audio-release`）
   - 読めない曲・使う所が曲の外・書けない音の形式は、描き始める前に誤りになります。音は MP4 にだけ入ります（`KASANE_RAW_MOV=1` の確かめ用の `.mov` には入れません）
-- **合図の表（`{名前}.cues.txt`）:** 部品箱の動画を書くと、区切りの表の隣に、効果音を付ける時刻の表も書きます（GDR-ANIM-029）。1 行に「時刻（秒）・種類・強さ」。種類は `land`（図形がはまった）・`big`（大きな図形がはまった。既定は特大・大）・`box`（箱が入り始める）・`charge`（「正解は・・・」の始まり）・`reveal`（答え＝はじける）・`finale`（全画面の完成形の広がり始め）。時刻はその出来事が初めて映るコマの時刻で、編集ソフトで音を並べるときの目印に使えます。着地は近いものを 1 行にまとめ、強さは数で決まります（`--parts-cues-merge 秒`・`--parts-cues-merge-av 秒`（雪崩の中）・`--parts-cues-full 個`・`--parts-cues-big-to 番号`・`--parts-cues-digits 桁`）。`--parts-cues ファイル` で書き先、`--no-parts-cues` で書かない。逆向きの型では書きません
-- **効果音（`--parts-se 種類=ファイル,…`）:** 自分で用意した効果音を、合図の表の行の時刻に鳴らします（GDR-IO-018）。例 `--parts-se land=pop1.wav+pop2.wav@0.7,big=thud.wav,box=whoosh.wav,charge=drumroll.wav,reveal=tada.wav`。書かなかった種類は鳴らしません（`big` を書かなければ `land` の音で鳴らします）。`@倍率`（0〜2）はその直前のファイルの音量、`+` で並べたファイルは鳴らすたびに替わります（`--parts-se-pick cycle|random|shuffle`・`--parts-se-seed`）。表の行と鳴る音は 1 対 1 です（まとめ方は合図の表の側で決めます）
+- **合図の表（`{名前}.cues.txt`）:** 部品箱の動画を書くと、区切りの表の隣に、効果音を付ける時刻の表も書きます。1 行に「時刻（秒）・種類・強さ」。種類は `land`（図形がはまった）・`big`（大きな図形がはまった。既定は特大・大）・`box`（箱が入り始める）・`charge`（「正解は・・・」の始まり）・`reveal`（答え＝はじける）・`finale`（全画面の完成形の広がり始め）。時刻はその出来事が初めて映るコマの時刻で、編集ソフトで音を並べるときの目印に使えます。着地は近いものを 1 行にまとめ、強さは数で決まります（`--parts-cues-merge 秒`・`--parts-cues-merge-av 秒`（雪崩の中）・`--parts-cues-full 個`・`--parts-cues-big-to 番号`・`--parts-cues-digits 桁`）。`--parts-cues ファイル` で書き先、`--no-parts-cues` で書かない。逆向きの型では書きません
+- **効果音（`--parts-se 種類=ファイル,…`）:** 自分で用意した効果音を、合図の表の行の時刻に鳴らします。例 `--parts-se land=pop1.wav+pop2.wav@0.7,big=thud.wav,box=whoosh.wav,charge=drumroll.wav,reveal=tada.wav`。書かなかった種類は鳴らしません（`big` を書かなければ `land` の音で鳴らします）。`@倍率`（0〜2）はその直前のファイルの音量、`+` で並べたファイルは鳴らすたびに替わります（`--parts-se-pick cycle|random|shuffle`・`--parts-se-seed`）。表の行と鳴る音は 1 対 1 です（まとめ方は合図の表の側で決めます）
   - 調整: `--parts-se-volume`・`--parts-se-land-min`（少ない着地でも聞こえる下限）・`--parts-se-voices`（`land`・`big` が同時に鳴る数の上限。超えたら古い音から絞って止める）・`--parts-se-voice-fade`・`--parts-se-fade-out`（動画の終わりで鳴り残りを絞る）
   - 曲と一緒のとき（`--parts-music`）: 効果音が鳴っている間、曲を下げます（`--parts-se-duck`。既定は `land` では下げず、ほかは 0.6。`--parts-se-duck 0.4` で `land` 以外の全部、`--parts-se-duck charge=0.2,reveal=0.3` で種類ごと）。合図の少し前（`--parts-se-duck-attack`）から下げ始め、鳴り終わりから `--parts-se-duck-release` で戻します。下げる間はファイルの長さで決まるので、余韻や無音の尻尾が長いファイルでは、その間ずっと下がります
-  - **はまる音を図形から作る（`synth`）:** `land`・`big` にファイルの代わりに `synth` と書くと（例 `--parts-se land=synth@0.35,big=synth`）、kasane がはまる図形ごとに音を作ります（GDR-IO-020）。叩いた膜の固有振動を重ねる作り方（モーダル合成）で、形から振動の比（楕円は円い膜のベッセル関数の零点の比を細長さで割った近似・長方形は長方形の膜・三角形は正三角形の膜）、大きさから基音（面積の平方根に反比例。大きい図形ほど低い）、色から音色（明るい色ほど明るい音）と響き（鮮やかな色ほど長い）、横の位置から左右を決めます。基音は 110〜660 Hz に折り返し、長調のペンタトニック（C）に寄せます（曲の調に合わせるなら `--parts-se-synth-key G` など・寄せないなら `--parts-se-synth-scale none`）。値は全部 `--parts-se-synth-*`（高さ `ref-freq`・`size-exp`・`low`・`high`、音色 `modes`・`split`・`aspect-max`・`bright`、響き `decay`・`decay-size`・`sat`、左右 `pan`）。はまる音と大物の音で別々に決められる 3 つ（`click` 叩いた瞬間の接触音・`damp` 響きの長さの倍率・`octave` オクターブ。例 `--parts-se-synth-click big=0.8`）は、既定で大物だけを「ビタッ」とさせます（大物: 接触音 0.6・響き 0.3 倍・1 オクターブ上）。素材のファイルが要らず、同じ絵なら同じ音です。`synth` という名前のファイルを使うときは `./synth` と書いてください
-  - **箱の音・ドラムロール・ジャジャーンも作る（`synth`）:** `box=synth`（風が通る「シュッ」）・`charge=synth`（だんだん速く大きくなるドラムロール。長さは「正解は・・・」から答えまでに自動で合わせ、答えの瞬間に鳴り終わる）・`reveal=synth`・`finale=synth`（金管の和音とシンバル・キック、締めのティンパニの「ジャジャーン」）（GDR-IO-021）。値は `--parts-se-whoosh-*`（`len`・`tone-low`・`tone-high`・`pan`）・`--parts-se-drumroll-*`（`len`・`gap-start`・`gap-end`・`level-start`・`curve`・`pitch`・`snap`・`body`）・`--parts-se-fanfare-*`（`key`・`octave`・`len`・`tone`・`crash`・`kick`・`blat`・`end`）。曲の調に合わせるなら `--parts-se-fanfare-key` と `--parts-se-synth-key` の両方を
+  - **はまる音を図形から作る（`synth`）:** `land`・`big` にファイルの代わりに `synth` と書くと（例 `--parts-se land=synth@0.35,big=synth`）、kasane がはまる図形ごとに音を作ります。叩いた膜の固有振動を重ねる作り方（モーダル合成）で、形から振動の比（楕円は円い膜のベッセル関数の零点の比を細長さで割った近似・長方形は長方形の膜・三角形は正三角形の膜）、大きさから基音（面積の平方根に反比例。大きい図形ほど低い）、色から音色（明るい色ほど明るい音）と響き（鮮やかな色ほど長い）、横の位置から左右を決めます。基音は 110〜660 Hz に折り返し、長調のペンタトニック（C）に寄せます（曲の調に合わせるなら `--parts-se-synth-key G` など・寄せないなら `--parts-se-synth-scale none`）。値は全部 `--parts-se-synth-*`（高さ `ref-freq`・`size-exp`・`low`・`high`、音色 `modes`・`split`・`aspect-max`・`bright`、響き `decay`・`decay-size`・`sat`、左右 `pan`）。はまる音と大物の音で別々に決められる 3 つ（`click` 叩いた瞬間の接触音・`damp` 響きの長さの倍率・`octave` オクターブ。例 `--parts-se-synth-click big=0.8`）は、既定で大物だけを「ビタッ」とさせます（大物: 接触音 0.6・響き 0.3 倍・1 オクターブ上）。素材のファイルが要らず、同じ絵なら同じ音です。`synth` という名前のファイルを使うときは `./synth` と書いてください
+  - **箱の音・ドラムロール・ジャジャーンも作る（`synth`）:** `box=synth`（風が通る「シュッ」）・`charge=synth`（だんだん速く大きくなるドラムロール。長さは「正解は・・・」から答えまでに自動で合わせ、答えの瞬間に鳴り終わる）・`reveal=synth`・`finale=synth`（金管の和音とシンバル・キック、締めのティンパニの「ジャジャーン」）。値は `--parts-se-whoosh-*`（`len`・`tone-low`・`tone-high`・`pan`）・`--parts-se-drumroll-*`（`len`・`gap-start`・`gap-end`・`level-start`・`curve`・`pitch`・`snap`・`body`）・`--parts-se-fanfare-*`（`key`・`octave`・`len`・`tone`・`crash`・`kick`・`blat`・`end`）。曲の調に合わせるなら `--parts-se-fanfare-key` と `--parts-se-synth-key` の両方を
   - **まとめて書く・音無し:** `--parts-se synth` の 1 語で `land`・`big`・`box`・`charge`・`reveal` の 5 つを作った音にします（`finale` は含めません。続けて 2 回ジャジャーンが鳴るため）。書いた種類はファイルに差し替わり（`--parts-se synth,reveal=answer.wav`）、`none` と書いた種類は鳴りません（`--parts-se synth,box=none`）。`synth`・`none` という名前のファイルは `./synth`・`./none` と書いてください
   - 効果音の使用条件は使う人の責任です（kasane は効果音を同梱しません）。曲と効果音は足してから、最後に 1 度だけ割れないよう抑えます（`--parts-audio-limiter`）
-- **ジングル（`--parts-jingle 場所=ファイル,…`）:** 場面の区切りで 1 回だけ鳴らす短い曲です（GDR-IO-019）。場所は `open`（動画の頭）・`charge`（「正解は・・・」）・`reveal`（答え）・`finale`（完成形）・`end`（鳴り終わりが動画の終わりにそろうよう逆算）。例 `--parts-jingle open=intro.wav,reveal=answer.wav,end=outro.wav`。短い音を何度も鳴らすなら効果音（`--parts-se`）、曲を止めて聞かせるならジングルです（同じ場所に両方書けば両方鳴ります）
+- **ジングル（`--parts-jingle 場所=ファイル,…`）:** 場面の区切りで 1 回だけ鳴らす短い曲です。場所は `open`（動画の頭）・`charge`（「正解は・・・」）・`reveal`（答え）・`finale`（完成形）・`end`（鳴り終わりが動画の終わりにそろうよう逆算）。例 `--parts-jingle open=intro.wav,reveal=answer.wav,end=outro.wav`。短い音を何度も鳴らすなら効果音（`--parts-se`）、曲を止めて聞かせるならジングルです（同じ場所に両方書けば両方鳴ります）
   - 曲（`--parts-music`）との関係: ジングルの間は曲を止めます（`--parts-jingle-duck 0.3` で下げるだけ、`--parts-jingle-duck reveal=0.3` のように場所ごとにも）。少し前（`--parts-jingle-duck-attack`）から下げ、鳴り終わりから `--parts-jingle-duck-release` で戻します。`--parts-jingle-stop-music reveal` のように書いた場所のジングルの後は、曲を戻しません。`open` のジングルの間も曲は下で進むので、曲を頭から聞かせたいときは `--parts-music-delay` で遅らせてください
   - ジングルは同時に 1 本で、次が鳴り始めると前を `--parts-jingle-switch-fade` で絞ります。動画の終わりで鳴り残りを `--parts-jingle-fade-out` で絞ります
   - **完成形を延ばす:** 答えのジングルなどが動画の終わりを越えるとき、`--parts-jingle-extend` で完成形の止める長さを延ばし、鳴り終わるまで見せます（上限 `--parts-jingle-extend-max`。既定 30 秒）。延びるのは区切りの表の最後の行とコマの数だけです。付けなければ終わりで絞って切り、あと何秒かを知らせます
   - **シリーズで替える:** `reveal=answer1.wav+answer2.wav+answer3.wav` のように `+` で並べ、`--parts-jingle-index 数`（この動画が何本目か）で 1 本を選びます（`--parts-jingle-pick cycle|random|shuffle`・`--parts-jingle-seed`）。`--parts-jingle-extend` と一緒だと、選ばれた曲の長さで動画の長さが変わります
   - 音量は `@倍率`（ファイルごと）と `--parts-jingle-volume`。ジングルの使用条件は使う人の責任です
-- **完成形に文字を重ねる（`--parts-finale-text`・`--parts-finale-cta`）:** 答えの写真を見せた後、説明欄などへの誘導の文字を何段でも重ねます（GDR-ANIM-030）。`--parts-finale-cta` だけで、誘導に向いた既定の 2 段（赤い帯で脈打つ「詳細は説明欄に ↓」と、暗い帯の「チャンネル登録・高評価もよろしくね」）。自分の文言は `--parts-finale-text "文字"` を何回でも（1 回が 1 段。`|` でも段を分ける）。段は 1 秒ずつ遅れて出て、最後の段を 2 秒読めるまで完成形を延ばします（`--parts-finale-text-read 0` で延ばさない）
+- **完成形に文字を重ねる（`--parts-finale-text`・`--parts-finale-cta`）:** 答えの写真を見せた後、説明欄などへの誘導の文字を何段でも重ねます。`--parts-finale-cta` だけで、誘導に向いた既定の 2 段（赤い帯で脈打つ「詳細は説明欄に ↓」と、暗い帯の「チャンネル登録・高評価もよろしくね」）。自分の文言は `--parts-finale-text "文字"` を何回でも（1 回が 1 段。`|` でも段を分ける）。段は 1 秒ずつ遅れて出て、最後の段を 2 秒読めるまで完成形を延ばします（`--parts-finale-text-read 0` で延ばさない）
   - 段ごとの値はカンマで並べます（1 つなら全部・足りない段は最後の値）: `--parts-finale-text-size 64,40`（0 で自動）・`-color`・`-weight w8,w6`（ヒラギノ角ゴ W8・W6）・`-shadow`・`-band-color`・`-band`・`-pulse`。塊の場所は `-pos top|center|bottom`・`-margin`（既定は縦長 320・横長 48 画素。ショート動画の下の表示を避ける目安）・`-width`、時刻は `-delay`・`-step`・`-fade`・`-gap`・`-pulse-speed`
-  - 全画面の完成形でも出ます（席の 7 つ目の文言は今までどおり出しません）。逆向きの型では使えません
-- **試作で決めた音の既定:** 曲の音量の既定は 0.8、`--parts-se synth` の作る音は はまる音 0.35・大物 0.9・箱 0.6（`@倍率` で変える）、効果音の間の曲の下げはドラムロール 0.3・ジャジャーン 0.2 です
+  - 全画面の完成形でも出ます（席の 7 つ目の文言は出しません）。逆向きの型では使えません
+- **音の既定:** 曲の音量の既定は 0.8、`--parts-se synth` の作る音は はまる音 0.35・大物 0.9・箱 0.6（`@倍率` で変える）、効果音の間の曲の下げはドラムロール 0.3・ジャジャーン 0.2 です
 - **横長:** `--aspect 16:9` で YouTube の普通の動画の横長（1280×720）になります。絵を左に大きく（最大 800×672）、部品箱をその右に置き、箱は下から入って上へ抜けます。横長の絵に向きます（時刻・文言は縦長と同じ）
 - **逆向き:** `--parts-reverse` で逆向きの型になります。写真 → 図形が集まって描いた絵（止める）→ まとめた箱が入り、雪崩で部品が絵から抜けて箱へ戻る（極小 → 小 → 中の順に重なり、絵の左上から。部品はゆっくり離れて加速して飛び込む）→ 大・特大の箱に戻る → 何も描いていないキャンバスで止めて終わり（50 秒ほど）。文言なし（`--parts-texts` とは一緒に使えません）。雪崩なしにするなら `--no-parts-avalanche`。縦長・横長とも使えます
 - **部品の出し方（`--parts-ui box|stream|shot`）:** 既定の `box`（箱 UI）は箱から部品を運びます。`stream`（ストリーム UI）は箱なしにします。楕円・三角形・長方形では、部品が同じ大きさにそろって自分の色のまま右から流れ、左の端から絵の場所へ飛んで大きさと濃さを変えながらはまります（例 `kasane in.png out.svg -n 2000 --parts stream.mp4 --parts-ui stream`）。数字の図形（`--shape digit`）では次のとおりです。数字の列（既定は置くときの色と向きのままの数字の図形。`--parts-stream-look text` なら同じ色のまっすぐな文字）が右から左へ流れ、左の端で半分切れた数字が、そのまま絵の場所へ飛んで大きさを変えながらはまります（`text` では向きと色もここで移ります）。列の n 番目の数字が、置いた順の n 番目の図形です。始めはゆっくり、だんだん速くなります。印の桁（既定は円周率のファインマン・ポイント）は赤で、印が右の端に見えてから左の端で飛び立つまで、動画全体をスローにします。最後は写真へ移り、完成形の文字（`--parts-finale-text`）を重ねられます。曲（`--parts-music`）は使えますが、効果音・ジングル・合図の表・`--parts-hype`・箱の型のオプションとは一緒に使えません
   - 値は `--parts-stream-*`: `y`（列の高さ）・`size`（列の部品・数字の高さ）・`look`（数字の列の見た目。`part` 部品の色と向きのままの数字の図形・既定 ／ `text` 同じ色のまっすぐな文字。数字のときだけ）・`color`（数字の `text` のときだけ）・`shadow`・`lead`（最初が飛び立つまで）・`start`（始めの 1 桁の間）・`ramp`（速くなりきるまでの桁の数）・`build`（全部を流しきる秒。スローの分を除く）・`fly`（飛ぶ時間）・`arc`（道の膨らみ）・`mark`・`mark-color`（この 2 つは数字のときだけ。印は演出の台本の近道で、`auto` は src の既定の台本）・`mark-step`（スローの間の 1 桁の秒）・`mark-ease`（スローへ移る桁の数）・`hold`・`fade`（写真へ移る秒）・`end`（完成形で止める秒）
   - 例: `kasane in.png out.svg -a 1 -n 2500 --shape digit --digit-order pi --digit-min 5 --digit-tilt 30 --parts stream.mp4 --parts-ui stream`
   - `shot`（撃ち込む UI）も箱を使いません。照準が次の部品の場所へ動いて止まり、画面の下から部品を弾のように撃ち込みます。はまった所に × 形の命中の印が一瞬出て、照準は撃つたびに少し跳ね上がります。始めは 1 発ずつ狙い、だんだん連射になります。どの図形でも使えます（例 `kasane in.png out.svg -n 2000 --parts shot.mp4 --parts-ui shot`）。値は `--parts-shot-*` です: `lead`（最初の 1 発まで）・`start`（始めの 1 発の間）・`ramp`（連射になりきるまでの発の数）・`build`（撃ちきる秒）・`aim`（照準が動く割合）・`fly`（弾が着くまで）・`crosshair`・`crosshair-color`・`recoil`・`tracer`（弾の筋の色）・`flash`・`hit`・`hit-size`・`hit-color`・`mag`（1 つの弾倉の弾の数。撃ちきると止まって RELOAD。0 でなし）・`reload`（リロードの秒）・`reload-text`・`reload-color`（既定は赤）・`ammo`（右下の「弾倉の残り / 弾倉の数」と「残り何発」。on・off）・`ammo-size`・`ammo-color`・`bang`（撃つ瞬間の擬音の文字。既定 `BANG!`、空で出さない）・`bang-rare`（ときどき代わりに出す文字。既定 `PON!`）・`bang-rare-rate`（その割合。既定 0.08）・`bang-size`・`bang-color`・`bang-time`・`bang-gap`（連射ではこの間ごとに 1 つ）・`hold`・`fade`・`end`。曲（`--parts-music`）と完成形の文字は使えます。効果音・ジングル・`--parts-hype` などの箱の演出とは一緒に使えません
-- **開始時の下地（`--ground`。GDR-FIT-025）:** 図形を置き始める前の絵を選べます。前の動画をそのまま渡すと、その最後の画面から続けて塗り始めるので、動画をつないだときに画面を引き継いだように見えます（一枚絵も渡せます）
+- **開始時の下地（`--ground`）:** 図形を置き始める前の絵を選べます。前の動画をそのまま渡すと、その最後の画面から続けて塗り始めるので、動画をつないだときに画面を引き継いだように見えます（一枚絵も渡せます）
   ```sh
   kasane 次の絵.png out.svg -n 2000 --parts 続き.mp4 --parts-ui stream --ground 前の動画.mp4          # 前の画面から塗り始め、背景は 10 秒で消える
   kasane 次の絵.png out.svg -n 2000 --parts 続き.mp4 --parts-ui stream --ground 背景.jpg --ground-fade 0   # 背景を消さずに下地として残す
   ```
-  - `--ground auto|rrggbb|画像|動画`（既定 `auto` = 今までどおり描く範囲の平均の色）。色はその 1 色を下地に（探索・SVG・動画の地）。画像・動画（`.mp4`・`.mov`・`.m4v`）は、部品箱の動画では画面全体（720×1280・横長 1280×720）に合わせ、始まりのコマを下地そのものにします。動画はどのコマかを `--ground-at end|秒`（既定は最後のコマ）、合わせ方を `--ground-fit cover|contain|stretch`（既定 `cover`）
+  - `--ground auto|rrggbb|画像|動画`（既定 `auto` = 描く範囲の平均の色）。色はその 1 色を下地に（探索・SVG・動画の地）。画像・動画（`.mp4`・`.mov`・`.m4v`）は、部品箱の動画では画面全体（720×1280・横長 1280×720）に合わせ、始まりのコマを下地そのものにします。動画はどのコマかを `--ground-at end|秒`（既定は最後のコマ）、合わせ方を `--ground-fit cover|contain|stretch`（既定 `cover`）
   - **背景を消す形（部品箱の動画の既定）:** 背景は `--ground-fade` 秒（既定 10）で、`--ground` を付けないときの地へ移ります（`--ground-fade-start`・`--ground-fade-curve ease|linear`）。遅くとも写真へ移り始めるまでに消えます（縮めたら知らせます）。探索・SVG・`--movie`・`--quiz` には入らず、`--ground` なしと同じです。ストリーム UI・撃ち込む UI の列や照準は、始めの `--ground-ui-in` 秒（既定 0.3）で現れます
   - **下地を残す形（`--ground-fade 0`。部品箱の動画がないときもこれ）:** 下地の上に重ねる前提で図形を探し、SVG の地にも下地の絵（描く場所の部分。BMP）を埋めます（SVG が数 MB 大きくなります）。部品箱の動画の余白だけは `--ground-margin-fade` 秒（既定 0.7。0 で残す）で今の地の色へ戻します。`--digit-grid`・`-e` とは一緒に使えません
   - `--parts` を付けるかどうかで形が変わるので、どちらの形になったかを 1 行知らせます。`--layers`・`--no-paper`・`--video`・`--morph`・`--effect`・（画像・動画の下地で）`--parts-reverse` とは一緒に使えません。6 桁の 16 進の名前のファイルは `./abcdef` と書きます
@@ -319,7 +339,7 @@ kasane in.png out.svg -q draft --effect fire.mov --effect-alpha --effect-type wi
 kasane in.png out.svg -q low --effect fire.mp4 --effect-type wildfire --effect-at 100,600 --effect-wind 0 --effect-fire-bias 0.8
 ```
 
-描いた図形と元の写真から作る動画です（GDR-ANIM-017〜020）。崩す族のほかは、頭と終わりがつながるループです。種類は `--effect-type` で選び（既定 `sakura`）、5 つの族に分かれます。
+描いた図形と元の写真から作る動画です。崩す族のほかは、頭と終わりがつながるループです。種類は `--effect-type` で選び（既定 `sakura`）、5 つの族に分かれます。
 
 | 族 | 種類 | 元になるもの | `--effect-region` | `--effect-color` |
 |---|---|---|---|---|
@@ -327,44 +347,44 @@ kasane in.png out.svg -q low --effect fire.mp4 --effect-type wildfire --effect-a
 | 降る | `snow` 雪・`rain` 雨・`confetti` 紙吹雪・`sakura-storm` 桜吹雪・`bubbles` シャボン玉 | 画面全体に新しく作る粒 | 使わない（付けると誤り） | 紙吹雪の紙の色だけ |
 | 光る | `fireflies` 蛍・`aurora` オーロラ・`rainbow` 虹・`meteor` 流れ星・`meteor-shower` 流星群・`lightning` 雷・`sparkle` 光の粒・`stars` 星空・`moon` 月・`sun` 太陽・`butterflies` 蝶 | 範囲の中に新しく作る光（蝶・虹は半透明） | 出る所（既定は種類ごと。空のものは絵の上半分） | 光の色（使う種類だけ） |
 | 揺らす | `mirage` 蜃気楼（陽炎）・`ripple` 波紋・`sway` そよぐ | 写真そのものをずらす（`sway` は描いた図形を動かす） | 揺らす所（既定は絵の下 1/3・下半分。`sway` はそよがせる図形を選ぶ範囲） | 使わない（付けると誤り。`sway` はそよがせる色） |
-| 崩す（一度きり） | `tornado-away` 竜巻で崩れる・`tornado-build` 竜巻が組み上げる・`sand` 砂になって描いた絵へ・`sand-away` 砂になって消える・`wildfire` 野火で描いた絵へ・`wildfire-away` 野火で燃え尽きる・`blackhole-away` 黒い穴に吸い込まれる・`blackhole-build` 黒い穴から組み上がる | 描いた図形の全部（竜巻・黒い穴）・写真と描いた絵（砂・野火） | 使わない（付けると誤り） | 竜巻・黒い穴は使わない（付けると誤り）・砂は縁の光の色（`sand`）か現れる地の色（`sand-away`）・野火は炎の色 |
+| 崩す（一度きり） | `tornado-away` 竜巻で崩れる・`tornado-build` 竜巻が組み上げる・`sand` 砂になって描いた絵へ・`sand-away` 砂になって消える・`wildfire` 野火で描いた絵へ・`wildfire-away` 野火で燃え尽きる・`blackhole-away` 黒い穴に吸い込まれる・`blackhole-build` 黒い穴から組み上がる・`blackhole-move` 黒い穴が動いて組み上げ直す | 描いた図形の全部（竜巻・黒い穴）・写真と描いた絵（砂・野火） | 使わない（付けると誤り） | 竜巻・黒い穴は使わない（付けると誤り）・砂は縁の光の色（`sand`）か現れる地の色（`sand-away`）・野火は炎の色 |
 
 - **散る族:** 図形の写しが現れて舞い、消えます。`sakura` は淡い桃と白の図形を桜色の花びらに、`petals` は選んだ図形を**その色のまま**花びらにします（花柄の絵の花を散らすなら `--effect-color` に花の色を渡す）。`leaves` は秋の色の図形が大きめの葉になってひらひら落ち、`embers` は火の色の図形から光る粒が立ちのぼります（火の色がなければ画面の下から）。`tornado` は範囲の真ん中に渦を回し、範囲の中の小さな図形を巻き上げます。種は小さい図形（大きさが絵の長い辺の 0.16〜1.35%）だけで、5000 を超えたら間引きます。種がなければ動画は書きません
 - **崩す族:** ループしない一度きりの動画です。`tornado-away` は、写真 → 描いた絵 → 足元に竜巻が立ち、足元に近い細かい図形から順に剥がれて渦に吸い込まれ、昇って消える → 何もないキャンバス、の流れです（部品箱の動画の逆向きの型の竜巻版）。`tornado-build` はその逆再生で、竜巻が図形を吐き出して絵を組み上げ、最後に写真になります。竜巻の足元は `--effect-at X,Y`（元の絵の座標。付けなければ絵の下の端の真ん中）。`tornado`（ループの竜巻）にも `--effect-at` を付けられます。図形をそのまま描き直すので、動画は描く大きさ（長い辺 800 まで）で書きます。風・量・`--effect-dim` は使いません
-- **黒い穴:** `blackhole-away` は、写真 → 描いた絵 → ゆっくり回る黒い穴が開き、穴に近い細かい図形から渦を巻いて吸い込まれ、縮みながら穴の縁から中へフェードして消える（1 つ 2.5 秒）→ 穴が閉じてキャンバスが残る、の流れです。穴の中の渦の腕と縁の光の輪のむらが回るので、回っているのが分かります。`blackhole-build` はその逆再生で、穴から図形が出てきて絵が組み上がり、最後に写真になります（GDR-ANIM-041）。穴の中心は `--effect-at X,Y`（既定は絵の真ん中）。値は `--effect-hole-*` で、穴の半径 `radius`（短い辺の割合。既定 0.06）・回る速さ `spin`（回転毎秒。既定 0.08。負で時計回り）・消えるまで `fade`（秒。既定 2.5）・回る数 `swirl`・開く `open`・閉じる `close`・最後に止める `hold`・順 `order near|far|random`・輪 `ring`・`ring-color`・穴の色 `color` などです（一覧は `kasane -h` の終わり）。長さ（`--effect-len`）が足りなければ描く前に誤りになります
-  - **黄金螺旋の軌跡:** `--effect-hole-trail spiral` で、穴のまわりに目が穴の中心にある黄金螺旋の線を、`golden` でそれに黄金長方形を正方形で区切った図を描きます（GDR-ANIM-042）。線は穴が開くと外から内へ描かれ（`trail-in` 秒。既定 1.5）、地面に刻んだ溝のように影が付き、図ごと穴と一緒に回ります（`trail-rotate off` で止める）。既定は穴の回る向きと逆に巻き、線が穴へ流れ込んで見えます（`trail-flip on` で同じ向き）。大きさは既定で画面全体（図がどう回っても画面を覆い、螺旋が穴に届くまで正方形を増やす）で、`trail-size 9` のように数を書くと穴の半径の倍率になります。正方形の数 `trail-squares`・向き `trail-angle`（度）・色 `trail-color`・太さ `trail-width`・濃さ `trail-alpha`・区切りの濃さ `trail-grid`・影 `trail-shadow`。`trail` が `none`（既定）のまま `trail-*` を付けると誤りです
-  - **動いて組み上げ直す:** `blackhole-move` は 1 本の動画で、1 つ目の穴（既定は横 30%）に図形が吸い込まれてフェードアウトし、穴が開いたまま 2 つ目の場所（既定は左右に返した所）へ滑り、そこから図形が出てフェードインして同じ絵が組み上がります（GDR-ANIM-043）。穴は途中で閉じず地も変わらないので、つなぎ目の点滅がありません。場所は `--effect-at` を 2 回まで（吸い込む穴・組み上げる穴。1 回だけなら 2 つ目はそれを左右に返した所）。動く長さは `--effect-hole-move`（秒。既定 2.5）、組み上げる間は既定で逆に回ります（`--effect-hole-move-spin same` で同じ向き）。長さの既定は 24 秒です。例: `kasane in.png out.svg -q low --effect move.mp4 --effect-type blackhole-move --effect-hole-trail golden`
-  - **重ねる流れ（既定）:** `blackhole-move` の既定は `--effect-hole-flow overlap` です（GDR-ANIM-044）。穴は吸い込みの始めから組み上げの終わりまで、蛇のようにうねりながら 1 つ目の場所から 2 つ目の場所へゆっくり動き続け、通った道に黒い筋を残します。図形はその時の穴へ吸い込まれ、`--effect-hole-lag` 秒（既定は (長さ − 2 × (2 + open)) ÷ 3 と 2 × fade の大きい方。24 秒で 6 秒。2 枚の絵（`--effect-hole-to`）では ÷ 3 の代わりに × 0.6 で、2 枚目を遅く出す。24 秒で 10.8 秒）後にその時の穴から出て元の場所へ戻るので、吸い込みと組み上げが重なります（lag が短いほど重なりが長い）。うねりは `--effect-hole-path snake|straight`・`snake-amp`（短い辺の割合。既定 0.12）・`snake-waves`（既定 1.5）、筋は `streak`（濃さ。既定 0.6・0 でなし）・`streak-width`（穴の半径の倍率）・`streak-life`（消えるまでの秒。0 で消えない）・`streak-color`。止まって吸い込み、動いてから組み上げる前の形は `--effect-hole-flow sequential`（`--effect-hole-move` を使う）。穴の半径の既定は 0.06 です（前は 0.09）
-  - **2 枚の絵:** `--effect-hole-to 絵` で、入力の絵（1 枚目）が吸い込まれ、2 枚目の絵が組み上がります（`blackhole-move`。GDR-ANIM-045）。2 枚目は入力と同じ大きさ（真ん中で切り抜く）・設定で描き、図形の種類と数は `--effect-hole-to-shape`（`--shape` と同じ書き方。`digit` は使えない）・`--effect-hole-to-n` で替えられます。地の色は 1 枚目から 2 枚目へなめらかに移り、最後は 2 枚目の写真で終わります。1 枚目は早めに吸い込みきります（`--effect-hole-suck 割合`。吸い込まれ始めの窓を縮める。付けなければ重ねる流れで 0.6・`sequential` で 1。1 で 2 枚目と同じ窓。GDR-ANIM-046）。`--movie`・`--quiz`・`--parts`・`-e` とは一緒に使えません。2 枚描くので時間はほぼ 2 倍です。例: `kasane a.png out.svg -q low --effect two.mp4 --effect-type blackhole-move --effect-hole-to b.png --effect-hole-to-shape triangle`
+- **黒い穴:** `blackhole-away` は、写真 → 描いた絵 → ゆっくり回る黒い穴が開き、穴に近い細かい図形から渦を巻いて吸い込まれ、縮みながら穴の縁から中へフェードして消える（1 つ 2.5 秒）→ 穴が閉じてキャンバスが残る、の流れです。穴の中の渦の腕と縁の光の輪のむらが回るので、回っているのが分かります。`blackhole-build` はその逆再生で、穴から図形が出てきて絵が組み上がり、最後に写真になります。穴の中心は `--effect-at X,Y`（既定は絵の真ん中）。値は `--effect-hole-*` で、穴の半径 `radius`（短い辺の割合。既定 0.06）・回る速さ `spin`（回転毎秒。既定 0.08。負で時計回り）・消えるまで `fade`（秒。既定 2.5）・回る数 `swirl`・開く `open`・閉じる `close`・最後に止める `hold`・順 `order near|far|random`・輪 `ring`・`ring-color`・穴の色 `color` などです（一覧は `kasane -h` の終わり）。長さ（`--effect-len`）が足りなければ描く前に誤りになります
+  - **黄金螺旋の軌跡:** `--effect-hole-trail spiral` で、穴のまわりに目が穴の中心にある黄金螺旋の線を、`golden` でそれに黄金長方形を正方形で区切った図を描きます。線は穴が開くと外から内へ描かれ（`trail-in` 秒。既定 1.5）、地面に刻んだ溝のように影が付き、図ごと穴と一緒に回ります（`trail-rotate off` で止める）。既定は穴の回る向きと逆に巻き、線が穴へ流れ込んで見えます（`trail-flip on` で同じ向き）。大きさは既定で画面全体（図がどう回っても画面を覆い、螺旋が穴に届くまで正方形を増やす）で、`trail-size 9` のように数を書くと穴の半径の倍率になります。正方形の数 `trail-squares`・向き `trail-angle`（度）・色 `trail-color`・太さ `trail-width`・濃さ `trail-alpha`・区切りの濃さ `trail-grid`・影 `trail-shadow`。`trail` が `none`（既定）のまま `trail-*` を付けると誤りです
+  - **動いて組み上げ直す:** `blackhole-move` は 1 本の動画で、1 つ目の穴（既定は横 30%）に図形が吸い込まれてフェードアウトし、穴が開いたまま 2 つ目の場所（既定は左右に返した所）へ滑り、そこから図形が出てフェードインして同じ絵が組み上がります。穴は途中で閉じず地も変わらないので、つなぎ目の点滅がありません。場所は `--effect-at` を 2 回まで（吸い込む穴・組み上げる穴。1 回だけなら 2 つ目はそれを左右に返した所）。動く長さは `--effect-hole-move`（秒。既定 2.5）、組み上げる間は既定で逆に回ります（`--effect-hole-move-spin same` で同じ向き）。長さの既定は 24 秒です。例: `kasane in.png out.svg -q low --effect move.mp4 --effect-type blackhole-move --effect-hole-trail golden`
+  - **重ねる流れ（既定）:** `blackhole-move` の既定は `--effect-hole-flow overlap` です。穴は吸い込みの始めから組み上げの終わりまで、蛇のようにうねりながら 1 つ目の場所から 2 つ目の場所へゆっくり動き続け、通った道に黒い筋を残します。図形はその時の穴へ吸い込まれ、`--effect-hole-lag` 秒（既定は (長さ − 2 × (2 + open)) ÷ 3 と 2 × fade の大きい方。24 秒で 6 秒。2 枚の絵（`--effect-hole-to`）では ÷ 3 の代わりに × 0.6 で、2 枚目を遅く出す。24 秒で 10.8 秒）後にその時の穴から出て元の場所へ戻るので、吸い込みと組み上げが重なります（lag が短いほど重なりが長い）。うねりは `--effect-hole-path snake|straight`・`snake-amp`（短い辺の割合。既定 0.12）・`snake-waves`（既定 1.5）、筋は `streak`（濃さ。既定 0.6・0 でなし）・`streak-width`（穴の半径の倍率）・`streak-life`（消えるまでの秒。0 で消えない）・`streak-color`。止まって吸い込み、動いてから組み上げる形は `--effect-hole-flow sequential`（`--effect-hole-move` を使う）
+  - **2 枚の絵:** `--effect-hole-to 絵` で、入力の絵（1 枚目）が吸い込まれ、2 枚目の絵が組み上がります（`blackhole-move`）。2 枚目は入力と同じ大きさ（真ん中で切り抜く）・設定で描き、図形の種類と数は `--effect-hole-to-shape`（`--shape` と同じ書き方。`digit` は使えない）・`--effect-hole-to-n` で替えられます。地の色は 1 枚目から 2 枚目へなめらかに移り、最後は 2 枚目の写真で終わります。1 枚目は早めに吸い込みきります（`--effect-hole-suck 割合`。吸い込まれ始めの窓を縮める。付けなければ重ねる流れで 0.6・`sequential` で 1。1 で 2 枚目と同じ窓）。`--movie`・`--quiz`・`--parts`・`-e` とは一緒に使えません。2 枚描くので時間はほぼ 2 倍です。例: `kasane a.png out.svg -q low --effect two.mp4 --effect-type blackhole-move --effect-hole-to b.png --effect-hole-to-shape triangle`
   - **別の絵へつなぐ:** `blackhole-move` なら別の絵も 1 本で書けます（上の `--effect-hole-to`）。2 本をつなぐなら、away の後に、別の絵（または別の作風で描いた同じ絵）の build をつなぐと、吸い込まれた後に穴から別の姿が組み上がります。2 本は同じ `--aspect` で書きます（画面の大きさがそろう）。build は時間の逆なので、同じ `--effect-hole-spin` のままなら away と逆に回ります（同じ向きにそろえるなら build の `spin` を負に）。`--effect-hole-hold 0` で、つなぎ目で穴が閉じている時間が短くなります。キャンバスの色は絵ごとの地の色なので、つなぎ目は 0.5 秒以内で混ぜます: `ffmpeg -i away.mp4 -i build.mp4 -filter_complex "[0][1]xfade=transition=fade:duration=0.4:offset=11.6,format=yuv420p" both.mp4`（offset は away の長さ − 0.4）
-- **そよぐ:** `sway` は、指定の色の図形とその近くの図形が風にそよぐループです（GDR-ANIM-027）。色の組を `--effect-sway 色,色[:tol=差][:amp=強さ][:speed=速さ][:near=近くの範囲][:region=ファイル+ファイル…]` で何組でも指定でき、組ごとに強さ・速さ・範囲を変えられます（既定 tol 48・amp 1・speed 1・near 0.022）。1 組だけなら `--effect-color 色` でも書けます。近くの図形も一緒に動くので、花は白いふちごとまとまって揺れます。地を塗る大きな図形は動きません。描いた絵を長い辺 1280 で描き直し、揺れの回数はループのため整数に丸めます（速さ 1 は 12 秒で 8 回）。細い茎は少しにじみます
-- **絵が流れる（花びらの組）:** `sakura`・`petals`・`leaves` にも `--effect-slide 向き[,速さ]` を付けられます。絵が鏡写しで並んで流れ、花びらは飛び立つときの絵の上の位置から舞います。ループがつながるよう、速さ（と向き）は「ループの長さで絵 2 枚分の整数倍」に丸めます（丸めた値は知らせに出る。GDR-ANIM-026）
-- **砂:** `sand` は、絵が流れながら 1 点（`--effect-at X,Y`。既定は絵の真ん中）から写真が砂になって崩れ、縁が橙に光り、下から描いた絵が現れます（`--style sketch` で描くと線画が現れる）。`sand-away` は暗い地が残ります。絵の流れは `--effect-slide 向き[,速さ]`（向きは度で 0 右へ・90 上へ・180 左へ・270 下へ、速さは絵の幅の割合毎秒で 0〜0.5。既定 `180,0.09`。`none` で流れない）で、絵を上下左右に鏡写しで並べてつなぎます。砂の粒は流れの向きへ飛びます（`--effect-wind` で変えられる）。量は粒の数。長い辺 1280 で描きます（GDR-ANIM-023）
-- **野火:** `wildfire` は、写真に 1 点（`--effect-at X,Y`。既定は横 0.5・縦 0.9 の下の真ん中）から火が付き、燃えやすさのむら・風・飛び火で不規則に燃え広がります。前線の先は焦げ、前線は炎の舌を上げて燃え、後ろは炭になり、炭がまだらに崩れて下から描いた絵が現れます。煙と火の粉も上がります。`wildfire-away` は焼け野原の地が残ります（GDR-ANIM-031）
+- **そよぐ:** `sway` は、指定の色の図形とその近くの図形が風にそよぐループです。色の組を `--effect-sway 色,色[:tol=差][:amp=強さ][:speed=速さ][:near=近くの範囲][:region=ファイル+ファイル…]` で何組でも指定でき、組ごとに強さ・速さ・範囲を変えられます（既定 tol 48・amp 1・speed 1・near 0.022）。1 組だけなら `--effect-color 色` でも書けます。近くの図形も一緒に動くので、花は白いふちごとまとまって揺れます。地を塗る大きな図形は動きません。描いた絵を長い辺 1280 で描き直し、揺れの回数はループのため整数に丸めます（速さ 1 は 12 秒で 8 回）。細い茎は少しにじみます
+- **絵が流れる（花びらの組）:** `sakura`・`petals`・`leaves` にも `--effect-slide 向き[,速さ]` を付けられます。絵が鏡写しで並んで流れ、花びらは飛び立つときの絵の上の位置から舞います。ループがつながるよう、速さ（と向き）は「ループの長さで絵 2 枚分の整数倍」に丸めます（丸めた値は知らせに出る）
+- **砂:** `sand` は、絵が流れながら 1 点（`--effect-at X,Y`。既定は絵の真ん中）から写真が砂になって崩れ、縁が橙に光り、下から描いた絵が現れます（`--style sketch` で描くと線画が現れる）。`sand-away` は暗い地が残ります。絵の流れは `--effect-slide 向き[,速さ]`（向きは度で 0 右へ・90 上へ・180 左へ・270 下へ、速さは絵の幅の割合毎秒で 0〜0.5。既定 `180,0.09`。`none` で流れない）で、絵を上下左右に鏡写しで並べてつなぎます。砂の粒は流れの向きへ飛びます（`--effect-wind` で変えられる）。量は粒の数。長い辺 1280 で描きます
+- **野火:** `wildfire` は、写真に 1 点（`--effect-at X,Y`。既定は横 0.5・縦 0.9 の下の真ん中）から火が付き、燃えやすさのむら・風・飛び火で不規則に燃え広がります。前線の先は焦げ、前線は炎の舌を上げて燃え、後ろは炭になり、炭がまだらに崩れて下から描いた絵が現れます。煙と火の粉も上がります。`wildfire-away` は焼け野原の地が残ります
   - **下に動画を出す:** `--effect-alpha`（`.mov`）で書くと、燃え尽きた所が透明になります。編集ソフトで下に好きな動画を置けば、野火の跡から動画が現れます。重ね方は**通常**です（写真が入っているので加算では重ねません）。透明では `wildfire` と `wildfire-away` は同じ動画です。ProRes は大きく、1280×966 の 15 秒で 470MB ほど
   - 流れ: 火が付くまで `hold` 秒（既定 1.5）写真のまま → 広がる → 最後の数秒（既定 4 秒。燃える・炭・崩れる・煙の長さから決まる）で下のもので止まります。値を長くして広がる時間が 3 秒に足りなければ誤りになり、要る長さを知らせます
   - **下に別の絵を出す:** `--effect-under 絵`。描いた絵（`wildfire`）・焼け野原（`wildfire-away`）の代わりに、その絵が燃えた跡から現れます。絵は写真と同じ縦横比に真ん中で切り抜き、大きさを合わせます。`--effect-alpha` とは一緒に使えません（透明では下のものを入れないので、編集ソフトで置く）
-  - **順に燃え継ぐ:** `--effect-under` を何回でも書くと、写真 → 1 枚目 → 2 枚目 … と段ごとに燃え継ぎます（8 枚まで。GDR-ANIM-032）。前の段が燃え尽きて煙も消えてから、次の段の絵を `hold` 秒見せて火が付きます。最後の絵は残して終わります（`--effect-fire-last burn` で最後の絵も燃やし、描いた絵か焼け野原が現れる）。段ごとの値は部品箱の完成形の文字と同じく、カンマで段の順に並べます（足りない段は最後の値）: `--effect-fire-spread 25,15`・`--effect-fire-hold 1.5,3`。火の付く所は `--effect-at` を段の数だけ書きます（書かなければ 下の真ん中 → 左下 → 右下 を回す）。長さを合わせるときの上限は 180 秒です。前の段が燃え尽きる前に次の段を燃え始めさせるなら `--effect-fire-overlap 秒`（次の火を早める長さ。段の境ごとにカンマ。前の段の燃え尽きた所から次の段の火が見え、炎・煙・火の粉は `--effect-fire-fadein 秒` でフェードインする。既定 0 で重ねない）
-  - **炎の色と動き（GDR-ANIM-033）:** 色の組 `--effect-fire-palette natural|blue|green|purple|white|rainbow`（段ごとにカンマ。`natural` は `--effect-color` の色で、`--effect-color` もカンマで段ごとに並べられる）。芯と終わりの色は `--effect-fire-core-color`・`--effect-fire-deep-color`（段ごと。`auto` で組から）。遅く燃える所ほど赤く冷める `--effect-fire-cool`、炎を下に現れる絵の色に寄せる `--effect-fire-tint`（焼け野原・透明では使わない）。動きは `--effect-fire-rise`（舌の流れる速さ）・`tongue-width`・`tongue-len`・`smoke-life`・`spark-life`・ちらつき `flicker`（既定 0.15。0 で前と同じ）・突風 `gust`・`gust-period`。例: `--effect-fire-palette natural,blue --effect-fire-gust 0.5`
-  - **まわりへの効き（GDR-ANIM-034）:** 照り返し `--effect-fire-glow`（燃えていない絵を炎の色で照らす）・光のにじみ `bloom`・陽炎 `haze`（`haze-len`・`haze-speed`）・届く半径 `reach`・火が付く瞬間の光 `ignite`（`ignite-len`・`ignite-radius`。飛び火にも小さく）と画面の揺れ `ignite-shake`（既定 0）・灰 `ash`（`ash-life`・`ash-color`・`ash-size`・`ash-rise`）。どれも 0 でなし（全部 0 で前と同じ）。透明でも使える（陽炎は透けた所の下のものを揺らさない）
-  - **燃え方の型（GDR-ANIM-035）:** `--effect-fire-style paper` で紙が燃える見た目（前線の先が広く茶に焦げ、細く光る縁が進み、焦げた縁のすぐ後ろで下のものが現れる。飛び火なし・炎は小さく・灰は多め）。型は書かなかった `--effect-fire-*` の既定を紙の組にするだけで、書いた値が優先する（`--effect-fire-style paper --effect-fire-flame 0.8` など）。焦げの濃さと色は `--effect-fire-scorch`・`--effect-fire-scorch-color`
-  - **動画の層（GDR-ANIM-036）:** 入力と `--effect-under` に動画（`.mp4`・`.mov`・`.m4v`）を使える（画像と混ぜてよい）。燃やす側の動画は流れながら燃え、下の動画は現れた所から流れる。描く絵（SVG）は入力の動画の `--effect-video-start` の秒のコマから。層 0 が入力・層 k が k 番目の `--effect-under` で、層ごとの値はカンマで: どの秒から `--effect-video-start`・いつから流すか `--effect-video-from start|reveal`（既定 `reveal` は見え始めてから）・足りないとき `--effect-video-end loop|hold`。音は `--effect-video-audio none|follow|層の番号`（既定 `none`。`follow` は燃え継ぐのに合わせて層から層へ音が移る。音量 `--effect-video-volume`・`--effect-video-audio-fade-in`・`fade-out`・`curve`・`xfade`。透明とは使えない）。例: `kasane top.mp4 out.svg -q draft --effect fire.mp4 --effect-type wildfire --effect-under bottom.mp4 --effect-fire-spread 15 --effect-video-audio follow`
-  - **音の差し込みと合図の表（GDR-IO-023・024）:** 既定は音なし。自分の音のファイルを `--effect-fire-se 種類=ファイル[@倍率],…` で差し込む（部品箱の `--parts-se` と同じ書き方。倍率 0〜2）。`ignite`（段の火）・`spot`（飛び火）・`peak`（いちばん燃えている時）・`end`（段の終わり。最後の段の終わりは動画の終わりなので鳴らない）は 1 回鳴らし、`burn` は燃えている間ずっと繰り返して、大きさを燃えている広さに合わせる（`--effect-fire-se-follow 0` で一定）。値は `--effect-fire-se-volume`・`se-follow`・`se-xfade`・`se-fade-in`・`se-fade-out`。動画の層の音と一緒なら足して鳴る。透明とは使えない。例: `--effect-fire-se burn=fire_loop.wav,ignite=match.wav@0.8`。`--effect-fire-cues on` で `{動画の名前}.cues.txt`（火・飛び火・いちばん燃えている時刻・段の終わり。部品箱の合図の表と同じ形）を書く（透明でも書ける）
+  - **順に燃え継ぐ:** `--effect-under` を何回でも書くと、写真 → 1 枚目 → 2 枚目 … と段ごとに燃え継ぎます（8 枚まで）。前の段が燃え尽きて煙も消えてから、次の段の絵を `hold` 秒見せて火が付きます。最後の絵は残して終わります（`--effect-fire-last burn` で最後の絵も燃やし、描いた絵か焼け野原が現れる）。段ごとの値は部品箱の完成形の文字と同じく、カンマで段の順に並べます（足りない段は最後の値）: `--effect-fire-spread 25,15`・`--effect-fire-hold 1.5,3`。火の付く所は `--effect-at` を段の数だけ書きます（書かなければ 下の真ん中 → 左下 → 右下 を回す）。長さを合わせるときの上限は 180 秒です。前の段が燃え尽きる前に次の段を燃え始めさせるなら `--effect-fire-overlap 秒`（次の火を早める長さ。段の境ごとにカンマ。前の段の燃え尽きた所から次の段の火が見え、炎・煙・火の粉は `--effect-fire-fadein 秒` でフェードインする。既定 0 で重ねない）
+  - **炎の色と動き:** 色の組 `--effect-fire-palette natural|blue|green|purple|white|rainbow`（段ごとにカンマ。`natural` は `--effect-color` の色で、`--effect-color` もカンマで段ごとに並べられる）。芯と終わりの色は `--effect-fire-core-color`・`--effect-fire-deep-color`（段ごと。`auto` で組から）。遅く燃える所ほど赤く冷める `--effect-fire-cool`、炎を下に現れる絵の色に寄せる `--effect-fire-tint`（焼け野原・透明では使わない）。動きは `--effect-fire-rise`（舌の流れる速さ）・`tongue-width`・`tongue-len`・`smoke-life`・`spark-life`・ちらつき `flicker`（既定 0.15。0 でなし）・突風 `gust`・`gust-period`。例: `--effect-fire-palette natural,blue --effect-fire-gust 0.5`
+  - **まわりへの効き:** 照り返し `--effect-fire-glow`（燃えていない絵を炎の色で照らす）・光のにじみ `bloom`・陽炎 `haze`（`haze-len`・`haze-speed`）・届く半径 `reach`・火が付く瞬間の光 `ignite`（`ignite-len`・`ignite-radius`。飛び火にも小さく）と画面の揺れ `ignite-shake`（既定 0）・灰 `ash`（`ash-life`・`ash-color`・`ash-size`・`ash-rise`）。どれも 0 でなし。透明でも使える（陽炎は透けた所の下のものを揺らさない）
+  - **燃え方の型:** `--effect-fire-style paper` で紙が燃える見た目（前線の先が広く茶に焦げ、細く光る縁が進み、焦げた縁のすぐ後ろで下のものが現れる。飛び火なし・炎は小さく・灰は多め）。型は書かなかった `--effect-fire-*` の既定を紙の組にするだけで、書いた値が優先する（`--effect-fire-style paper --effect-fire-flame 0.8` など）。焦げの濃さと色は `--effect-fire-scorch`・`--effect-fire-scorch-color`
+  - **動画の層:** 入力と `--effect-under` に動画（`.mp4`・`.mov`・`.m4v`）を使える（画像と混ぜてよい）。燃やす側の動画は流れながら燃え、下の動画は現れた所から流れる。描く絵（SVG）は入力の動画の `--effect-video-start` の秒のコマから。層 0 が入力・層 k が k 番目の `--effect-under` で、層ごとの値はカンマで: どの秒から `--effect-video-start`・いつから流すか `--effect-video-from start|reveal`（既定 `reveal` は見え始めてから）・足りないとき `--effect-video-end loop|hold`。音は `--effect-video-audio none|follow|層の番号`（既定 `none`。`follow` は燃え継ぐのに合わせて層から層へ音が移る。音量 `--effect-video-volume`・`--effect-video-audio-fade-in`・`fade-out`・`curve`・`xfade`。透明とは使えない）。例: `kasane top.mp4 out.svg -q draft --effect fire.mp4 --effect-type wildfire --effect-under bottom.mp4 --effect-fire-spread 15 --effect-video-audio follow`
+  - **音の差し込みと合図の表:** 既定は音なし。自分の音のファイルを `--effect-fire-se 種類=ファイル[@倍率],…` で差し込む（部品箱の `--parts-se` と同じ書き方。倍率 0〜2）。`ignite`（段の火）・`spot`（飛び火）・`peak`（いちばん燃えている時）・`end`（段の終わり。最後の段の終わりは動画の終わりなので鳴らない）は 1 回鳴らし、`burn` は燃えている間ずっと繰り返して、大きさを燃えている広さに合わせる（`--effect-fire-se-follow 0` で一定）。値は `--effect-fire-se-volume`・`se-follow`・`se-xfade`・`se-fade-in`・`se-fade-out`。動画の層の音と一緒なら足して鳴る。透明とは使えない。例: `--effect-fire-se burn=fire_loop.wav,ignite=match.wav@0.8`。`--effect-fire-cues on` で `{動画の名前}.cues.txt`（火・飛び火・いちばん燃えている時刻・段の終わり。部品箱の合図の表と同じ形）を書く（透明でも書ける）
   - **燃える速さ:** `--effect-fire-spread 秒`（3〜55）で燃え広がる時間を決めます。長いほどゆっくり燃えます。`--effect-len` を付けなければ、長さを「火が付くまで + 燃え広がる + 終わり」に合わせます（例: `--effect-fire-spread 25` で 30.5 秒）。付けなければ、燃え広がる時間は長さから決まります（既定 15 秒で 9.5 秒）
   - 風: `--effect-wind 度`（既定 90 = 上へ）の向きの風下へ速く広がり、炎・煙・火の粉が傾きます。強さは `--effect-fire-bias`。炎の色は `--effect-color`（既定 `ff8c28`。芯は明るい成分ほど白へ寄せる）。火の粉の量は `--effect-amount` と `--effect-fire-sparks`
   - 値は全部 `--effect-fire-*` で変えられます（部品箱の `--parts-hype-*` と同じ形。一覧と範囲・既定は `kasane --help` の終わり）: `spread`（燃え広がる時間）・`hold`（火が付くまで）・`fuel`（むら。0 で丸く）・`patch`（むらの大きさ）・`bias`（風の強さ）・`spots`（飛び火の数）・`rough`（前線のぎざぎざ）・`heat`（焦げ）・`burn`（燃える長さ）・`char`（炭の長さ）・`fade`（崩れる長さ）・`flame`（炎の高さ。0 でなし）・`smoke`（煙の量。0 でなし）・`sparks`（火の粉。0 でなし）・`char-color`（炭の色）・`smoke-color`（煙の色）・`ground`（`wildfire-away` の地の色）
   - 長い辺 1280 で描きます（写真は元の解像度から、描いた絵は図形を拡大して描き直す）。1280×966 の 15 秒で、描くのと合わせて 6 秒ほど（Apple M4）
 - **色:** `--effect-color rrggbb,…`。散る族は図形の塗りの色（SVG の `fill`）との差が 48 以内のもの。半透明の図形の塗りの色は、写真の見た目より明るい・濃い側に振れます。紙吹雪と蝶の色は、付けなければ写真から取ります（鮮やかな色を多い順に 6 色まで）
 - **風の向き:** `--effect-wind 度`（0 右へ・90 上へ・180 左へ・270 下へ）。既定は種類ごと（桜 180・雪 200・雨 250・流れ星 210 など）。風を使わない種類に付けても誤りにはせず、「使わない指定」と知らせます（量も同じ）
-- **量:** `--effect-amount 倍率`（0.1〜5。既定 1）。`sakura`・`petals`・`leaves` は `--effect-count 枚数`（1〜10000）で、画面の中に同時に出ている花びら・葉の枚数の平均を指定できます（作って数え、合うまで倍率を直す。知らせに「同時に平均 X 枚」と出る。GDR-ANIM-025）。**長さ:** `--effect-len 秒`（10〜60。既定 15）。散り方は `--seed` で変わります（描く図形も少し変わります）
+- **量:** `--effect-amount 倍率`（0.1〜5。既定 1）。`sakura`・`petals`・`leaves` は `--effect-count 枚数`（1〜10000）で、画面の中に同時に出ている花びら・葉の枚数の平均を指定できます（作って数え、合うまで倍率を直す。知らせに「同時に平均 X 枚」と出る）。**長さ:** `--effect-len 秒`（10〜60。既定 15。`blackhole-move` は 24、野火は燃える時間に合わせる）。散り方は `--seed` で変わります（描く図形も少し変わります）
 - **背景を暗くする:** `--effect-dim 割合`（0〜1。既定 0）。光る族は暗い所で映えるので、明るい写真では `--effect-dim 0.5` ほどを付けてください。雪・雨も明るい写真では見えにくくなります
 - **雷:** 画面全体が一瞬明るくなります。光に敏感な人のために、どの 1 秒にも明滅は 3 回までにしています
 - **大きさ:** 画面（余白を含む）の長い辺が 1920 までの大きさで書きます。入力が描く大きさ（長い辺 800）より大きければ、背景は元の解像度から作ります（元の絵を直接渡すとくっきりします）。`--aspect 9:16` などで画面の比を変えると、余白はぼかした絵で埋まり、降るものは余白にも出ます
 - 背景は作風の下ごしらえの前の写真です（作風を付けても背景は写真のまま。種の色は作風の後の色）。図形を使わない種類でも SVG は描きます（`-q draft` で速く描いても動画は同じ）
 - 1 枚で描くときだけ使えます（`--layers`・`--morph` とは一緒に使えません）。`--movie`・`--quiz`・`--parts` とは一緒に書けます
-- **透明で書き出す:** `--effect-alpha`（`--effect` は `.mov`）。写真を入れず、エフェクトだけを透明付きの ProRes 4444 で書きます（GDR-ANIM-021・GDR-IO-016）。編集ソフトで写真や人物の層と重ねれば、空を人物の後ろに、雪を前後に、といった重ね方ができます。散る・降る・光る族と砂・野火で使えます（揺らす族と竜巻の崩す族は写真ごと動かすので使えません）
-  - **砂（`sand`・`sand-away`）:** 写真は入り、崩れた所が透明になります（崩れる写真・砂粒・光る縁だけ）。下に現れるもの（描いた絵・暗い地）は入らないので、編集ソフトで好きな絵や動画を下に置きます。描いた絵を置くなら PNG にして、知らせの位置・大きさで置いてください。絵が流れるときは下のものは流れないので、付けないときと同じ絵にするなら `--effect-slide none` にします（GDR-ANIM-024）
-  - **野火（`wildfire`・`wildfire-away`）:** 未燃の写真・焦げ・炎・炭は不透明、燃え尽きた所は透明、崩れる途中・煙は半透明です。下のものは入りません。重ね方は通常です。火の粉の光（加算）は、燃え尽きた所の上では付けないときより少し暗く見えます（GDR-ANIM-031）
+- **透明で書き出す:** `--effect-alpha`（`--effect` は `.mov`）。写真を入れず、エフェクトだけを透明付きの ProRes 4444 で書きます。編集ソフトで写真や人物の層と重ねれば、空を人物の後ろに、雪を前後に、といった重ね方ができます。散る・降る・光る族と砂・野火で使えます（揺らす族と、竜巻・黒い穴の崩す族は写真ごと動かすので使えません）
+  - **砂（`sand`・`sand-away`）:** 写真は入り、崩れた所が透明になります（崩れる写真・砂粒・光る縁だけ）。下に現れるもの（描いた絵・暗い地）は入らないので、編集ソフトで好きな絵や動画を下に置きます。描いた絵を置くなら PNG にして、知らせの位置・大きさで置いてください。絵が流れるときは下のものは流れないので、付けないときと同じ絵にするなら `--effect-slide none` にします
+  - **野火（`wildfire`・`wildfire-away`）:** 未燃の写真・焦げ・炎・炭は不透明、燃え尽きた所は透明、崩れる途中・煙は半透明です。下のものは入りません。重ね方は通常です。火の粉の光（加算）は、燃え尽きた所の上では付けないときより少し暗く見えます
   - 画面の大きさと絵の置き場所は付けないときと同じで、知らせに「絵は左上 (x, y) に 幅×高さ」と出ます。`--aspect` の余白も透明です（ぼかした絵は入りません）
   - 重ね方: 半透明の種類（散る族・降る族・月・虹・蝶）は**通常**で重ねます。光を足すだけの種類（`embers`・`fireflies`・`aurora`・`meteor`・`meteor-shower`・`lightning`・`sparkle`・`stars`・`sun`）は**加算**で重ねると、付けないときと同じ明るさになります（通常で重ねると、明るい写真の上では光が弱く見えます）
   - `--effect-dim` は黒い半透明の膜として入ります（通常の重ね方でだけ効きます）
@@ -376,7 +396,6 @@ kasane in.png out.svg -q low --effect fire.mp4 --effect-type wildfire --effect-a
 
 - **主役だけ描く（背景を透明に）:** `--region` に主役の範囲（多角形か白黒の絵）を渡すと、範囲の外は描かず透明になります。範囲の白黒の絵は `scripts/cutout.py` で作れます（無地・単色に近い背景は道具だけで、空と街並みのような背景は主役を大まかに囲む多角形と合わせて。使い方は道具の頭のコメント）
 - **地を透明に:** `--no-paper` を `sketch`・`pencil`・`blueprint`・`chalk` に付けると、紙の色（白・青・深緑）を透明にして線だけを残します（SVG の `<mask>`。ブラウザ・sips で描けます）
-
 - **透明な所のある絵**（PNG のロゴ・アイコン・切り抜いた写真）は、不透明な所（α ≥ 128）だけを描き、SVG の透明な所は透明のままにします。縮めるときは不透明な画素だけを平均するので、輪郭が黒くなりません。半透明（影など）は、半分より濃い所を不透明として扱います。動画では透明な所を白で表します。`--morph` では透明を見ません。`scripts/quality.sh` は、入力の不透明な所だけで比べます
 - **止めどころ:** 評価の中の差が、平均（RMSE）で 0.4 以下、どの画素でも 8 階調以下になったら、`-n` の数より前に止めます（「…N 枚目で止めました」と表示）。ここから先は、ブラウザや sips の描き方との差より細かい所を合わせるだけで、描いた画質は上がらず、時間と SVG の大きさが増えます。文字・線画・図・ロゴ・平たい色の絵で効きます（例: 線画 3.0MB → 1.05MB・図 1.6MB → 0.71MB で画質はむしろ少し上がる。12×9 の絵は 3835 枚・400KB → 670 枚ほど・13KB）。写真はここまで下がらないので、最後まで描きます
 - **文字・線画・図:** `-q low` でも 18px の文字・1px の線まで元の絵と見分けが付きません。図形が画素を覆う割合を 1 画素あたり 6 本の線で数えるので、水平に近い縁もそろいます（sips で描くと文字 53dB・線画 55dB ほど）。既定でも途中で止まるので、そのまま使えます。イラスト（アニメ調など輪郭と平たい色の絵）は止まりませんが、描いた画質は 1 万枚ほどで頭打ちなので、`-q low` で足ります
@@ -440,9 +459,11 @@ kasane in.jpg out.svg --layers layers.txt --preview out.html           # 仕上�
 
 既定の設定では三角形がいちばん元の絵に近くなります（楕円より 1dB ほど良い）。図形の少ない `--draft` では楕円のほうがわずかに良く、見た目もなめらかなので、既定は楕円のままにしています。いちばん忠実にしたいときは `--shape triangle` を使ってください。`-q high` では楕円 45.6dB・三角形 46.3dB です。
 
+複数の種類を選ぶと、候補は均等に作りますが、採られる割合は絵によります（基準の写真では三角形が 8 割を超えました）。種類をまたいで画質を比べるときは `scripts/quality.sh` の値を使います（kasane が出す「評価の中の値」は、種類の間では比べられません）。
+
 ### 数字の図形（`--shape digit`）
 
-0〜9 の数字の形（フォントの字形）を、位置・大きさ・向き・色を探して重ねます（GDR-FIT-016。macOS・iOS だけ）。`--digit-order pi` で、置く順を円周率 3, 1, 4, 1, 5, 9, … にできます。
+0〜9 の数字の形（フォントの字形）を、位置・大きさ・向き・色を探して重ねます（macOS・iOS だけ）。`--digit-order pi` で、置く順を円周率 3, 1, 4, 1, 5, 9, … にできます。
 
 ```sh
 kasane in.png out.svg --shape digit --digit-order pi --digit-tilt 30 -a 1 -n 2500 --digit-min 5
@@ -458,12 +479,12 @@ kasane in.png out.svg --shape digit --digit-order pi --digit-tilt 30 -a 1 -n 250
 
 - 既定（半透明・45000 枚）では元の絵に近くなりますが、数字が重なって読めません。数字を見せたいときは `-a 1`（不透明）・`-n 1500〜3000`・`--digit-min 5〜7` にします
 - SVG は字形を `<defs>` に 1 回だけ書き、`<use>` で置きます
-- 部品箱の動画（`--parts`）でも数字の形で飛びます。メーター（`--parts-hype`）は割合と数の文字の代わりに、着いた数だけ数字を右から詰めて並べ、あふれたら左から消えます（`--digit-order pi` なら 3.14159…。`--parts-hype-meter-digits off` で今までの文字）。円周率ではファインマン・ポイント（小数 762〜767 桁の 999999）が赤で、そこだけ動画全体をスローにして 1 桁ずつ出し、1 秒止め、左の端で切れるまでゆっくり流します（これは円周率の既定の台本 `pi-feynman`。どこを強調するかは演出の台本で好きに書けます。下の「演出の台本」。値は `--parts-hype-meter-digits-mark`・`-mark-color`・`-mark-step`・`-mark-hold`・`-mark-scroll`。`--parts-hype-meter-digits-mark-slow meter` なら動画は遅くせずメーターの列だけ遅らせ、後で `--parts-hype-meter-digits-catch` の速さで追いつく）
+- 部品箱の動画（`--parts`）でも数字の形で飛びます。メーター（`--parts-hype`）は割合と数の文字の代わりに、着いた数だけ数字を右から詰めて並べ、あふれたら左から消えます（`--digit-order pi` なら 3.14159…。`--parts-hype-meter-digits off` で割合と数の文字）。円周率ではファインマン・ポイント（小数 762〜767 桁の 999999）が赤で、そこだけ動画全体をスローにして 1 桁ずつ出し、1 秒止め、左の端で切れるまでゆっくり流します（これは円周率の既定の台本 `pi-feynman`。どこを強調するかは演出の台本で好きに書けます。下の「演出の台本」。値は `--parts-hype-meter-digits-mark`・`-mark-color`・`-mark-step`・`-mark-hold`・`-mark-scroll`。`--parts-hype-meter-digits-mark-slow meter` なら動画は遅くせずメーターの列だけ遅らせ、後で `--parts-hype-meter-digits-catch` の速さで追いつく）
 - 箱を使わないストリーム UI（`--parts-ui stream`）では、数字の列が右から流れ、左の端で数字の図形に変わってはまります（部品箱の動画の節）
 
 #### 演出の台本（`--parts-script`）・数字の列のファイル
 
-部品箱の動画（箱 UI のメーター・ストリーム UI）の演出を、src（置く字の列の源）の中身に結び付けた台本のテキストで書けます（GDR-ANIM-040）。kasane は src が円周率か e か歌詞かを知らず、台本は列の中身と番号だけを見ます。円周率のファインマン・ポイントも、組み込みの台本 `pi-feynman`（`find=999999 color=auto slow=auto hold=auto ease=auto scroll=auto`）の 1 行です。
+部品箱の動画（箱 UI のメーター・ストリーム UI）の演出を、src（置く字の列の源）の中身に結び付けた台本のテキストで書けます。kasane は src が円周率か e か歌詞かを知らず、台本は列の中身と番号だけを見ます。円周率のファインマン・ポイントも、組み込みの台本 `pi-feynman`（`find=999999 color=auto slow=auto hold=auto ease=auto scroll=auto`）の 1 行です。
 
 ```text
 # e.script（1 行 = どこで + 何を。語の頭の # から行末はコメント）
@@ -498,16 +519,16 @@ kasane in.png out.svg --shape digit -a 1 -n 600 --digit-min 5 --digit-tilt 30 \
 - 同じ字に効く値は、キーごとに後の行が勝ちます
 - `--parts-script` は何回でも書け、書いた順に行をつなぎます。組み込みの名前（`pi-feynman`）・`none`（台本なし）・ファイルのパスの順に解きます（同じ名前のファイルは `./none`）
 - `--parts-script` を書かず、印のオプションが `auto` なら、src の既定の台本を読みます（今は円周率 → `pi-feynman` だけ）。印のオプションに範囲を書くと、それが台本の行の近道になります（1 つ目の範囲は色と時間の効果、2 つ目からは色だけ）。`off` で印なし。印のオプションの番号は小数の桁（ファインマン・ポイントは 762-767）、台本の `n=` は列の番号（763-768）です
-- 撃ち込む UI（`--parts-ui shot`）では使えません。`t=`・`cue=`・`speed`・`zoom`・`shake`・`flash`・`text`・`se` は次の段で作るキーとして予約しています
+- 撃ち込む UI（`--parts-ui shot`）では使えません。`t=`・`cue=`・`speed`・`zoom`・`shake`・`flash`・`text`・`se` は使えません（先の版のために取ってあります）
 - 数字の列のファイル: `--digit-order-file 名前.txt --digit-order-file-as digits` で、0〜9 と空白だけのファイルを数字の列（`--digit-order` の数字の列と同じ。箱 UI のメーターも使える）として読みます。`scripts/digits.sh 名前 桁の数` は、`bc` で無理数の桁を求めて数字だけを書き出します（多めに求めて切る。頭の 0 は落とす）
 - `--digit-order-point auto|on|off`: メーター・流れる列で頭の字の後に小数点を書くか（`auto` は `--digit-order pi` のときだけ on）。`on` なら e も `2.718…` と流れます
 - `--layers`・`--morph`・`--effect`・縁の線や格子の作風（`stainedglass`・`pixelart`）とは一緒に使えません
 
 #### 好きな字・文で描く（文字の図形・`--digit-order-text`）
 
-数字の代わりに好きな字を、円周率と同じく探して重ねられます（文字の図形。GDR-FIT-020）。`--digit-chars` で字の組を決め、`--digit-order random` で乱数の順に置きます。`--digit-order-text`・`--digit-order-file` では、文（応援メッセージ・歌詞など）の字の順に置きます（文の順。字の組は文から取ります）。文が図形の数より短ければ、残りは図形で補います（GDR-FIT-021。`--digit-order-fill`）。ファイルはどの形式でも字として読めます（`--digit-order-file-as`。絵や実行ファイルを `bytes` で読むと「バイナリっぽい」字の列になります）。
+数字の代わりに好きな字を、円周率と同じく探して重ねられます（文字の図形）。`--digit-chars` で字の組を決め、`--digit-order random` で乱数の順に置きます。`--digit-order-text`・`--digit-order-file` では、文（応援メッセージ・歌詞など）の字の順に置きます（文の順。字の組は文から取ります）。文が図形の数より短ければ、残りは図形で補います（`--digit-order-fill`）。ファイルはどの形式でも字として読めます（`--digit-order-file-as`。絵や実行ファイルを `bytes` で読むと「バイナリっぽい」字の列になります）。
 
-```
+```sh
 kasane in.png out.svg --shape digit --digit-chars "ニサ京エカ水日月空鳥心東森" --digit-order random -n 1500 --parts out.mp4 --parts-ui stream
 kasane in.png out.svg --shape digit --digit-order-text "がんばれ！いつも応援してるよ。" -n 1500 --parts out.mp4 --parts-ui stream
 kasane in.png out.svg --shape digit --digit-order-file lyrics.lrc -n 3000 --digit-tilt 30 --digit-min 8
@@ -523,7 +544,7 @@ kasane in.png out.svg --shape digit --digit-order-text "がんばれ！" --digit
 | `--digit-order-file-as` | `text`・`lossy`・`bytes`・`hex` | `text` | `text` は UTF-8 の文として丸ごと読む（読めなければ誤り。時刻付きの歌詞 LRC なら、時刻の印のない行を読まず、行を時刻の順に並べ、行の中の時刻 `<分:秒.xx>` を外す）。`lossy` は UTF-8 で読めないバイトを飛ばす。`bytes` は 1 バイトを 1 字（Windows-1252。PNG の頭は `‰PNG`）。`hex` は 1 バイトを 16 進の 2 字（`89504E47…`）。`lossy`・`bytes`・`hex` は置ける字が図形の数に届くまでしか読まない |
 | `--digit-order-file-max` | 1〜4096 MiB | 16 | ファイルを読む上限（`lossy`・`bytes`・`hex` はここで止め、`text` は超えたら誤り） |
 | `--digit-order-fill` | `--shape` と同じ書き方・`repeat`・`kaomoji` | `ellipse` | 文が図形の数より短いとき、残りを補う図形。`ellipse,rect,triangle` のように並べると図形ごとに乱数で選ぶ。`repeat` は文を頭から繰り返す。`kaomoji` は顔文字で補う（下） |
-| `--digit-order-fill-kaomoji` | 顔文字を空白で区切る | 空（組み込みの 20 個） | 顔文字で補うときの一覧（GDR-FIT-022）。空白を含む顔文字は書けない |
+| `--digit-order-fill-kaomoji` | 顔文字を空白で区切る | 空（組み込みの 20 個） | 顔文字で補うときの一覧。空白を含む顔文字は書けない |
 | `--digit-order-fill-kaomoji-whole` | 0 以上 | 40 | 顔文字で補う頭の何枚を、顔文字を丸ごと 1 枚の図形にするか（大きな図形）。その後は顔文字の字を 1 字ずつ置く |
 
 - 字は字の枠の位置のまま置きます（ストリーム UI の帯で文として読めます）。全角と半角が混ざっていてもかまいません
@@ -537,7 +558,7 @@ kasane in.png out.svg --shape digit --digit-order-text "がんばれ！" --digit
 
 #### 行・塊・画像を 1 つの部品にする（`--digit-order-unit`）
 
-文の順の src を、何を 1 つの部品にするかで区切れます（GDR-FIT-023・GDR-FIT-024）。顔文字を 1 行に 1 つ書けば、顔文字が丸ごと 1 つの図形になります。行のパスの画像の形（シルエット）も部品にできます。
+文の順の src を、何を 1 つの部品にするかで区切れます。顔文字を 1 行に 1 つ書けば、顔文字が丸ごと 1 つの図形になります。行のパスの画像の形（シルエット）も部品にできます。
 
 ```sh
 # 1 行 = 1 部品（顔文字・I love you は丸ごと 1 つの図形。空白は空く）
@@ -559,7 +580,7 @@ kasane in.png out.svg --shape digit --digit-order-file mix.txt --digit-order-uni
 
 | オプション | 範囲 | 既定 | 意味 |
 |---|---|---|---|
-| `--digit-order-unit` | `char`・`line`・`word`・`image`・`mixed` | `char` | `char` は 1 字ずつ（今まで）。`line` は 1 行（頭と終わりの空白を除く）を丸ごと 1 つの字形に。`word` は空白で区切った塊を丸ごと。`image` は 1 行が 1 つの画像のパス。`mixed` は行の頭の記号で選ぶ |
+| `--digit-order-unit` | `char`・`line`・`word`・`image`・`mixed` | `char` | `char` は 1 字ずつ（既定）。`line` は 1 行（頭と終わりの空白を除く）を丸ごと 1 つの字形に。`word` は空白で区切った塊を丸ごと。`image` は 1 行が 1 つの画像のパス。`mixed` は行の頭の記号で選ぶ |
 | `--digit-order-unit-max` | 1〜64 | 16 | 1 つの塊の置く字の数の上限（空白は数えない。超える塊は頭から切って知らせる。`line`・`word`・`mixed`） |
 | `--digit-order-prefix-whole`・`-image`・`-escape` | 1 字 | `=`・`@`・`\` | `mixed` の行の頭の記号。`\` は次の字が記号の字のときだけ消える（`\(^o^)/` はそのまま） |
 | `--digit-image-threshold` | 0〜1 | 0.5 | 画像の形の閾値。透明のある画像は不透明度がこれ以上の所、ない画像は明るさがこれより暗い所が形 |
@@ -577,9 +598,9 @@ kasane in.png out.svg --shape digit --digit-order-file mix.txt --digit-order-uni
 
 #### 数字の格子・0/1 の画面（`--digit-grid`・`--style binary`）
 
-数字を升目に並べ、1 マスに 1 字を置きます（探しません。GDR-FIT-018）。字の色は絵に合わせ、どの字を置くかは選び方で決めます。`--style binary` は 0 と 1 だけの「ビットの画面」の組です（黒地・96 列）。近くで見ると 0 と 1 の並び、離れると絵になります。
+数字を升目に並べ、1 マスに 1 字を置きます（探しません）。字の色は絵に合わせ、どの字を置くかは選び方で決めます。`--style binary` は 0 と 1 だけの「ビットの画面」の組です（黒地・96 列）。近くで見ると 0 と 1 の並び、離れると絵になります。
 
-```
+```sh
 kasane in.jpg out.svg --style binary
 kasane in.jpg out.svg --style binary --digit-grid 48 --digit-grid-pick ordered
 kasane in.jpg out.svg --shape digit --digit-grid 64 --digit-order pi -a 1 -s 1200   # 円周率が左上から並ぶ
@@ -598,13 +619,13 @@ kasane in.jpg out.svg --shape digit --digit-grid 64 --digit-order pi -a 1 -s 120
 - 字の大きさは列の数と評価の大きさ（`-s`）で決まります。いちばん細かい格子の字が `--digit-min` より小さいと誤りになり、足りる `-s` を出します
 - 並びの縛り（`--digit-order`）・埋める文（下）があれば、マスの順（上の行から、行の中は左から右へ）にその字を置き、色だけを合わせます
 - `-n`・`-k`・`--batch`・`--pow`・`--seed`・`--digit-tilt`・`--movie`・`--quiz`・`-e`・`--region`・`--holes` とは一緒に使えません。`--video` とは使えます（粒度で列を 2 で割っていき、格子が段ごとに 2 倍ずつ細かくなる）
-- 部品箱の動画（`--parts`）とも使えます（GDR-ANIM-039）。ストリーム UI（`--parts-ui stream`）・撃ち込む UI では、0/1 の列が流れ、マスの順（上の行から）に 1 字ずつはまって画面が印字のように埋まります。文を埋めると、流れる列が文のビットになります。箱 UI は今の箱の決まり（面積で箱に分ける）です。マスは 6000 までなので列を指定します（例 `--style binary --digit-grid 48 --parts out.mp4 --parts-ui stream`。超えると、その絵で入るいちばん大きい列を出します）。透明のある絵では、透明なマスの字も部品として飛びます
+- 部品箱の動画（`--parts`）とも使えます。ストリーム UI（`--parts-ui stream`）・撃ち込む UI では、0/1 の列が流れ、マスの順（上の行から）に 1 字ずつはまって画面が印字のように埋まります。文を埋めると、流れる列が文のビットになります。箱 UI は面積で箱に分けます。マスは 6000 までなので列を指定します（例 `--style binary --digit-grid 48 --parts out.mp4 --parts-ui stream`。超えると、その絵で入るいちばん大きい列を出します）。透明のある絵では、透明なマスの字も部品として飛びます
 
 #### 文字の格子・線の AA（`--digit-chars`・`--style aa`・`--digit-text`）
 
-数字の格子に、数字の代わりに好きな字を置けます（GDR-FIT-019）。字はフォントの字の枠の中の位置のまま置くので、`＿` は下・`ー` は真ん中・`⌒` は上に並びます。`--style aa` は、絵を線画にしてから、線の字の中からマスの線に合う字を選ぶ「線の AA」の組です。`--digit-text` で、格子をそのまま行ごとのテキストに書き出せます（GDR-IO-026）。
+数字の格子に、数字の代わりに好きな字を置けます。字はフォントの字の枠の中の位置のまま置くので、`＿` は下・`ー` は真ん中・`⌒` は上に並びます。`--style aa` は、絵を線画にしてから、線の字の中からマスの線に合う字を選ぶ「線の AA」の組です。`--digit-text` で、格子をそのまま行ごとのテキストに書き出せます。
 
-```
+```sh
 kasane in.png out.svg --style aa --digit-text out.txt
 kasane in.png out.svg --style aa --digit-chars "　／＼｜＿ー（）ノ丶ヽ〉〈⌒くし" --digit-grid 80
 kasane in.jpg out.svg --style binary --digit-text bits.txt      # 0 と 1 のテキスト
@@ -619,14 +640,14 @@ kasane in.jpg out.svg --style binary --digit-text bits.txt      # 0 と 1 のテ
 - 格子では、字は送り幅がすべて同じであること（等幅のフォントか、全角の字だけ）。違うと誤りになります。`--digit-font` で字のフォントを変えられます
 - 格子では `--digit-order`・`--digit-set`・文を埋める（`--digit-message`）とは一緒に使えません。選び方の `auto` は `delta`（合う字）で、`--video` では前の字と新しい字の残りの差で字を保ちます（`--digit-grid-hold`）
 - 何も置かないマスは図形を作りません。部品箱の動画（`--parts`）は置いた字の数で 6000 までを確かめます。部品箱のメーターに字は並べません
-- テキストは等幅のフォントで見ると絵と同じ行と列に並びます（縦横の比は表示する側の行の高さで変わります）。`--video` では最後のコマの格子を書きます（GDR-IO-027。例 `kasane in.mp4 out.svg --video out.mp4 --style aa --digit-text out.txt`。最後のコマの粒度が 0 なら空のテキスト）
+- テキストは等幅のフォントで見ると絵と同じ行と列に並びます（縦横の比は表示する側の行の高さで変わります）。`--video` では最後のコマの格子を書きます（例 `kasane in.mp4 out.svg --video out.mp4 --style aa --digit-text out.txt`。最後のコマの粒度が 0 なら空のテキスト）
 - `kasane --digit-read` は文字の格子の SVG を読みません
 
 #### 文・歌詞を 0/1 に埋める（`--digit-message`・`--digit-read`）
 
-文を UTF-8 のビット（上の桁から。区切りに 0 のバイト）にして、0 と 1 の並びに埋めます（GDR-IO-025）。絵は色で浮かぶので崩れません。`kasane --digit-read 絵.svg` で読み戻せます。隠す仕組みではなく、誰でも読めます。
+文を UTF-8 のビット（上の桁から。区切りに 0 のバイト）にして、0 と 1 の並びに埋めます。絵は色で浮かぶので崩れません。`kasane --digit-read 絵.svg` で読み戻せます。隠す仕組みではなく、誰でも読めます。
 
-```
+```sh
 kasane in.jpg out.svg --style binary --digit-message "かさねは重ね"
 kasane --digit-read out.svg                    # → かさねは重ね
 kasane mv.mp4 out.svg --video out.mp4 --style binary --digit-message-file lyrics.lrc
@@ -635,8 +656,6 @@ kasane mv.mp4 out.svg --video out.mp4 --style binary --digit-message-file lyrics
 - `--digit-message 文` か `--digit-message-file ファイル`（UTF-8）。文がマスに入りきらなければ、頭から入るだけ埋めて知らせます（読み戻しは「途中まで」）
 - ファイルが時刻付きの歌詞（LRC の `[分:秒.xx]行`）なら、`--video` ではコマの時刻の行を埋め、行が替わるとマスの字が一斉に入れ替わります。時刻の印だけの行・最初の行より前は 0 の画面です。`--digit-message-offset 秒` で歌詞と音のずれを直します（正の値で早く出る）。1 枚の絵ではすべての行をつないで埋めます（ほぼ入りきりません）
 - SVG の `<metadata>` には文を書きません（バイトの数だけ）。`--video` の SVG は最後のコマなので、そのコマの文が読めます
-
-複数の種類を選ぶと、候補は均等に作りますが、採られる割合は絵によります（基準の写真では三角形が 8 割を超えました）。種類をまたいで画質を比べるときは `scripts/quality.sh` の値を使います（kasane が出す「評価の中の値」は、種類の間では比べられません）。
 
 ## 道具（`scripts/`）
 
@@ -655,8 +674,8 @@ kasane mv.mp4 out.svg --video out.mp4 --style binary --digit-message-file lyrics
 
 ## 向くもの・向かないもの
 
-- 向く：写真・絵画の模写、正面を向いた胸像、層に分けて動かす絵
-- 向かない：細い線や文字、模様の細かい所（既定でもややぼやけます）
+- 向く：写真・絵画の模写、正面を向いた胸像、層に分けて動かす絵、文字・線画・図・ロゴ
+- 向かない：細かい模様の多い写真など（既定でもややぼやけます）
 
 ## 画質を測る（開発）
 
@@ -671,7 +690,7 @@ kasane が最後に出す「評価の中の PSNR」は、描いた結果より 0
 
 ## 作りと iOS（開発）
 
-- 中身（探索・評価・SVG・動画のコマ）は Rust のライブラリ（`src/lib.rs`）、コマンドは `src/main.rs`。OS に頼る所（絵の読み込み・文字の絵・MP4 の書き出し）は Swift の層 `platform/swift/` だけにあり、Rust から C の関数で呼びます（`src/platform.rs`）
+- 中身（探索・評価・SVG・動画のコマ）は Rust のライブラリ（`src/lib.rs`）、コマンドは `src/main.rs`。OS に頼る所（絵の読み込み・文字・動画の書き出し・音の読み書き）は Swift の層 `platform/swift/` だけにあり、Rust から C の関数で呼びます（`src/platform.rs`）
 - アプリからは、Rust のライブラリ（`cargo rustc --lib --release --target aarch64-apple-ios --crate-type staticlib`）と同じ Swift のファイルを入れ、C の入口 `kasane_run(argc, argv)`（CLI と同じ引数。ヘッダは `platform/include/kasane.h`）で呼びます
 - `scripts/ios_check.sh 入力の絵 出力の場所` で、iOS シミュレータ向けに作って、起動中のシミュレータで部品箱の動画まで走らせます
 - 動画のコマが変わっていないかを確かめるときは、`KASANE_RAW_MOV=1` を付けると MP4 の代わりに `出力.mp4.raw.mov`（圧縮しない QuickTime）を書きます。圧縮の揺れなしにコマをバイトで比べられます（`ffmpeg -i 〜 -f framemd5 -`）
@@ -683,24 +702,32 @@ kasane が最後に出す「評価の中の PSNR」は、描いた結果より 0
 - MIT ライセンス（[LICENSE-MIT](LICENSE-MIT)）
 - Apache License, Version 2.0（[LICENSE-APACHE](LICENSE-APACHE)）
 
-kasane が書き出したファイル（SVG・HTML・動画）に、このライセンスの条件は及びません。出力に入る kasane の雛形（HTML・CSS・JavaScript）は、表示なしで自由に使えます。元の絵の権利は、使う人が確かめてください。
+kasane が書き出したファイル（SVG・HTML・動画）に、このライセンスの条件は及びません。出力に入る kasane の雛形（HTML・CSS・JavaScript）は、表示なしで自由に使えます。元の絵・フォント（字の図形の SVG には字の輪郭が、動画には文字の絵が入ります）・曲や効果音の権利は、使う人が確かめてください。
 
 ### 使う人に求めること
 
-「kasane を使った」と書く決まりはありません。条件がかかるのは、kasane そのもの（ソース・実行ファイル）を人に配るときだけです。
+この節はライセンスの条件の要約です。正確な条件は [LICENSE-MIT](LICENSE-MIT)・[LICENSE-APACHE](LICENSE-APACHE) の文に従います（食い違うときはライセンスの文が優先します）。
+
+「kasane を使った」と書く決まりはありません。何かを添える必要があるのは、kasane そのもの（ソースの全部か一部・実行ファイル）を人に配るときだけです。
 
 | 使い方 | 求めること |
 |---|---|
 | 手元で kasane を動かす | なし |
-| kasane で作った SVG・HTML・動画を公開する・売る | なし |
-| kasane のソース・実行ファイルを配る（そのまま・作り変えて・自分のソフトやアプリに組み込んで） | 選んだライセンスの条件どおり、著作権の表示とライセンスの文を添える |
+| kasane で作った SVG・HTML・動画を公開する・売る | なし（kasane のライセンスからは。元の絵・フォント・曲の権利は別です） |
+| kasane のソース・実行ファイルを配る（そのまま・作り変えて・自分のソフトやアプリに組み込んで） | 選んだライセンスの文を添える（MIT は著作権の行も。下のとおり） |
 
 配るときに添えるもの:
 
-- **MIT を選ぶとき:** 著作権の行（`Copyright (c) 2026 dice3d6`）と許諾の文（[LICENSE-MIT](LICENSE-MIT) の中身）
-- **Apache-2.0 を選ぶとき:** ライセンスの文（[LICENSE-APACHE](LICENSE-APACHE)）。作り変えたファイルには変えたことを書く。kasane には `NOTICE` のファイルがないので、`NOTICE` の写しは要りません
+- **MIT を選ぶとき:** 著作権の行と許諾の文。[LICENSE-MIT](LICENSE-MIT) をそのまま添えれば足ります
+- **Apache-2.0 を選ぶとき:** ライセンスの文（[LICENSE-APACHE](LICENSE-APACHE)）を添える。作り変えたファイルには、変えたことを目立つ形で書く。ソースで配るときは、元のソースにある著作権・特許・商標・帰属の表示を消さない。kasane には `NOTICE` のファイルがないので、`NOTICE` の写しは要りません
 
 どちらでも、画面やクレジットに名前を出す必要はありません。アプリなら、ライセンスの表示の画面や添える文書に入っていれば足ります。
+
+### 見本の絵
+
+`examples/in_00.jpg` は、国立国会図書館の NDL イメージバンクのテーマ「千代かみ御見本」（千代紙のデザイン見本）の画像です。著作権の保護期間が満了した画像です。`examples/` の SVG・動画は、この絵から kasane で描いたものです。
+
+出典：国立国会図書館「NDLイメージバンク」(https://www.ndl.go.jp/imagebank)
 
 ### 寄稿
 
