@@ -1,8 +1,7 @@
-//! 箱 UI の部品箱の動画（準備 `prepare`・1 コマを描く層ごとのメソッド・`write`）。`src/parts.rs` の `write` を割って移した（GDR-DEV-011）
+//! 箱 UI の部品箱の動画（準備 `prepare`・`write`。1 コマを描く層は `picture`・`boxes`・`meter`・`overlays`）。`src/parts.rs` の `write` を割って移した（GDR-DEV-011）
 
 use super::*;
 
-/// 部品箱の動画のコマを .mov に書く。区切りの時刻の表を返す
 /// 部品箱の動画の準備（`open` の前に済ませる。失敗しうる用意はここで全部終える。GDR-DEV-011）
 struct Prep<'a> {
     n: usize,
@@ -406,6 +405,7 @@ impl Default for MeterState {
     }
 }
 
+/// 部品箱の動画のコマを .mov に書く。区切りの時刻の表を返す
 pub fn write<S: Sink>(inp: &Input, open: impl Open<S>) -> Result<(S::Out, Vec<Scene>), String> {
     let pr = prepare(inp)?;
     let (sw, sh, total) = (pr.sw, pr.sh, pr.total);

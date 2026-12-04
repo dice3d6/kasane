@@ -1,8 +1,7 @@
-//! 動画の出口（エフェクト・動画を図形で描く・音・ジングル・下地のコマ）。`src/cli.rs` から移した（GDR-DEV-007）
+//! 動画の出口（動画を図形で描く・部品箱の音とジングル・下地のコマ・動画の 1 コマを絵に）。`src/cli.rs` から移した（GDR-DEV-007）。エフェクトの動画は `effects.rs`（GDR-DEV-016）
 
 use super::*;
 
-/// 部品箱の動画に入れる音を作る関数（コマの数を受け取る）。曲（GDR-IO-017）と効果音（GDR-IO-018）を足して、最後に 1 度だけ抑える
 /// ジングルで鳴らすファイル（場所ごとに、この動画で選ぶ 1 本。GDR-IO-019）
 pub(super) fn jingle_choice(o: &Opt) -> Result<[Option<audio::SeFile>; 5], String> {
     let c = audio::JingleCfg::from(&o.jingle_set)?;
@@ -60,6 +59,7 @@ pub(super) fn synth_tap(s: &Shape, w: usize, h: usize) -> synth::Tap {
     synth::Tap { form, area_pct: parts::area(&parts::polygon(&s.e)) / (w * h) as f64 * 100.0, color: s.color, x: s.e.center().0 / w as f64 }
 }
 
+/// 部品箱の動画に入れる音を作る関数（コマの数を受け取る）。曲（GDR-IO-017）と効果音（GDR-IO-018）を足して、最後に 1 度だけ抑える
 pub(super) fn audio_fn<'a>(o: &'a Opt, q: &'a [parts::Cue], shapes: &'a [Shape], w: usize, h: usize) -> Option<movie::AudioFn<'a>> {
     if o.music.is_none() && o.se.is_none() && o.jingle.is_none() {
         return None;
