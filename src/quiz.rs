@@ -166,7 +166,7 @@ fn rand3(seed: u64, i: usize, tag: u64) -> [f64; 3] {
     let mut z = seed_for(seed, 1_000_000_000 + i as u64, tag);
     [0, 1, 2].map(|_| {
         z = mix(z.wrapping_add(0x9E37_79B9_7F4A_7C15));
-        (z >> 11) as f64 / (1u64 << 53) as f64
+        crate::rng::to01(z)
     })
 }
 

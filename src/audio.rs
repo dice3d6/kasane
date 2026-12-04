@@ -179,16 +179,6 @@ pub enum Pick {
     Shuffle,
 }
 
-fn mix64(mut z: u64) -> u64 {
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
-
-fn unit(seed: u64, a: u64, b: u64) -> f64 {
-    (mix64(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ mix64(a.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ b)) >> 11) as f64 / (1u64 << 53) as f64
-}
-
 /// n 本から選ぶ番号の並びを count 回ぶん作る（pool は並びを分ける札）
 pub fn picks(n: usize, count: usize, pick: Pick, seed: u64, pool: u64) -> Vec<usize> {
     if n <= 1 {
@@ -196,14 +186,14 @@ pub fn picks(n: usize, count: usize, pick: Pick, seed: u64, pool: u64) -> Vec<us
     }
     match pick {
         Pick::Cycle => (0..count).map(|k| k % n).collect(),
-        Pick::Random => (0..count).map(|k| ((unit(seed, pool, k as u64) * n as f64) as usize).min(n - 1)).collect(),
+        Pick::Random => (0..count).map(|k| ((crate::rng::hash01(seed, pool, k as u64) * n as f64) as usize).min(n - 1)).collect(),
         Pick::Shuffle => {
             let mut out = Vec::with_capacity(count);
             let mut r = 0u64;
             while out.len() < count {
                 let mut perm: Vec<usize> = (0..n).collect();
                 for i in (1..n).rev() {
-                    let j = ((unit(seed, pool ^ 0x5bd1_e995, r * 64 + i as u64) * (i + 1) as f64) as usize).min(i);
+                    let j = ((crate::rng::hash01(seed, pool ^ 0x5bd1_e995, r * 64 + i as u64) * (i + 1) as f64) as usize).min(i);
                     perm.swap(i, j);
                 }
                 // 一巡の境目でも、直前と同じ本にしない
@@ -445,7 +435,7 @@ impl JingleCfg {
         let pool = 100 + place as u64;
         match self.pick {
             Pick::Cycle => (self.index % n.max(1) as u64) as usize,
-            Pick::Random => picks(n, 1, Pick::Random, self.seed ^ mix64(self.index), pool)[0],
+            Pick::Random => picks(n, 1, Pick::Random, self.seed ^ crate::rng::mix(self.index), pool)[0],
             Pick::Shuffle => picks(n, self.index as usize + 1, Pick::Shuffle, self.seed, pool)[self.index as usize],
         }
     }

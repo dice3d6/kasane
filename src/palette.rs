@@ -56,7 +56,7 @@ pub fn kmeans(px: &[f64], mask: &[bool], w: usize, h: usize, n: usize, seed: u64
     let mut z = seed_for(seed, 0, 0);
     let mut rnd = || {
         z = mix(z.wrapping_add(0x9E37_79B9_7F4A_7C15));
-        (z >> 11) as f64 / (1u64 << 53) as f64
+        crate::rng::to01(z)
     };
     let mut cs: Vec<[f64; 3]> = vec![pts[((rnd() * pts.len() as f64) as usize).min(pts.len() - 1)]];
     let mut d: Vec<f64> = pts.iter().map(|p| dist2(p, &cs[0])).collect();
