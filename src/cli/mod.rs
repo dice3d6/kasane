@@ -4636,7 +4636,7 @@ mod tests {
     /// 手書きのオプションの一覧（hand_name）が parse_args の腕と同じか（足し忘れると 2 回の誤りが効かない）
     #[test]
     fn hand_names_match_arms() {
-        let src = include_str!("cli.rs");
+        let src = include_str!("mod.rs");
         let body = &src[src.find("fn parse_args(").unwrap()..];
         let body = &body[..body.find("s if o.hype_set.take").unwrap()];
         for line in body.lines().map(str::trim).filter(|l| l.starts_with('"') && l.contains("=>")) {
