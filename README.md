@@ -678,6 +678,23 @@ kasane が最後に出す「評価の中の PSNR」は、描いた結果より 0
 
 kasane が書き出したファイル（SVG・HTML・動画）に、このライセンスの条件は及びません。出力に入る kasane の雛形（HTML・CSS・JavaScript）は、表示なしで自由に使えます。元の絵の権利は、使う人が確かめてください。
 
+### 使う人に求めること
+
+「kasane を使った」と書く決まりはありません。条件がかかるのは、kasane そのもの（ソース・実行ファイル）を人に配るときだけです。
+
+| 使い方 | 求めること |
+|---|---|
+| 手元で kasane を動かす | なし |
+| kasane で作った SVG・HTML・動画を公開する・売る | なし |
+| kasane のソース・実行ファイルを配る（そのまま・作り変えて・自分のソフトやアプリに組み込んで） | 選んだライセンスの条件どおり、著作権の表示とライセンスの文を添える |
+
+配るときに添えるもの:
+
+- **MIT を選ぶとき:** 著作権の行（`Copyright (c) 2026 dice3d6`）と許諾の文（[LICENSE-MIT](LICENSE-MIT) の中身）
+- **Apache-2.0 を選ぶとき:** ライセンスの文（[LICENSE-APACHE](LICENSE-APACHE)）。作り変えたファイルには変えたことを書く。kasane には `NOTICE` のファイルがないので、`NOTICE` の写しは要りません
+
+どちらでも、画面やクレジットに名前を出す必要はありません。アプリなら、ライセンスの表示の画面や添える文書に入っていれば足ります。
+
 ### 寄稿
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
