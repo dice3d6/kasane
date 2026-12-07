@@ -2,20 +2,19 @@
 
 [日本語](README.md) | English. The Japanese README is the primary version; if the two differ, the Japanese one is correct.
 
-**This is a tool for macOS and iOS.** It can be used as a command on macOS, and as a library from iOS and macOS apps.
-
-Samples (SVGs, styles, and videos drawn from a single picture, with their commands) are in [examples/index.html](examples/index.html) (clone the repository and open `examples/index.html` in a browser).
-
-This command recreates an image by layering semi-transparent rotated ellipses (the default), triangles, or rectangles, and writes the result as SVG. It can also draw the picture split into layers (background, person, objects in front, and so on) and make a preview with mouse-driven parallax. The core is written using only the Rust standard library (no external crates). Image loading, text, video export, and audio reading and writing are delegated to a small Swift layer that uses the macOS and iOS frameworks (the same layer can be used from iOS and macOS apps).
-
-kasane is a **generative art** tool: it produces pictures from fixed procedures and random numbers. Its field is **non-photorealistic rendering (NPR)**, the area of computer graphics that, instead of showing photos or illustrations realistically as they are, renders them in styles such as illustration, pointillism, mosaic, or geometric shapes. kasane helps with making works in techniques like these:
+kasane is a **generative art** tool: it produces pictures from fixed procedures and random numbers. It recreates an image by layering tens of thousands of semi-transparent rotated ellipses (the default), triangles, or rectangles, and writes the result as SVG. Its field is **non-photorealistic rendering (NPR)**, the area of computer graphics that, instead of showing photos or illustrations realistically as they are, renders them in styles such as illustration, pointillism, mosaic, or geometric shapes. kasane helps with making works in techniques like these:
 
 - **Reconstruction with shapes:** It rebuilds a picture by layering ellipses, triangles, and rectangles. With styles (`--style`) it can also draw low poly (`lowpoly`), mosaic (`mosaic`), pointillism (`pointillism`), oil-painting brushwork (`brush`), stained glass (`stainedglass`), and more
 - **Image mosaic / typographic portrait:** It rebuilds a picture out of digits and characters. You can layer digit shapes (`--shape digit`, including placing them in the order of pi with `--digit-order pi`), place characters in the order of your own text or lyrics (`--digit-order-text`), line digits or characters up on a grid (`--digit-grid`, `--digit-chars`), trace outlines with line characters as line AA (`--style aa`), or make a screen of 0s and 1s (`--style binary`) (see [docs/glyphs.en.md](docs/glyphs.en.md))
+- **Motion and staging:** It turns the drawing process, a [quiz](#quiz), a [parts box](#parts-box-video), and [effects](#effects) (wildfire, sand, tornado, and more) into videos. It can also draw the picture split into layers (background, person, objects in front, and so on) and make a preview with mouse-driven parallax or a camera video (see [Splitting into layers and moving them](#splitting-into-layers-and-moving-them))
 
-Each time it places a shape, it searches for the ellipse (position, size, orientation) that most reduces the difference from the original picture. Once the shape is fixed, its color can be computed, so only the shape is searched. Candidates are placed where the current difference is large; it starts with large shapes and quickly moves to fine ones. Shapes that do not overlap are searched at the same time, so it gets faster in proportion to the number of cores.
+Samples (SVGs, styles, and videos drawn from a single picture, with their commands) are in [examples/index.html](examples/index.html) (clone the repository and open `examples/index.html` in a browser).
+
+**How it works:** Each time it places a shape, it searches for the ellipse (position, size, orientation) that most reduces the difference from the original picture. Once the shape is fixed, its color can be computed, so only the shape is searched. Candidates are placed where the current difference is large; it starts with large shapes and quickly moves to fine ones. Shapes that do not overlap are searched at the same time, so it gets faster in proportion to the number of cores.
 
 The default settings aim for a quality that can be viewed as a faithful copy of the original picture (long side 800px, about 45,000 shapes; about 23 seconds on an Apple M4 (10 cores), and the SVG is about 4MB. It accounts for how much of each pixel a shape's edge covers, so it matches the result as rendered in a browser. With fewer cores it is correspondingly slower; with 1 core it takes several times longer).
+
+**This is a tool for macOS and iOS.** It can be used as a command on macOS, and as a library from iOS and macOS apps. The core is written using only the Rust standard library (no external crates). Image loading, text, video export, and audio reading and writing are delegated to a small Swift layer that uses the macOS and iOS frameworks (the same layer can be used from iOS and macOS apps).
 
 - [Getting started (from clone to running)](#getting-started-from-clone-to-running)
 - [Requirements](#requirements)
