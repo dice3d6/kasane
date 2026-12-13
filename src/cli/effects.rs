@@ -374,46 +374,92 @@ pub(super) fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t:
         return Ok(());
     }
     let area = o.effect_region.as_ref().map(|p| mask::Area::read(p, work.ow, work.oh)).transpose()?;
-    // そよぐ（GDR-ANIM-027）: 描いた絵を長い辺 1280 で毎コマ描き直し、指定の色の図形と近くの図形を風の場で動かす
-    if name == "sway" {
+    // そよぐ（GDR-ANIM-027）と色の動き（GDR-ANIM-047）: 描いた絵を長い辺 1280 で毎コマ描き直し、指定の色の図形（と近くの図形）を動かす
+    if name == "sway" || name == "motion" {
         let opts = effect::Opts { wind: o.effect_wind.unwrap_or(180.0), amount: o.effect_amount.unwrap_or(1.0), len: o.effect_len.unwrap_or(15.0), seed: o.seed, dim: 0.0 };
         let ks = 1280.0 / w.max(h) as f64;
         let (iw, ih) = (((w as f64 * ks).round() as usize).max(1), ((h as f64 * ks).round() as usize).max(1));
         let (scr, pl, _) = effect::sweep_place(iw, ih, o.aspect);
-        let groups = match &o.effect_color {
-            Some(cs) => vec![effect::SwayGroup::of(cs.clone())],
-            None => o.effect_sway.clone(),
-        };
         let region = area.as_ref().map(|a| effect::Region::new(&pl, |x, y| a.contains(x * work.ow as f64 / iw as f64, y * work.oh as f64 / ih as f64)));
         let big: Vec<_> = placed.iter().map(|s| effect::scaled(s, ks)).collect();
         // 組ごとの範囲（GDR-ANIM-027）
-        let regions = groups
-            .iter()
-            .map(|g| -> Result<Option<effect::Region>, String> {
-                if g.region.is_empty() {
-                    return Ok(None);
+        let regions_of = |files: Vec<&Vec<String>>| {
+            files
+                .into_iter()
+                .map(|fs| -> Result<Option<effect::Region>, String> {
+                    if fs.is_empty() {
+                        return Ok(None);
+                    }
+                    let areas = fs.iter().map(|p| mask::Area::read(p, work.ow, work.oh)).collect::<Result<Vec<_>, _>>()?;
+                    Ok(Some(effect::Region::new(&pl, |x, y| areas.iter().any(|a| a.contains(x * work.ow as f64 / iw as f64, y * work.oh as f64 / ih as f64)))))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let mut base = vec![0u8; scr.fw * scr.fh * 3];
+        let (fx, picks, boxes, what): (Box<dyn effect::Fx>, Vec<effect::choose::Pick>, Vec<[f64; 4]>, &str) = if name == "sway" {
+            let groups = match &o.effect_color {
+                Some(cs) => vec![effect::SwayGroup::of(cs.clone())],
+                None => o.effect_sway.clone(),
+            };
+            let regions = regions_of(groups.iter().map(|g| &g.region).collect())?;
+            let fx = effect::Sway::new(t, &big, avg, scr, groups, region.as_ref(), &regions, &opts);
+            let chosen = fx.chosen();
+            if chosen.iter().all(|&c| c == 0) && o.effect_pick.is_none() {
+                say!("エフェクト: そよがせる色の図形がないので、動画は書きません（--effect-sway の色・tol・region を見直してください）");
+                return Ok(());
+            }
+            for (i, _) in chosen.iter().enumerate().filter(|(_, c)| **c == 0) {
+                say!("エフェクト: 組 {} の色の図形がありません（その組はそよぎません）", i + 1);
+            }
+            let unused = if o.effect_dim.is_some() { vec!["--effect-dim"] } else { vec![] };
+            say!("エフェクト {name}（{}）: {}{}", inf.ja, fx.note(), if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) });
+            for line in fx.groups_note() {
+                say!("  {line}");
+            }
+            let picks = fx.picks().to_vec();
+            (Box::new(fx), picks, Vec::new(), "そよがせる")
+        } else {
+            let mut groups = match &o.effect_color {
+                Some(cs) => vec![effect::MotionGroup::of(cs.clone(), effect::motion::Move::Spin)],
+                None => o.effect_motion.clone(),
+            };
+            for g in &mut groups {
+                g.clip_boxes(work.ow as f64, work.oh as f64)?;
+            }
+            let kb = iw as f64 / work.ow as f64;
+            let groups: Vec<_> = groups.iter().map(|g| g.scaled(kb)).collect();
+            let boxes = groups.iter().flat_map(|g| g.boxes.clone()).collect();
+            let regions = regions_of(groups.iter().map(|g| &g.region).collect())?;
+            let fx = effect::Motion::new(t, &big, avg, scr, groups, region.as_ref(), &regions, &opts);
+            let chosen = fx.chosen();
+            if chosen.iter().all(|&c| c == 0) && o.effect_pick.is_none() {
+                say!("エフェクト: 動かす色の図形がないので、動画は書きません（--effect-motion の色・tol・soft・big・region・box を見直してください）");
+                return Ok(());
+            }
+            for (i, _) in chosen.iter().enumerate().filter(|(_, c)| **c == 0) {
+                say!("エフェクト: 組 {} の色の図形がありません（その組は動きません）", i + 1);
+            }
+            let mut unused = Vec::new();
+            for (given, n) in [(o.effect_wind.is_some(), "--effect-wind"), (o.effect_dim.is_some(), "--effect-dim"), (o.effect_amount.is_some() && fx.amount_unused(), "--effect-amount（spin・turn には効かない）")] {
+                if given {
+                    unused.push(n);
                 }
-                let areas = g.region.iter().map(|p| mask::Area::read(p, work.ow, work.oh)).collect::<Result<Vec<_>, _>>()?;
-                Ok(Some(effect::Region::new(&pl, |x, y| areas.iter().any(|a| a.contains(x * work.ow as f64 / iw as f64, y * work.oh as f64 / ih as f64)))))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let fx = effect::Sway::new(t, &big, avg, scr, groups, region.as_ref(), &regions, &opts);
-        let chosen = fx.chosen();
-        if chosen.iter().all(|&c| c == 0) {
-            say!("エフェクト: そよがせる色の図形がないので、動画は書きません（--effect-sway の色・tol・region を見直してください）");
+            }
+            say!("エフェクト {name}（{}）: {}{}", inf.ja, fx.note(), if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) });
+            for line in fx.groups_note() {
+                say!("  {line}");
+            }
+            let picks = fx.picks().to_vec();
+            (Box::new(fx), picks, boxes, "動かす")
+        };
+        // 選ぶ図形を確かめる SVG だけを書く（GDR-ANIM-048）
+        if let Some(p) = &o.effect_pick {
+            std::fs::write(p, pick_svg(t, &big, &picks, &boxes, avg, iw, ih)).map_err(|e| format!("--effect-pick を書けません: {p}: {e}"))?;
+            say!("→ {p}（{what}図形の確かめの SVG。動画は書きません）");
             return Ok(());
         }
-        for (i, _) in chosen.iter().enumerate().filter(|(_, c)| **c == 0) {
-            say!("エフェクト: 組 {} の色の図形がありません（その組はそよぎません）", i + 1);
-        }
-        let extra = if o.effect_dim.is_some() { "・使わない指定: --effect-dim" } else { "" };
-        say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fx.note());
-        for line in fx.groups_note() {
-            say!("  {line}");
-        }
-        let mut base = vec![0u8; scr.fw * scr.fh * 3];
         fx.draw(&mut base, 0.0);
-        effect::write(&base, &pl, &fx, &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+        effect::write(&base, &pl, fx.as_ref(), &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
         say!("→ {mp4}（エフェクト {name}。{:.1} 秒のループ・{}×{}）", opts.frames().1, scr.fw, scr.fh);
         return Ok(());
     }
@@ -519,4 +565,40 @@ pub(super) fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t:
         say!("→ {mp4}（エフェクト {name}。{:.1} 秒のループ・{}×{}）", opts.frames().1, scr.fw, scr.fh);
     }
     Ok(())
+}
+
+/// 選ぶ図形を確かめる SVG（GDR-ANIM-048）: 描く大きさ（iw×ih）の図形を描いた順に。選んだ図形は元の色・重みが 1 未満は半ば・ほかと地は薄い灰色。
+/// 組の四角は枠の線で
+fn pick_svg(t: &Target, shapes: &[Shape], picks: &[effect::choose::Pick], boxes: &[[f64; 4]], avg: [f64; 3], iw: usize, ih: usize) -> String {
+    let faded = |c: [f64; 3]| {
+        let g = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+        [g + 0.7 * (255.0 - g); 3]
+    };
+    let id = t.digit.as_ref().map_or("k", |dg| dg.glyphs.id());
+    let mut body = String::new();
+    for (s, p) in shapes.iter().zip(picks) {
+        let f = faded(s.color);
+        let w = p.wt.clamp(0.0, 1.0);
+        let c = [0, 1, 2].map(|k| f[k] + w * (s.color[k] - f[k]));
+        body.push_str(&svg::shape_svg_id(&Shape { color: c, ..*s }, id));
+    }
+    let mut defs = String::new();
+    if let Some(dg) = &t.digit {
+        for d in 0..dg.glyphs.g.len() {
+            if body.contains(&format!("\"#{id}{d}\"")) {
+                defs.push_str(&format!(r#"<path id="{id}{d}" d="{}"/>"#, dg.glyphs.path(d)));
+            }
+        }
+    }
+    let frames: String = boxes
+        .iter()
+        .map(|b| format!(r##"<rect x="{}" y="{}" width="{}" height="{}" fill="none" stroke="#e0218a" stroke-width="2" stroke-dasharray="8 5"/>"##, svg::num1(b[0]), svg::num1(b[1]), svg::num1(b[2] - b[0]), svg::num1(b[3] - b[1])))
+        .collect();
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {iw} {ih}" width="{iw}" height="{ih}"><desc>kasane --effect-pick（選ぶ図形の確かめ。色は替えてある）</desc>{}<rect width="{iw}" height="{ih}" fill="{}"/><g fill-opacity="{}">{body}</g>{frames}</svg>
+"#,
+        if defs.is_empty() { String::new() } else { format!("<defs>{defs}</defs>") },
+        svg::rgb(faded(avg)),
+        t.params.alpha
+    )
 }

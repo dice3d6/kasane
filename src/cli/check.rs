@@ -24,6 +24,13 @@ pub(super) fn inputs(o: &Opt, layers: &[Layer]) -> Vec<iocheck::File> {
     for u in &o.effect_under {
         v.push(File::new("--effect-under", u));
     }
+    // 色の組だけの範囲（GDR-ANIM-027・047）
+    for f in o.effect_sway.iter().flat_map(|g| &g.region) {
+        v.push(File::new("--effect-sway の region", f));
+    }
+    for f in o.effect_motion.iter().flat_map(|g| &g.region) {
+        v.push(File::new("--effect-motion の region", f));
+    }
     for l in layers {
         one(&mut v, &format!("--layers の層 {} の region", l.name), &l.region);
         one(&mut v, &format!("--layers の層 {} の holes", l.name), &l.holes);
@@ -60,7 +67,7 @@ pub(super) fn inputs(o: &Opt, layers: &[Layer]) -> Vec<iocheck::File> {
 pub(super) fn outputs(o: &Opt, layers: &[Layer]) -> Vec<iocheck::File> {
     use iocheck::File;
     let mut v = vec![File::new("出力", &o.output)];
-    for (k, p) in [("--movie", &o.movie), ("--quiz", &o.quiz), ("--camera", &o.camera), ("--anim", &o.anim), ("--morph", &o.morph), ("--parts", &o.parts), ("--effect", &o.effect), ("--video", &o.video_out), ("--preview", &o.preview)] {
+    for (k, p) in [("--movie", &o.movie), ("--quiz", &o.quiz), ("--camera", &o.camera), ("--anim", &o.anim), ("--morph", &o.morph), ("--parts", &o.parts), ("--effect", &o.effect), ("--video", &o.video_out), ("--preview", &o.preview), ("--effect-pick", &o.effect_pick)] {
         if let Some(p) = p {
             v.push(File::new(k, p));
         }
@@ -598,8 +605,8 @@ pub(super) fn check_effect(o: &Opt) -> Result<(), String> {
     {
         return Err(format!("{k} は --effect と一緒に使います（--effect-type wildfire・wildfire-away）"));
     }
-    if (o.effect_type.is_some() || o.effect_region.is_some() || o.effect_color.is_some() || o.effect_wind.is_some() || o.effect_amount.is_some() || o.effect_len.is_some() || o.effect_dim.is_some() || o.effect_at.is_some() || o.effect_alpha || o.effect_slide.is_some() || o.effect_count.is_some() || !o.effect_sway.is_empty()) && o.effect.is_none() {
-        return Err("--effect-type・--effect-region・--effect-color・--effect-wind・--effect-amount・--effect-len・--effect-dim・--effect-at・--effect-alpha・--effect-slide・--effect-count・--effect-sway は --effect と一緒に使います".into());
+    if (o.effect_type.is_some() || o.effect_region.is_some() || o.effect_color.is_some() || o.effect_wind.is_some() || o.effect_amount.is_some() || o.effect_len.is_some() || o.effect_dim.is_some() || o.effect_at.is_some() || o.effect_alpha || o.effect_slide.is_some() || o.effect_count.is_some() || !o.effect_sway.is_empty() || !o.effect_motion.is_empty() || o.effect_pick.is_some()) && o.effect.is_none() {
+        return Err("--effect-type・--effect-region・--effect-color・--effect-wind・--effect-amount・--effect-len・--effect-dim・--effect-at・--effect-alpha・--effect-slide・--effect-count・--effect-sway・--effect-motion・--effect-pick は --effect と一緒に使います".into());
     }
     if let Some(c) = &o.effect {
         let ext = if o.effect_alpha { ".mov" } else { ".mp4" };
@@ -730,6 +737,24 @@ pub(super) fn check_effect(o: &Opt) -> Result<(), String> {
         }
         if name == "sway" && o.effect_sway.is_empty() && o.effect_color.is_none() {
             return Err("sway は --effect-sway 組（色,色[:tol=][:amp=][:speed=][:near=]）か --effect-color 色 で、そよがせる色を指定します".into());
+        }
+        // 色の動き（GDR-ANIM-047）と確かめの SVG（GDR-ANIM-048）
+        if !o.effect_motion.is_empty() && name != "motion" {
+            return Err(format!("{name} は --effect-motion を使いません（色の動きの組。motion）"));
+        }
+        if !o.effect_motion.is_empty() && o.effect_color.is_some() {
+            return Err("--effect-motion と --effect-color は一緒に使えません（--effect-color は既定の値の 1 組の手軽な書き方）".into());
+        }
+        if name == "motion" && o.effect_motion.is_empty() && o.effect_color.is_none() {
+            return Err("motion は --effect-motion 組（色,色[:move=spin|swing|orbit|turn|pulse|bob][:tol=]…）か --effect-color 色 で、動かす色を指定します".into());
+        }
+        if let Some(p) = &o.effect_pick {
+            if !matches!(name, "sway" | "motion") {
+                return Err(format!("{name} は --effect-pick を使いません（選ぶ図形を確かめる SVG。sway・motion）"));
+            }
+            if !p.to_ascii_lowercase().ends_with(".svg") {
+                return Err(format!("--effect-pick は .svg のファイルです: {p}"));
+            }
         }
         if o.effect_count.is_some() && !matches!(name, "sakura" | "petals" | "leaves") {
             return Err(format!("{name} は --effect-count を使いません（枚数で指定できるのは sakura・petals・leaves。ほかは --effect-amount）"));

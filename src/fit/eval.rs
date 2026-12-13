@@ -118,6 +118,22 @@ impl Target {
         }
     }
 
+    /// 辺の列で囲む所を、色 color・透明度 al で重ねる（GDR-ANIM-047）
+    pub fn apply_edges_alpha(&self, cur: &mut [f64], ed: &[(f64, f64, f64, f64)], color: [f64; 3], al: f64) {
+        self.cover_rows_edges(ed, |y, xa, _, _, xb, iv| {
+            let row = y * self.w;
+            for x in xa..xb {
+                let w = super::weight(iv, x);
+                if w > 0.0 && self.mask[row + x] {
+                    let i = (row + x) * 3;
+                    for q in 0..3 {
+                        cur[i + q] += al * w * (color[q] - cur[i + q]);
+                    }
+                }
+            }
+        });
+    }
+
     /// 描いてよい画素の差（3 色）の最大
     pub fn max_diff(&self, cur: &[f64]) -> f64 {
         (0..self.w * self.h).filter(|&i| self.mask[i]).flat_map(|i| (0..3).map(move |k| i * 3 + k)).map(|j| (cur[j] - self.px[j]).abs()).fold(0.0, f64::max)

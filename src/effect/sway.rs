@@ -1,6 +1,7 @@
 //! そよぐ（揺らす族。GDR-ANIM-027）: 指定の色の図形とその近くの図形が、風の場でそよぐループ。
 //! 組ごとの範囲はいくつでも（どれかの中なら選ぶ）。描いた絵を長い辺 1280 で毎コマ描き直し、選んだ図形（と近くの図形）だけを動かす。式は試作（tmp/effects_proto/sway.rs）のまま。
 
+use super::choose::{self, choose, Pick, Rule};
 use super::{parse_colors, rnd, seed_of, sweep::moved, Fx, Opts, Region};
 use crate::fit::{Shape, Target};
 use crate::movie::Screen;
@@ -74,6 +75,7 @@ pub struct Sway {
     groups: Vec<Group>,
     cycles: Vec<f64>,
     counts: Vec<[usize; 2]>,
+    picks: Vec<Pick>,
     total: f64,
     /// 揺れの幅・風の波の数（画素あたり）・風に沿う向き
     a0: f64,
@@ -95,78 +97,27 @@ impl Sway {
         let canvas: Vec<f64> = (0..w * h * 3).map(|i| base[i % 3]).collect();
         let t = Target { w, h, px: Vec::new(), mask: vec![true; w * h], params: t0.params, palette: Vec::new(), digit: t0.digit.clone() };
         let big = BIG * wf;
-        let mut out: Vec<Sh> = shapes
+        let (ox, oy) = (scr.ox as f64, scr.oy as f64);
+        let rules: Vec<Rule> = groups.iter().map(|g| Rule { cols: g.cols.clone(), tol: g.tol, soft: 0.0, near: g.near }).collect();
+        let picks = choose(shapes, &rules, |_| big, wf, |x, y| region.is_none_or(|r| r.inside(x + ox, y + oy)), |gi, x, y| regions.get(gi).and_then(|r| r.as_ref()).is_none_or(|r| r.inside(x + ox, y + oy)));
+        let out: Vec<Sh> = shapes
             .iter()
+            .zip(&picks)
             .enumerate()
-            .map(|(i, s)| {
+            .map(|(i, (s, p))| {
                 let c = seed_of(s);
-                let inside = region.is_none_or(|r| r.inside(c.x + scr.ox as f64, c.y + scr.oy as f64));
-                // いちばん近い色の組（許す差の中で）
-                let mut g = usize::MAX;
-                let mut best = f64::INFINITY;
-                if c.size < big && inside {
-                    for (gi, gr) in groups.iter().enumerate() {
-                        if regions.get(gi).and_then(|r| r.as_ref()).is_some_and(|r| !r.inside(c.x + scr.ox as f64, c.y + scr.oy as f64)) {
-                            continue;
-                        }
-                        for col in &gr.cols {
-                            let d = (0..3).map(|k| (col[k] - s.color[k]).powi(2)).sum::<f64>().sqrt();
-                            if d <= gr.tol && d < best {
-                                best = d;
-                                g = gi;
-                            }
-                        }
-                    }
-                }
                 // 小さい図形（花びらの先・葉の先）ほどよく揺れる
                 let amp = (0.55 + 0.45 * (1.0 - (c.size / (0.02 * wf)).min(1.0))) * (0.85 + 0.3 * rnd(o.seed, i as u64, 501));
-                Sh { s: *s, g, wt: if g != usize::MAX { 1.0 } else { 0.0 }, ph: rnd(o.seed, i as u64, 502) * TAU, j: rnd(o.seed, i as u64, 503), amp }
+                Sh { s: *s, g: if p.moves() { p.g } else { usize::MAX }, wt: p.wt, ph: rnd(o.seed, i as u64, 502) * TAU, j: rnd(o.seed, i as u64, 503), amp }
             })
             .collect();
-        // 指定の色の図形の近くの図形も、近いほど強く一緒に動かす（いちばん強く引く組に付く）
-        let pts: Vec<Vec<(f64, f64, f64)>> = (0..groups.len())
-            .map(|gi| {
-                out.iter()
-                    .filter(|s| s.g == gi && s.wt >= 1.0)
-                    .map(|s| {
-                        let c = seed_of(&s.s);
-                        (c.x, c.y, c.size)
-                    })
-                    .collect()
-            })
-            .collect();
-        let mut counts = vec![[0usize; 2]; groups.len()];
-        for s in out.iter().filter(|s| s.wt >= 1.0) {
-            counts[s.g][0] += 1;
-        }
-        for s in out.iter_mut().filter(|s| s.wt <= 0.0) {
-            let c = seed_of(&s.s);
-            if c.size >= big {
-                continue;
-            }
-            for (gi, gr) in groups.iter().enumerate() {
-                let rr = gr.near * wf;
-                if rr <= 0.0 {
-                    continue;
-                }
-                let d = pts[gi].iter().map(|&(x, y, r)| (c.x - x).hypot(c.y - y) - r).fold(f64::INFINITY, f64::min);
-                let k = (1.0 - d.max(0.0) / rr).clamp(0.0, 1.0);
-                let wt = k * k * (3.0 - 2.0 * k);
-                if wt > s.wt {
-                    s.wt = wt;
-                    s.g = gi;
-                }
-            }
-            if s.wt > 0.0 {
-                counts[s.g][1] += 1;
-            }
-        }
+        let counts = choose::counts(&picks, groups.len()).iter().map(|c| [c[0], c[2]]).collect();
         let total = o.frames().1;
         // 速さ: 長さの中の揺れの回数を整数に丸める（ループのため。速さ 1 は 12 秒で 8 回）
         let cycles = groups.iter().map(|g| (8.0 * g.speed * total / 12.0).round().max(1.0)).collect();
         let th = o.wind.to_radians();
         let gusts = ((2.0 * total / 12.0).round().max(1.0), (5.0 * total / 12.0).round().max(1.0));
-        Sway { alpha: t.params.alpha, t, shapes: out, canvas, scr, groups, cycles, counts, total, a0: 0.009 * wf, kx: TAU / (0.55 * wf), dir: (th.cos(), -th.sin()), amount: o.amount, gusts, u: wf / 1280.0 }
+        Sway { alpha: t.params.alpha, t, shapes: out, canvas, scr, groups, cycles, counts, picks, total, a0: 0.009 * wf, kx: TAU / (0.55 * wf), dir: (th.cos(), -th.sin()), amount: o.amount, gusts, u: wf / 1280.0 }
     }
 
     /// 時刻 t の絵（描く大きさ）
@@ -200,6 +151,11 @@ impl Sway {
             self.t.apply_alpha(&mut cur, &moved(&s.s, dx, dy, 1.0, rot), self.alpha);
         }
         cur
+    }
+
+    /// 図形ごとの選び方（`--effect-pick`。GDR-ANIM-048）
+    pub fn picks(&self) -> &[Pick] {
+        &self.picks
     }
 
     /// そよぐ図形の数（組ごと）

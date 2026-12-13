@@ -83,7 +83,7 @@ pub(super) const VERSION_ASKED: &str = "\u{1}version";
 pub(super) const LIMIT_STEPS: usize = 1000;
 
 /// 何回でも書けるオプション（書いた順に足されていく。GDR-CLI-009）
-pub(super) const REPEATABLE: &[&str] = &["--effect-under", "--effect-at", "--effect-sway", "--parts-finale-text", "--parts-script"];
+pub(super) const REPEATABLE: &[&str] = &["--effect-under", "--effect-at", "--effect-sway", "--effect-motion", "--parts-finale-text", "--parts-script"];
 
 /// 手書きのオプションの名前（短い別名・対の旗は 1 つの名前にそろえる）。表のオプション・位置の引数は None。
 /// `--draft` と `-q` は別の名前（`--draft -q draft` は GDR-CLI-001 のまま通る）
@@ -94,7 +94,7 @@ pub(super) fn hand_name(a: &str) -> Option<&'static str> {
     ];
     const HAND: &[&str] = &[
         "--alpha", "--anim", "--answer", "--aspect", "--batch", "--camera", "--colors", "--draft", "--effect", "--effect-alpha", "--effect-amount", "--effect-at", "--effect-color",
-        "--effect-count", "--effect-dim", "--effect-len", "--effect-region", "--effect-slide", "--effect-sway", "--effect-type", "--effect-under", "--effect-wind", "--every", "--fill", "--frame-memory", "--frame-threads",
+        "--effect-count", "--effect-dim", "--effect-len", "--effect-motion", "--effect-pick", "--effect-region", "--effect-slide", "--effect-sway", "--effect-type", "--effect-under", "--effect-wind", "--every", "--fill", "--frame-memory", "--frame-threads",
         "--ground", "--grow", "--help", "--holes", "--layers", "--morph", "--movie", "--no-paper", "--no-parts-cues", "--palette", "--parts", "--parts-avalanche", "--parts-burst", "--parts-cues",
         "--parts-finale-cta", "--parts-finale-text", "--parts-hype", "--parts-jingle", "--parts-jingle-extend", "--parts-music", "--parts-music-loop", "--parts-pause", "--parts-quiz",
         "--parts-reverse", "--parts-script", "--parts-se", "--parts-texts", "--parts-ui", "--pow", "--preview", "--preview-mode", "--quality", "--quiz", "--quiz-color-len",
@@ -222,6 +222,8 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
         effect_under: Vec::new(),
         effect_count: None,
         effect_sway: Vec::new(),
+        effect_motion: Vec::new(),
+        effect_pick: None,
         paper: None,
         morph: None,
         to: None,
@@ -366,6 +368,8 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
             "--effect-len" => o.effect_len = Some(num(&a, it.next())?),
             "--effect-dim" => o.effect_dim = Some(num(&a, it.next())?),
             "--effect-sway" => o.effect_sway.push(effect::sway_group(&text(&a, it.next())?)?),
+            "--effect-motion" => o.effect_motion.push(effect::motion_group(&text(&a, it.next())?)?),
+            "--effect-pick" => o.effect_pick = Some(text(&a, it.next())?),
             "--effect-count" => {
                 let v = text(&a, it.next())?;
                 o.effect_count = Some(v.trim().parse::<usize>().ok().filter(|n| (1..=10000).contains(n)).ok_or(format!("--effect-count は 1〜10000 の整数（画面の中に同時に出ている枚数の平均）です: {v}"))?);

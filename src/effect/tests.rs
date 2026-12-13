@@ -68,12 +68,12 @@ fn wind_matches_prototype() {
 #[test]
 fn table() {
     // 24 種類・名前は重ならない・降る族と揺らす族は範囲を使わない／揺らす族は色を使わない
-    assert_eq!(INFOS.len(), 33);
+    assert_eq!(INFOS.len(), 34);
     for (i, a) in INFOS.iter().enumerate() {
         assert!(INFOS[i + 1..].iter().all(|b| b.name != a.name));
         assert!(!(a.family == Family::Fall && a.region));
-        // 揺らす族で色を使うのは sway だけ（そよぐ図形の色。GDR-ANIM-027）
-        assert!(!(a.family == Family::Warp && a.color) || a.name == "sway");
+        // 揺らす族で色を使うのは sway・motion だけ（動かす図形の色。GDR-ANIM-027・047）
+        assert!(!(a.family == Family::Warp && a.color) || matches!(a.name, "sway" | "motion"));
     }
     assert!(info("snow").is_some() && info("hail").is_none());
 }

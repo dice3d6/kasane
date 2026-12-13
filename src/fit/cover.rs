@@ -53,9 +53,19 @@ impl Target {
     }
 
     /// 数字の覆う割合（GDR-FIT-016）: 1 本の線に区間がいくつもある形。内側の速い道は使わず、全部の画素を weight で数える
-    pub(super) fn cover_rows_digit<F: FnMut(usize, usize, usize, usize, usize, &[(f64, f64)])>(&self, e: &Ellipse, d: u8, mut f: F) {
+    pub(super) fn cover_rows_digit<F: FnMut(usize, usize, usize, usize, usize, &[(f64, f64)])>(&self, e: &Ellipse, d: u8, f: F) {
+        self.cover_rows_edges(&self.glyph_edges(e, d), f);
+    }
+
+    /// 字の図形の輪郭の辺の列（画面の座標。GDR-FIT-016）
+    pub fn glyph_edges(&self, e: &Ellipse, d: u8) -> Vec<(f64, f64, f64, f64)> {
         let dg = self.digit.as_ref().expect("数字の字形の表がありません");
-        let ed = crate::glyph::edges(&dg.glyphs.g[d as usize], e.x, e.y, e.ry, e.a);
+        crate::glyph::edges(&dg.glyphs.g[d as usize], e.x, e.y, e.ry, e.a)
+    }
+
+    /// 辺の列（非零の巻き数で囲む所）の覆う割合（字の図形と、形に 2×2 の行列を掛けた図形。GDR-ANIM-047）。
+    /// 内側の速い道は使わず、全部の画素を weight で数える
+    pub fn cover_rows_edges<F: FnMut(usize, usize, usize, usize, usize, &[(f64, f64)])>(&self, ed: &[(f64, f64, f64, f64)], mut f: F) {
         // 行の範囲は字の辺から取る（文字の格子の字は墨が枠から出ることがある。数字は外接の箱の中なので同じ。GDR-FIT-019）
         let (lo, hi) = ed.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q.1).min(q.3), b.max(q.1).max(q.3)));
         if ed.is_empty() {

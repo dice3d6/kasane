@@ -701,6 +701,20 @@ fn option_conflicts() {
     assert!(args("a b.svg --effect e.mp4 --effect-type snow --effect-sway d8665e").is_err());
     assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type sway --effect-color d8665e").is_err());
     assert!(args("a b.svg --effect e.mp4 --effect-type sway --effect-color d8665e --effect-sway 2f8597").is_err());
+    // 色の動き（GDR-ANIM-047）と確かめの SVG（GDR-ANIM-048）
+    let m = args("a b.svg --effect e.mp4 --effect-type motion --effect-motion d8665e:move=turn:tilt=60 --effect-motion 2f8597:move=swing:angle=20").unwrap();
+    assert_eq!(m.effect_motion.len(), 2);
+    assert!(args("a b.svg --effect e.mp4 --effect-type motion --effect-color d8665e").is_ok());
+    assert!(args("a b.svg --effect e.mp4 --effect-type motion").unwrap_err().contains("--effect-motion"));
+    assert!(args("a b.svg --effect e.mp4 --effect-type sway --effect-motion d8665e").is_err());
+    assert!(args("a b.svg --effect e.mp4 --effect-type motion --effect-color d8665e --effect-motion 2f8597").is_err());
+    assert!(args("a b.svg --effect e.mp4 --effect-type motion --effect-motion d8665e:angle=20").unwrap_err().contains("move=spin では使いません"));
+    assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type motion --effect-color d8665e").is_err());
+    assert!(args("a b.svg --effect e.mp4 --effect-type motion --effect-color d8665e --effect-pick p.svg").is_ok());
+    assert!(args("a b.svg --effect e.mp4 --effect-type sway --effect-color d8665e --effect-pick p.svg").is_ok());
+    assert!(args("a b.svg --effect e.mp4 --effect-type snow --effect-pick p.svg").unwrap_err().contains("--effect-pick"));
+    assert!(args("a b.svg --effect e.mp4 --effect-type motion --effect-color d8665e --effect-pick p.png").is_err());
+    assert!(args("a b.svg --effect-type motion --effect-color d8665e --effect-pick p.svg").is_err());
     // 枚数（GDR-ANIM-025）
     assert_eq!(args("a b.svg --effect e.mp4 --effect-type leaves --effect-count 200").unwrap().effect_count, Some(200));
     assert!(args("a b.svg --effect e.mp4 --effect-type leaves --effect-count 0").is_err());
@@ -910,11 +924,11 @@ fn svg_is_well_formed() {
     assert_eq!(l.matches("<svg").count(), 1);
 }
 
-/// 値が無いときの文（GDR-CLI-009）。腕の名前と文の名前が同じ 36 腕と、文が別の 3 腕を字まで固定する（GDR-DEV-012 の段 0）
+/// 値が無いときの文（GDR-CLI-009）。腕の名前と文の名前が同じ 38 腕と、文が別の 3 腕を字まで固定する（GDR-DEV-012 の段 0）
 #[test]
 fn missing_value_messages() {
-    const SAME: [&str; 36] = [
-        "--anim", "--answer", "--camera", "--effect", "--effect-at", "--effect-color", "--effect-count", "--effect-region", "--effect-slide", "--effect-sway", "--effect-type",
+    const SAME: [&str; 38] = [
+        "--anim", "--answer", "--camera", "--effect", "--effect-at", "--effect-color", "--effect-count", "--effect-motion", "--effect-pick", "--effect-region", "--effect-slide", "--effect-sway", "--effect-type",
         "--effect-under", "--fill", "--ground", "--holes", "--layers", "--morph", "--movie", "--palette", "--parts", "--parts-cues", "--parts-finale-text", "--parts-jingle",
         "--parts-music", "--parts-script", "--parts-se", "--parts-texts", "--parts-ui", "--preview", "--quiz", "--quiz-texts", "--region", "--style", "--title", "--to", "--video",
     ];

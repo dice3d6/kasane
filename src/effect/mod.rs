@@ -2,11 +2,13 @@
 //! 種類は 5 つの族に属する: 散る（描いた図形の写し）・降る（画面全体の粒）・光る（範囲の中に作るもの）・揺らす（写真そのもの）。
 //! 値は試作の画面（1080×1920）を基準にし、画面の短い辺に比べて縮める。
 
+pub mod choose;
 mod fall;
 pub mod fire;
 pub mod fire_sound;
 pub mod hole;
 mod light;
+pub mod motion;
 mod sand;
 mod scatter;
 mod sweep;
@@ -21,6 +23,7 @@ pub use scatter::{leaf_color, sakura_color, vivid_color};
 pub use hole::{BlackHole, Params as HoleParams};
 pub use sand::Sand;
 pub use fire::{Front as FireFront, Params as FireParams, Wildfire};
+pub use motion::{parse_group as motion_group, Group as MotionGroup, Motion};
 pub use sway::{parse_group as sway_group, Group as SwayGroup, Sway};
 
 /// 図形を原点から k 倍する（砂で描いた絵を大きく描き直す。GDR-ANIM-023）
@@ -78,7 +81,7 @@ const ALL: (f64, f64, f64, f64) = (0.0, 0.0, 1.0, 1.0);
 const TOP: (f64, f64, f64, f64) = (0.0, 0.0, 1.0, 0.5);
 
 /// 種類の表（GDR-ANIM-019）
-pub const INFOS: [Info; 33] = [
+pub const INFOS: [Info; 34] = [
     Info { name: "sakura", ja: "桜", family: Family::Scatter, region: true, color: true, wind: Some(180.0), amount: true, rect: ALL },
     Info { name: "petals", ja: "花びら", family: Family::Scatter, region: true, color: true, wind: Some(180.0), amount: true, rect: ALL },
     Info { name: "leaves", ja: "落ち葉", family: Family::Scatter, region: true, color: true, wind: Some(200.0), amount: true, rect: ALL },
@@ -103,6 +106,7 @@ pub const INFOS: [Info; 33] = [
     Info { name: "mirage", ja: "蜃気楼", family: Family::Warp, region: true, color: false, wind: None, amount: true, rect: (0.0, 2.0 / 3.0, 1.0, 1.0) },
     Info { name: "ripple", ja: "波紋", family: Family::Warp, region: true, color: false, wind: None, amount: true, rect: (0.0, 0.5, 1.0, 1.0) },
     Info { name: "sway", ja: "そよぐ", family: Family::Warp, region: true, color: true, wind: Some(180.0), amount: true, rect: ALL },
+    Info { name: "motion", ja: "色の動き", family: Family::Warp, region: true, color: true, wind: None, amount: true, rect: ALL },
     Info { name: "tornado-away", ja: "竜巻で崩れる", family: Family::Sweep, region: false, color: false, wind: None, amount: false, rect: ALL },
     Info { name: "tornado-build", ja: "竜巻が組み上げる", family: Family::Sweep, region: false, color: false, wind: None, amount: false, rect: ALL },
     Info { name: "sand", ja: "砂になって描いた絵へ", family: Family::Sweep, region: false, color: true, wind: Some(180.0), amount: true, rect: ALL },
