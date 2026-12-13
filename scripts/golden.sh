@@ -142,6 +142,8 @@ case_ fire_stages "$img" a.svg "${fx[@]}" --effect-type wildfire --effect-under 
 case_ hole_away "$img" a.svg "${fx[@]}" --effect-type blackhole-away --effect-len 12 --effect-hole-trail golden
 case_ hole_build "$img" a.svg "${fx[@]}" --effect-type blackhole-build --effect-len 12 --effect-hole-trail spiral
 case_ hole_move "$img" a.svg "${fx[@]}" --effect-type blackhole-move --effect-hole-to "$img" --effect-hole-path straight --effect-hole-streak 0.8
+# そよぐ（GDR-ANIM-047 の段 0）: 色の組 2 つ・組の範囲・近くの図形（選ぶ処理を分け合う前後で同じか）
+case_ sway_groups "$img" a.svg -q low -n 400 -s 200 --effect e.mp4 --effect-type sway --effect-len 10 --effect-sway "d8665e,c85a55:tol=55:speed=0.75:region=$eye" --effect-sway 2f8597,3f95a0:tol=62:near=0.03
 # 読み戻し
 "$k" "$img" "$work/m.svg" --style binary --digit-grid 24 --digit-message かさね > /dev/null 2>&1
 echo "read_back $("$k" --digit-read "$work/m.svg" 2>&1 | shasum -a 256 | cut -d' ' -f1)" >> "$sums"
