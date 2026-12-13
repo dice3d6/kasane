@@ -6,6 +6,17 @@ This is a translation; the Japanese `CHANGELOG.md` is primary.
 
 Versions follow [SemVer](https://semver.org/). The yardstick for compatibility is what the usage (`kasane -h`, the README, and `docs/`) describes: breaking it raises the major number (2.0.0), adding to it raises the minor number (1.1.0), and fixes and speed-ups raise the patch number (1.0.1). The same version, the same environment, and the same settings give the same result (a new version may change the picture through fixes to the search; such changes are noted here).
 
+## 1.1.0 (2026-12-14)
+
+### Added
+
+- **Color motion:** An effect that moves shapes of the given colors in a loop with a chosen motion type (`--effect-type motion`, `--effect-motion color,…:move=spin|swing|orbit|turn|pulse|bob:key=value…`). Each set decides the allowed difference `tol` and soft edge `soft`, a rectangle region in the original image `box` (or a `region` file), the tilt `tilt` and direction `axis` of the rotation axis, and the `phase`
+- **Checking the selected shapes:** Check the shapes `sway` and `motion` select as an SVG (`--effect-pick name.svg`; the video is not written)
+
+### Changed
+
+- The `region` files of `--effect-sway` sets are also checked for existence before drawing
+
 ## 1.0.0 (2026-12-04)
 
 The first stable version, collecting the changes since 0.50.0.

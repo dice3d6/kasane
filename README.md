@@ -134,7 +134,7 @@ kasane in.jpg out.svg -e 5000
 kasane in.jpg out.svg --shape triangle
 ```
 
-読むファイルと書き出すファイルは描く前に確かめます。出力は `.svg`（`/dev/null` などには書けません）、動画は `.mp4`（`--effect-alpha` のときは `.mov`）、`--preview` は `.html` です。書き出しが読むファイル（入力・文のファイルなど）と同じとき、書き出しどうしが同じとき（`./` や大文字小文字だけの違いも）、書き出し先のフォルダや読むファイルが無いときは、描かずに止まります。部品箱の動画の横に書く区切りの表 `名前.txt`・合図の表 `名前.cues.txt` も比べます。同じオプションを 2 回書くと誤りです（`--args` のファイルの値もコマンドで上書きできません。何回でも書けるのは `--effect-under`・`--effect-at`・`--effect-sway`・`--parts-finale-text`・`--parts-script`）。誤りのときは誤りの 1 行と `kasane -h` の案内だけを出し、`kasane -h` の使い方は標準出力に出します（`kasane -h | less` で読めます）。
+読むファイルと書き出すファイルは描く前に確かめます。出力は `.svg`（`/dev/null` などには書けません）、動画は `.mp4`（`--effect-alpha` のときは `.mov`）、`--preview` は `.html` です。書き出しが読むファイル（入力・文のファイルなど）と同じとき、書き出しどうしが同じとき（`./` や大文字小文字だけの違いも）、書き出し先のフォルダや読むファイルが無いときは、描かずに止まります。部品箱の動画の横に書く区切りの表 `名前.txt`・合図の表 `名前.cues.txt` も比べます。同じオプションを 2 回書くと誤りです（`--args` のファイルの値もコマンドで上書きできません。何回でも書けるのは `--effect-under`・`--effect-at`・`--effect-sway`・`--effect-motion`・`--parts-finale-text`・`--parts-script`）。誤りのときは誤りの 1 行と `kasane -h` の案内だけを出し、`kasane -h` の使い方は標準出力に出します（`kasane -h | less` で読めます）。
 
 入力の長い辺が 800 を超えるときは、800 に縮めて評価します（`-s` で変えられます）。SVG は元の絵の大きさで表示されます。作り直しに要る設定（版・入力のファイル名・オプション）を SVG の `<metadata>` に書きます。
 
@@ -345,7 +345,7 @@ kasane in.png out.svg -q low --effect fire.mp4 --effect-type wildfire --effect-a
 | 散る | `sakura` 桜・`petals` 花びら・`leaves` 落ち葉・`embers` 火の粉・`tornado` 竜巻 | 描いた図形のうち、範囲と色で選んだものの写し | 写しにする図形を選ぶ範囲 | 写しにする図形の色 |
 | 降る | `snow` 雪・`rain` 雨・`confetti` 紙吹雪・`sakura-storm` 桜吹雪・`bubbles` シャボン玉 | 画面全体に新しく作る粒 | 使わない（付けると誤り） | 紙吹雪の紙の色だけ |
 | 光る | `fireflies` 蛍・`aurora` オーロラ・`rainbow` 虹・`meteor` 流れ星・`meteor-shower` 流星群・`lightning` 雷・`sparkle` 光の粒・`stars` 星空・`moon` 月・`sun` 太陽・`butterflies` 蝶 | 範囲の中に新しく作る光（蝶・虹は半透明） | 出る所（既定は種類ごと。空のものは絵の上半分） | 光の色（使う種類だけ） |
-| 揺らす | `mirage` 蜃気楼（陽炎）・`ripple` 波紋・`sway` そよぐ | 写真そのものをずらす（`sway` は描いた図形を動かす） | 揺らす所（既定は絵の下 1/3・下半分。`sway` はそよがせる図形を選ぶ範囲） | 使わない（付けると誤り。`sway` はそよがせる色） |
+| 揺らす | `mirage` 蜃気楼（陽炎）・`ripple` 波紋・`sway` そよぐ・`motion` 色の動き | 写真そのものをずらす（`sway`・`motion` は描いた図形を動かす） | 揺らす所（既定は絵の下 1/3・下半分。`sway`・`motion` は動かす図形を選ぶ範囲） | 使わない（付けると誤り。`sway`・`motion` は動かす色） |
 | 崩す（一度きり） | `tornado-away` 竜巻で崩れる・`tornado-build` 竜巻が組み上げる・`sand` 砂になって描いた絵へ・`sand-away` 砂になって消える・`wildfire` 野火で描いた絵へ・`wildfire-away` 野火で燃え尽きる・`blackhole-away` 黒い穴に吸い込まれる・`blackhole-build` 黒い穴から組み上がる | 描いた図形の全部（竜巻・黒い穴）・写真と描いた絵（砂・野火） | 使わない（付けると誤り） | 竜巻・黒い穴は使わない（付けると誤り）・砂は縁の光の色（`sand`）か現れる地の色（`sand-away`）・野火は炎の色 |
 
 詳しい説明とオプションの一覧は [docs/effects.md](docs/effects.md) にあります。
