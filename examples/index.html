@@ -46,6 +46,9 @@
   pre { margin: 0; background: var(--code-bg); border-radius: 6px; padding: 8px 10px; overflow-x: auto; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
   .wide { grid-column: 1 / -1; }
   .src { max-width: 520px; }
+  .card table { border-collapse: collapse; margin: 8px 0 0; font-size: 12.5px; }
+  .card th, .card td { border-top: 1px solid var(--line); padding: 3px 6px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+  .card th { white-space: nowrap; font-weight: normal; color: var(--muted); }
   a { color: var(--accent); }
   footer { margin-top: 56px; color: var(--muted); font-size: 13px; }
 </style>
@@ -195,6 +198,24 @@ kasane in_00.jpg in_00/effect.svg -q low \
   --effect-sway d8665e,c85a55:tol=55:speed=0.75 \
   --effect-sway 2f8597,3f95a0,2a7d8c:tol=62:amp=1.2:speed=1.5:near=0.008</pre>
         <p class="meta">12 秒のループ・赤い花はゆっくり、茎は速く風にそよぐ。<code>--effect-sway</code> で色の組を何組でも指定でき、組ごとに <code>tol</code>（色の差）・<code>amp</code>（強さ）・<code>speed</code>（速さ）・<code>near</code>（一緒に動く近くの範囲）・<code>region</code>（その組だけの範囲。<code>region=a.txt+b.txt</code> でいくつでも）を決められる。近くの図形も一緒に動くので、花は白いふちごとまとまって揺れる。描いた絵を 1280 幅で描き直す（見本の動画は 800 幅に縮めている）</p></div>
+    </div>
+    <div class="card wide">
+      <video src="in_00/effect_motion.mp4" controls muted playsinline preload="metadata" loop></video>
+      <div class="body"><h3>エフェクト・色の動き（<code>--effect-type motion</code>）・7 本と確かめの絵を並べたもの</h3>
+        <pre>kasane in_00.jpg in_00/effect.svg -q low \
+  --effect in_00/effect_motion.mp4 --effect-type motion --effect-len 10 \
+  --effect-motion 組 …   # 組は下の表（赤 = d8665e,c85a55:tol=55・茎 = 2f8597,3f95a0:tol=62）</pre>
+        <table>
+          <tr><th>上 1</th><td><code>赤</code>（spin 自転）</td></tr>
+          <tr><th>上 2</th><td><code>赤:tilt=70:axis=30:phase=random</code>（軸を傾けた皿がぐらつく）</td></tr>
+          <tr><th>上 3</th><td><code>赤:move=turn:tilt=60:sec=10</code>（全部の花がまとめて回る）</td></tr>
+          <tr><th>上 4</th><td><code>赤:tol=60:tilt=90:axis=0:sec=2.5:phase=wave:waves=1</code>・<code>--shape rect</code>（長方形が波で裏返る）</td></tr>
+          <tr><th>下 1</th><td><code>茎:move=swing:angle=25:phase=wave:waves=2</code> と <code>赤:move=orbit:dist=0.006</code>（茎が首を振り、花がぐるぐる）</td></tr>
+          <tr><th>下 2</th><td><code>赤:move=pulse:scale=0.3:phase=wave:wave-dir=0</code> と <code>茎:move=bob:phase=wave:wave-dir=90</code>（脈打つ・弾む）</td></tr>
+          <tr><th>下 3</th><td><code>d8665e,c85a55,f0e0d0,e8d8c8:tol=60:big=1:move=turn:tilt=55:axis=20:sec=5:box=395,315,520,435</code> と <code>茎:move=swing:angle=12:phase=wave:waves=2:box=0,0,1014,765</code>（四角の中の花 1 輪だけ回る）</td></tr>
+          <tr><th>下 4</th><td>下 3 の組に <code>--effect-pick in_00/pick.svg</code>（選んだ図形は元の色・ほかは薄い灰色・<code>box</code> は枠。動画は書かない）</td></tr>
+        </table>
+        <p class="meta">10 秒のループ・色の組で選んだ図形を、組ごとの型（<code>spin</code>・<code>swing</code>・<code>orbit</code>・<code>turn</code>・<code>pulse</code>・<code>bob</code>）で動かす。キーの一覧は <code>kasane -h</code> の「色の動きの組のキー」。描いた絵を 1280 幅で描き直す（見本は 7 本と確かめの絵を ffmpeg で 320 幅に縮めて並べたもの）</p></div>
     </div>
     <div class="card wide">
       <video src="in_00/effect_sand_alpha.mp4" controls muted playsinline preload="metadata"></video>
