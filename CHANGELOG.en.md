@@ -16,6 +16,7 @@ Versions follow [SemVer](https://semver.org/). The yardstick for compatibility i
 ### Changed
 
 - The `region` files of `--effect-sway` sets are also checked for existence before drawing
+- A color error in an `--effect-sway` set is reported as an error of the `--effect-sway` set, not of `--effect-color`
 
 ## 1.0.0 (2026-12-04)
 

@@ -362,7 +362,7 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
             "--effect" => o.effect = Some(text(&a, it.next())?),
             "--effect-type" => o.effect_type = Some(text(&a, it.next())?),
             "--effect-region" => o.effect_region = Some(text(&a, it.next())?),
-            "--effect-color" => o.effect_color = Some(effect::parse_colors(&text(&a, it.next())?)?),
+            "--effect-color" => o.effect_color = Some(effect::parse_colors(&text(&a, it.next())?, "--effect-color ")?),
             "--effect-wind" => o.effect_wind = Some(num(&a, it.next())?),
             "--effect-amount" => o.effect_amount = Some(num(&a, it.next())?),
             "--effect-len" => o.effect_len = Some(num(&a, it.next())?),

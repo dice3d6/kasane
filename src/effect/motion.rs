@@ -206,7 +206,7 @@ fn nums(k: &str, v: &str, n: usize) -> Result<Vec<f64>, String> {
 /// 組を読む: `色,色,…[:キー=値]…`。全部読んでから、型で使わないキーを誤りにする
 pub fn parse_group(s: &str) -> Result<Group, String> {
     let mut it = s.split(':');
-    let cols = parse_colors(it.next().unwrap_or(""))?;
+    let cols = parse_colors(it.next().unwrap_or(""), "--effect-motion の組（色,色,…:キー=値）")?;
     let mut kv: Vec<(&Key, &str)> = Vec::new();
     for item in it {
         let (k, v) = item.split_once('=').ok_or(format!("--effect-motion の組の値は キー=値 です: {item}"))?;
@@ -604,6 +604,8 @@ mod tests {
         assert!(parse_group("d8665e:move=turn:dir=mix").is_err());
         assert!(parse_group("d8665e:move=fly").is_err());
         assert!(parse_group("d8665e:box=1,2,3").is_err());
+        // 色の誤りは --effect-motion の組の誤りとして出す（--effect-color ではない）
+        assert_eq!(parse_group("d8665:move=spin").unwrap_err(), "--effect-motion の組（色,色,…:キー=値）の色は rrggbb（16 進 6 桁）をカンマで並べます: d8665");
         let mut c = parse_group("d8665e:box=-10,-10,50,500").unwrap();
         c.clip_boxes(100.0, 80.0).unwrap();
         assert_eq!(c.boxes, vec![[0.0, 0.0, 50.0, 80.0]]);

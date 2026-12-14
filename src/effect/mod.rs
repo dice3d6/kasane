@@ -206,13 +206,13 @@ pub fn seed_rule(name: &str) -> fn([f64; 3]) -> bool {
     }
 }
 
-/// `--effect-color` の値（rrggbb をカンマで。1 色から）
-pub fn parse_colors(v: &str) -> Result<Vec<[f64; 3]>, String> {
+/// `--effect-color` の値と、`--effect-sway`・`--effect-motion` の組の頭（rrggbb をカンマで。1 色から）。what は誤りの文に出す名前
+pub fn parse_colors(v: &str, what: &str) -> Result<Vec<[f64; 3]>, String> {
     v.split(',')
         .map(|w| {
             let h = w.trim().trim_start_matches('#');
             if h.len() != 6 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
-                return Err(format!("--effect-color の色は rrggbb（16 進 6 桁）をカンマで並べます: {w}"));
+                return Err(format!("{what}の色は rrggbb（16 進 6 桁）をカンマで並べます: {w}"));
             }
             let c = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap() as f64;
             Ok([c(0), c(2), c(4)])

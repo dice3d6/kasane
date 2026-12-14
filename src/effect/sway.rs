@@ -32,7 +32,7 @@ impl Group {
 /// 組を読む: `色,色,…[:tol=許す差][:amp=強さ][:speed=速さ][:near=近くの範囲][:region=ファイル]`
 pub fn parse_group(s: &str) -> Result<Group, String> {
     let mut it = s.split(':');
-    let mut g = Group::of(parse_colors(it.next().unwrap_or(""))?);
+    let mut g = Group::of(parse_colors(it.next().unwrap_or(""), "--effect-sway の組（色,色,…:キー=値）")?);
     for kv in it {
         let (k, v) = kv.split_once('=').ok_or(format!("--effect-sway の組の値は キー=値 です: {kv}"))?;
         if k.trim() == "region" {

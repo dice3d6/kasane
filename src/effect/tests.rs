@@ -50,8 +50,9 @@ fn picks_seeds() {
     let s = seed_of(&t);
     assert!((s.size - (4.0 / std::f64::consts::PI).sqrt()).abs() < 1e-9);
     assert!((s.angle - (2.0f64).atan2(-4.0)).abs() < 1e-9);
-    assert_eq!(parse_colors("f4c6d4, #FFFFFF").unwrap(), vec![[244.0, 198.0, 212.0], [255.0; 3]]);
-    assert!(parse_colors("f4c6").is_err());
+    assert_eq!(parse_colors("f4c6d4, #FFFFFF", "--effect-color ").unwrap(), vec![[244.0, 198.0, 212.0], [255.0; 3]]);
+    assert_eq!(parse_colors("f4c6", "--effect-color ").unwrap_err(), "--effect-color の色は rrggbb（16 進 6 桁）をカンマで並べます: f4c6");
+    assert!(super::sway_group("zz:amp=1").unwrap_err().starts_with("--effect-sway の組"));
 }
 
 #[test]
