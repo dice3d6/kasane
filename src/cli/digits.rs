@@ -249,6 +249,10 @@ pub(super) fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std
                 // 顔文字で補い文が短ければ、並びは顔文字の分まで延びている（kao がある）
                 (order::Tail::Kaomoji { .. }, None) => unreachable!("顔文字で補う並びは延ばしてある"),
             }
+            // tail・spread の字の大きさはほぼ下限で決まり、既定（--digit-min）では小さく絵に溶ける（GDR-FIT-026 の完了の C-1）
+            if matches!(tail, order::Tail::Shapes(_)) && len < n && matches!(ds.str("order-text-at"), "tail" | "spread") && !ds.is_given("order-text-min") {
+                say!("文の字の大きさは --digit-order-text-min（今は {}）でほぼ決まります。大きく見せるなら上げてください（例 14）", ds.num("min"));
+            }
             dg.order.rule = order::Rule::Text { len, tail };
             dg.order.seq = seq;
             // 文の字を置く時（GDR-FIT-026）: 補う図形がなければ head と同じ
