@@ -149,6 +149,24 @@ I love you
         <p class="meta">49 秒ほど・src の行の頭の記号で、行ごとに区切り方を選ぶ: 記号なしは 1 字ずつ・<code>=</code> は行を丸ごと 1 つの図形（顔文字・<code>I love you</code>）・<code>@</code> は画像のパス（src のファイルからの相対。形のシルエットを 1 色の部品に）・<code>\</code> は続く記号を字として置く。記号は <code>--digit-order-prefix-whole|image|escape</code> で替えられる。右から流れる列に、丸ごとの塊・1 字ずつの字・画像の部品が並び、左の端から絵へはまる。描いた絵は <a href="in_00/src_mixed.svg">src_mixed.svg</a>（見本の動画は ffmpeg で縮め直したもの）・場面の時刻は <a href="in_00/src_mixed.txt">src_mixed.txt</a></p></div>
     </div>
     <div class="card wide">
+      <video src="in_00/src_text_at.mp4" controls muted playsinline preload="metadata" loop></video>
+      <div class="body"><h3>文の src の置き方を比べる（<code>--digit-order-text-at</code>・文のブロック・文で格子を埋める）・6 本を並べたもの</h3>
+        <pre>T="がんばれ！
+いつも応援してるよ。"
+kasane in_00.jpg in_00/a.svg --shape digit --digit-order-text "$T" -n 1500 \
+  --parts in_00/a.mp4 --parts-ui stream --aspect 16:9 \
+  …   # 置き方は下の表</pre>
+        <table>
+          <tr><th>上 左</th><td>付けない（<code>head</code>。文の字を最初の大きな図形として置く。後の図形の下になり、できあがりの絵ではほとんど見えない）</td></tr>
+          <tr><th>上 右</th><td><code>--digit-order-text-at tail --digit-order-text-min 14 --digit-order-text-tilt 15</code>（絵ができてから、文の字が最後に流れて来る）</td></tr>
+          <tr><th>中 左</th><td><code>--digit-order-text-at spread --digit-order-text-min 12 --digit-order-text-tilt 15</code>（文の字が図形の間に散って流れる）</td></tr>
+          <tr><th>中 右</th><td><code>--digit-order-text-at block</code>（文のブロック。最後に枠の中へ並び、下の絵との明暗の差で読める）</td></tr>
+          <tr><th>下 左</th><td><code>--digit-order-text-at block --digit-order-text-box 0.08,0.05,0.92,0.4 --digit-order-text-color ffffff --digit-order-text-align left -a 1</code>（上の左寄せ・白い字）</td></tr>
+          <tr><th>下 右</th><td><code>--style binary --digit-font HiraginoSans-W8 --digit-grid 20 --digit-order-sep "　♪　"</code>（<code>--shape</code>・<code>-n</code> の代わりに。文で格子を埋める。マスの順に文の字を置き、間に区切りを挟んで繰り返す）</td></tr>
+        </table>
+        <p class="meta">46 秒ほどのループ・同じ絵・同じ文・ストリーム UI で、文の字を置く時と置き方だけを変えた 6 本。<code>tail</code>・<code>spread</code> は流れる列で文の字が来る時が違うが、探して置くので、できあがりの絵では字が絵の色に溶ける。読ませるならブロックか格子。見本は、図形がはじけて元の写真に戻る前（43 秒）で切り、そのコマを 3 秒止めて、ffmpeg で 640 幅に縮めて並べたもの</p></div>
+    </div>
+    <div class="card wide">
       <video src="in_00/parts_hype.mp4" controls muted playsinline preload="metadata"></video>
       <div class="body"><h3>部品箱の刺激の演出（<code>--parts-hype</code>・横長）</h3>
         <pre>kasane in_00.jpg in_00/parts_hype.svg --style mosaic -n 2000 \
