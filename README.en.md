@@ -5,7 +5,7 @@
 kasane is a **generative art** tool: it produces pictures from fixed procedures and random numbers. It recreates an image by layering tens of thousands of semi-transparent rotated ellipses (the default), triangles, or rectangles, and writes the result as SVG. It was inspired by the way players of the Forza racing games paint pictures onto car bodies by layering shapes. Its field is **non-photorealistic rendering (NPR)**, the area of computer graphics that, instead of showing photos or illustrations realistically as they are, renders them in styles such as illustration, pointillism, mosaic, or geometric shapes. kasane helps with making works in techniques like these:
 
 - **Reconstruction with shapes:** It rebuilds a picture by layering ellipses, triangles, and rectangles. With styles (`--style`) it can also draw low poly (`lowpoly`), mosaic (`mosaic`), pointillism (`pointillism`), oil-painting brushwork (`brush`), stained glass (`stainedglass`), and more
-- **Image mosaic / typographic portrait:** It rebuilds a picture out of digits and characters. You can layer digit shapes (`--shape digit`, including placing them in the order of pi with `--digit-order pi`), place characters in the order of your own text or lyrics (`--digit-order-text`), line digits or characters up on a grid (`--digit-grid`, `--digit-chars`), trace outlines with line characters as line AA (`--style aa`), or make a screen of 0s and 1s (`--style binary`) (see [docs/glyphs.en.md](docs/glyphs.en.md))
+- **Image mosaic / typographic portrait:** It rebuilds a picture out of digits and characters. You can layer digit shapes (`--shape digit`, including placing them in the order of pi with `--digit-order pi`), place characters in the order of your own text or lyrics (`--digit-order-text`, including a text block readable in the finished image and a typographic portrait that fills the grid with text), line digits or characters up on a grid (`--digit-grid`, `--digit-chars`), trace outlines with line characters as line AA (`--style aa`), or make a screen of 0s and 1s (`--style binary`) (see [docs/glyphs.en.md](docs/glyphs.en.md))
 - **Motion and staging:** It turns the drawing process, a [quiz](#quiz), a [parts box](#parts-box-video), and [effects](#effects) (wildfire, sand, tornado, and more) into videos. It can also draw the picture split into layers (background, person, objects in front, and so on) and make a preview with mouse-driven parallax or a camera video (see [Splitting into layers and moving them](#splitting-into-layers-and-moving-them))
 
 Samples (SVGs, styles, and videos drawn from a single picture, with their commands) are in [examples/index.html](examples/index.html) (clone the repository and open `examples/index.html` in a browser).
@@ -427,7 +427,7 @@ Layers the shapes of digits 0 to 9 (font glyphs), searching for position, size, 
 kasane in.png out.svg --shape digit --digit-order pi --digit-tilt 30 -a 1 -n 2500 --digit-min 5
 ```
 
-It can also make digit grids, a 0/1 screen (`--style binary`), draw with any characters or text, make line AA (`--style aa`), and embed text or lyrics as 0/1 bits and read them back.
+It can also make digit grids, a 0/1 screen (`--style binary`), draw with any characters or text (including a text block placed so it can be read, and filling the grid with text), make line AA (`--style aa`), and embed text or lyrics as 0/1 bits and read them back.
 
 The full description and option list are in [docs/glyphs.en.md](docs/glyphs.en.md).
 

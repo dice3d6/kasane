@@ -91,12 +91,53 @@ kasane in.png out.svg --shape digit --digit-order-text "がんばれ！" --digit
 
 - 字は字の枠の位置のまま置きます（ストリーム UI の帯で文として読めます）。全角と半角が混ざっていてもかまいません
 - 文は置ける字が図形の数になった所で切ります。フォントにない字（絵文字など）・輪郭のない字は飛ばし、種類と数を知らせます。文の字が 255 種を超えたら、256 種目の字の手前で切ります。`--digit-chars` は 64 字までです
-- 図形で補うとき、文の字は最初の大きな図形として置かれ、後の図形の下になるので、できあがりの絵ではほとんど見えません。部品箱の動画では帯と飛ぶ途中で字が見えます。字の間は 1 ラウンドに 1 枚ずつ、補う図形は `--batch` の数ずつ探します
+- 図形で補うとき、文の字は最初の大きな図形として置かれ、後の図形の下になるので、できあがりの絵ではほとんど見えません。部品箱の動画では帯と飛ぶ途中で字が見えます。字の間は 1 ラウンドに 1 枚ずつ、補う図形は `--batch` の数ずつ探します。できあがりの絵で文を読ませるなら、文のブロック（`--digit-order-text-at block`。下の節）を使います
 - 顔文字で補うとき、顔文字は一覧から乱数（`--seed` で決まる）で選びます。フォントで置けない字を含む顔文字は外します。丸ごとの顔文字は横長なので、大きさは横幅で 1 字と釣り合うように探し、ストリーム UI の帯でも横に長く流れます。カラーの絵文字（😀 など）はフォントに輪郭がないので使えません
 - SVG から置いた字の順は読み戻せます（`hex` ならファイルの頭のバイトそのもの）。秘密の入ったファイルは渡さないでください
 - 字は探して大きさが決まるので、頭の字は画面いっぱいの大きさで、向きも自由です。読ませたいときは `--digit-tilt 30`・`--digit-min` を上げます。ストリーム UI の帯の字は置くときの色と向きのまま流れます（白いまっすぐな文字にするなら `--parts-stream-look text`）
-- 文の順は `--digit-order`・`--digit-set`・`--digit-chars`・`--digit-grid`・文を埋める（`--digit-message`）と、`random`・文の順は `--video` とは一緒に使えません。`random` は格子では使えません。部品箱のメーターに字は並べません
+- 文の順は `--digit-order`・`--digit-set`・`--digit-chars`・文を埋める（`--digit-message`）と、`random`・文の順は `--video` とは一緒に使えません。`random` は格子では使えません。部品箱のメーターに字は並べません。`--digit-grid` と一緒なら、文で格子を埋めます（下の「文で格子を埋める」）
 - SVG には文そのものは書かず、字の数だけを書きます（作り直すには文のファイルが要ります）
+
+## 文の字を置く時・文のブロック（`--digit-order-text-at`）
+
+文の字を、補う図形（`--digit-order-fill` が図形のとき）のどこで置くかを選べます。`tail`・`spread` は部品箱の動画で「絵ができてから文が飛んで来る」「途中に文が混ざる」並びにします。探して置くので、できあがりの絵では字が下の絵の色に合い、溶け込みます。`block`（文のブロック）は、絵を描いた後に、文の字を探さずに枠の中へ読む順に並べ、下の絵との明暗の差を付けて置きます。できあがりの絵で文が読めます。
+
+```sh
+kasane in.png out.svg --shape digit --digit-order-text "がんばれ！" -n 1500 --digit-order-text-at tail --digit-order-text-min 14 --digit-order-text-max 20 --digit-order-text-tilt 15
+kasane in.png out.svg --shape digit --digit-order-file msg.txt -n 1500 --digit-order-text-at block
+kasane in.png out.svg --shape digit --digit-order-text "がんばれ！" -n 1500 --digit-order-text-at block --digit-order-text-box 0.1,0.05,0.9,0.3 --digit-order-text-color ffffff -a 1
+```
+
+| オプション | 範囲 | 既定 | 意味 |
+|---|---|---|---|
+| `--digit-order-text-at` | `head`・`tail`・`spread`・`block` | `head` | 文の字を置く時。`head` は頭から（今まで）・`tail` は補う図形の後の最後のラウンドで・`spread` は補う図形の間に等しく散らす・`block` は補う図形の後に枠の中へ並べる |
+| `--digit-order-text-force` | `auto`・`on`・`off` | `auto` | 文の字を、差が増えても置くか（`auto` は `tail`・`spread` で on・`head` で off）。off の `tail`・`spread` は、番のラウンドで置けない字を落として数を知らせます |
+| `--digit-order-text-min` | 0.5〜100 | `--digit-min` と同じ | 文の字の高さの半分の下限（評価の画素）。`tail`・`spread` の字の大きさはほぼこれで決まります |
+| `--digit-order-text-max` | 0.5〜1000 | 上限なし | 文の字の高さの半分の上限（頭の字が画面いっぱいになるのを止める） |
+| `--digit-order-text-tilt` | 0〜180 | `--digit-tilt` と同じ | 文の字を傾けてよい幅（±度。`block` では使えません） |
+
+文のブロック（`block`）だけのオプション:
+
+| オプション | 範囲 | 既定 | 意味 |
+|---|---|---|---|
+| `--digit-order-text-box` | 0〜1 を 4 つ | `0.05,0.7,0.95,0.95` | 枠（絵の幅・高さに対する割合で 左,上,右,下） |
+| `--digit-order-text-size` | 0.5〜1000 | 枠に入るいちばん大きい | 字の高さの半分（評価の画素。`-min`・`-max` とは一緒に使えません。付けなければ `-min`〜`-max` の中で全部の字が入るいちばん大きい大きさ） |
+| `--digit-order-text-align` | `left`・`center`・`right` | `center` | 行の中の揃え |
+| `--digit-order-text-valign` | `top`・`middle`・`bottom` | `middle` | 行のかたまりの縦の揃え |
+| `--digit-order-text-gap` | 0〜2 | 0.05 | 字の間（字の高さに対する割合） |
+| `--digit-order-text-leading` | 0〜3 | 0.25 | 行の間（字の高さに対する割合） |
+| `--digit-order-text-break` | `keep`・`flow` | `keep` | src の改行で行を改めるか（`flow` は空白 1 つと同じ） |
+| `--digit-order-text-color` | `contrast`・`fit`・`rrggbb` | `contrast` | 字の色。`contrast` は下の絵との明暗の差を付ける・`fit` は絵に合わせる・`rrggbb` はその色 |
+| `--digit-order-text-contrast` | 0〜1 | 0.6 | `contrast` で、見える色を明暗の反対へ寄せる割合 |
+| `--digit-order-text-pivot` | 0〜255 | 128 | `contrast` で、明るい・暗いを分ける明るさ（0.299R + 0.587G + 0.114B） |
+| `--digit-order-space` | `auto`・`skip`・`keep` | `auto` | src の空白・改行（`auto` はブロックと格子で `keep`）。`keep` は空白の続き 1 つを空白 1 つ分あける・`skip` は詰める |
+
+- `tail`・`spread`・`block` は、`--digit-order-fill` が図形のときだけ使えます（`repeat`・`kaomoji` は誤り）。文の字の番はラウンドの番号で決まり、補う図形が重なりで捨てられても番は遅れません。止めどころで早く止まるときも、残りの文の字は置きます
+- 文の字は、描いてよい画素（透明な所・`--region` の外でない所）に掛かる所にだけ置きます
+- `contrast` は、字が覆う所の今の絵の平均の明るさで向きを決め、見える色を `-contrast` の割合だけ暗く（明るい所）・明るく（暗い所）します。字は不透明度 `-a` で重なるので、書く色はその分だけ強めます（`-a` より大きい割合は黒・白で頭打ち）。字ごとに向きを決めるので、明るさが `-pivot` の近くでは隣の字と向きが入れ替わることがあります。はっきりさせたいときは `-a 1` か `rrggbb` の色を使います
+- `block` は `--digit-order-unit char` と `--digit-order-file-as text`・`lossy` のときだけです。行は 1 字ずつ折り返し（語の境は見ません）、行の頭の空白は置きません。枠に入らない字・枠の幅より広い字から後は置かずに知らせます。置く字が図形の数以上なら誤りです（絵を描く図形がなくなる）
+- 部品箱の動画では、`tail`・`block` は絵ができた後に文の字が飛んで来ます（`block` はブロックの位置へはまる）。台本の `find=` は置いた順の字に当たります
+- SVG の metadata には、付けたオプションの値を書きます
 
 ## 行・塊・画像を 1 つの部品にする（`--digit-order-unit`）
 
@@ -184,6 +225,27 @@ kasane in.jpg out.svg --style binary --digit-text bits.txt      # 0 と 1 のテ
 - 何も置かないマスは図形を作りません。部品箱の動画（`--parts`）は置いた字の数で 6000 までを確かめます。部品箱のメーターに字は並べません
 - テキストは等幅のフォントで見ると絵と同じ行と列に並びます（縦横の比は表示する側の行の高さで変わります）。`--video` では最後のコマの格子を書きます（例 `kasane in.mp4 out.svg --video out.mp4 --style aa --digit-text out.txt`。最後のコマの粒度が 0 なら空のテキスト）
 - `kasane --digit-read` は文字の格子の SVG を読みません
+
+## 文で格子を埋める（`--digit-grid` と文の順）
+
+文字の格子に、文（応援メッセージ・歌詞）の字をマスの順（上の行から、行の中は左から右へ）に置きます。字の色はマスごとに絵に合わせるので、近くで見ると文、離れると絵になります（タイポグラフィの肖像）。文がマスの数より短ければ、区切りを挟んで頭から繰り返します。
+
+```sh
+kasane in.png out.svg --shape digit --digit-grid 64 -a 1 --digit-order-file lyrics.txt --digit-text out.txt
+kasane in.png out.svg --shape digit --digit-grid 48 -a 1 --digit-order-text "がんばれ！いつも応援してるよ。" --digit-order-sep "　♪　"
+kasane in.jpg out.svg --style binary --digit-order-text "HELLO WORLD"     # 作風 binary（格子 96・Menlo-Bold）に文
+```
+
+| オプション | 範囲 | 既定 | 意味 |
+|---|---|---|---|
+| `--digit-order-sep` | 文字 | 全角の空白 1 つ | 繰り返しの間に挟む文字列（空白は空きのマス・ほかの字は置く字。空なら挟まない）。探して置く `--digit-order-fill repeat` でも、空白でない字を挟みます |
+| `--digit-order-space` | `auto`・`skip`・`keep` | `auto`（格子は `keep`） | src の空白・改行の続き 1 つを空きのマス 1 つにする（`keep`）か、詰める（`skip`） |
+
+- 全角と半角が混ざってよく、マスの大きさはいちばん広い字で決まり、狭い字はマスの真ん中に置きます
+- `--digit-order-unit char` だけです。`--digit-order-fill` は `repeat` だけ（付けなければ `repeat`）。`--digit-grid-pick`・`--digit-grid-norm` と、置く時（`--digit-order-text-at` など）は使えません
+- 文はマスの数で切ります。字の種類は 255 種まで（空きのマスの字も 1 種に数えます）
+- `--digit-text` でテキストに書き出せます（空きのマスは空白）。部品箱の動画（`--parts`）は置いた字が 6000 まで。`--video` とは一緒に使えません
+- 作風 `binary` に文の順を付けると、文で埋める格子になります（日本語の字はフォント `Menlo-Bold` にないので、`--digit-font` を替えます）。作風 `aa` は字の組を決めているので、文の順とは使えません
 
 ## 文・歌詞を 0/1 に埋める（`--digit-message`・`--digit-read`）
 

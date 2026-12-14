@@ -65,6 +65,15 @@ case_ text_repeat "$img" a.svg "${c[@]}" -n 40 --digit-order-text がんばれ�
 case_ text_long "$img" a.svg "${c[@]}" -n 8 --digit-order-text がんばれ！ありがとう --batch 4
 case_ text_kaomoji "$img" a.svg "${c[@]}" -n 60 --digit-order-text がんばれ --digit-order-fill kaomoji --digit-order-fill-kaomoji-whole 5
 case_ text_kaomoji_custom "$img" a.svg "${c[@]}" -n 40 --digit-order-text が --digit-order-fill kaomoji --digit-order-fill-kaomoji "(・∀・) (´∀｀)"
+case_ text_tail "$img" a.svg "${c[@]}" -n 40 --digit-order-text がんばれ！ --digit-order-text-at tail --digit-order-text-min 6 --digit-order-text-max 9 --digit-order-text-tilt 10 --batch 4
+case_ text_spread "$img" a.svg "${c[@]}" -n 40 --digit-order-text がんばれ！ --digit-order-text-at spread --digit-order-text-force off --batch 4
+case_ text_block "$img" a.svg "${c[@]}" -n 40 --digit-order-text "がんばれ！
+いつも" --digit-order-text-at block --batch 4
+case_ text_block_rgb "$img" a.svg "${c[@]}" -n 40 --digit-order-text "Go  for it" --digit-order-text-at block --digit-order-text-color ffffff --digit-order-text-box 0.1,0.1,0.9,0.4 --digit-order-text-align left --digit-order-space skip --batch 4
+case_ text_sep "$img" a.svg "${c[@]}" -n 40 --digit-order-text がんばれ --digit-order-fill repeat --digit-order-sep ♪ --batch 4
+case_ grid_text "$img" a.svg --shape digit --digit-grid 24 -a 1 --digit-order-text "がんばれ！
+Go 2026." --digit-order-sep "　♪　" --digit-text t.txt
+case_ grid_text_binary "$img" a.svg --style binary --digit-grid 24 --digit-order-text "HELLO WORLD" --digit-order-space skip
 case_ file_text "$img" a.svg "${c[@]}" -n 40 --digit-order-file "$lrc"
 case_ file_lossy "$img" a.svg "${c[@]}" -n 40 --digit-order-file "$bin" --digit-order-file-as lossy
 case_ file_bytes "$img" a.svg "${c[@]}" -n 40 --digit-order-file "$bin" --digit-order-file-as bytes
@@ -158,7 +167,8 @@ done <<'EOF'
 --shape digit --digit-grid 24 --digit-order random
 --shape digit --digit-order-text a --digit-order-file l.txt
 --shape digit --digit-order-text がんばれ --digit-order free
---shape digit --digit-order-text がんばれ --digit-grid 24
+--shape digit --digit-order-text がんばれ --digit-grid 24 --digit-grid-pick ink
+--shape digit --digit-order-text がんばれ --digit-order-text-at tail --digit-order-fill repeat
 --style aa --digit-order-text がんばれ
 --shape digit --digit-order-text がんばれ --digit-order-file-as hex
 --shape digit --digit-order-text がんばれ --digit-order-fill digit

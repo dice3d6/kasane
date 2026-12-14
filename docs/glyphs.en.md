@@ -91,12 +91,53 @@ kasane in.png out.svg --shape digit --digit-order-text "がんばれ！" --digit
 
 - Characters are placed at their position within the glyph box (they can be read as text in the stream UI band). Full-width and half-width characters may be mixed
 - The text is cut where the placeable characters reach the number of shapes. Characters not in the font (emoji, etc.) and characters without outlines are skipped, and their kinds and count are reported. If the text has more than 255 distinct characters, it is cut just before the 256th distinct character. `--digit-chars` allows up to 64 characters
-- When filling with shapes, the characters of the text are placed as the first large shapes and end up under the later shapes, so they are barely visible in the finished image. In the parts box video, the characters are visible in the band and while flying. Characters are searched one shape per round, and fill shapes `--batch` at a time
+- When filling with shapes, the characters of the text are placed as the first large shapes and end up under the later shapes, so they are barely visible in the finished image. In the parts box video, the characters are visible in the band and while flying. Characters are searched one shape per round, and fill shapes `--batch` at a time. To make the text readable in the finished image, use the text block (`--digit-order-text-at block`, next section)
 - When filling with kaomoji, kaomoji are chosen at random from the list (determined by `--seed`). Kaomoji containing characters the font cannot place are excluded. Whole kaomoji are wide, so their size is searched so that the width balances with a single character, and they also flow as long horizontal items in the stream UI band. Color emoji (😀, etc.) have no outlines in the font, so they cannot be used
 - The order of the placed characters can be read back from the SVG (with `hex`, it is the file's leading bytes themselves). Do not pass files containing secrets
 - Character size is determined by the search, so the first characters are as large as the screen and can face any direction. To make them readable, use `--digit-tilt 30` and raise `--digit-min`. Characters in the stream UI band flow with the color and orientation they will be placed with (for white, upright text, use `--parts-stream-look text`)
-- Text order cannot be used together with `--digit-order`, `--digit-set`, `--digit-chars`, `--digit-grid`, or embedding text (`--digit-message`), and `random` and text order cannot be used with `--video`. `random` cannot be used with the grid. Characters are not lined up in the parts box meter
+- Text order cannot be used together with `--digit-order`, `--digit-set`, `--digit-chars`, or embedding text (`--digit-message`), and `random` and text order cannot be used with `--video`. `random` cannot be used with the grid. Characters are not lined up in the parts box meter. Together with `--digit-grid`, the text fills the grid (see "Filling the grid with text" below)
 - The SVG does not contain the text itself, only the number of characters (to recreate it, you need the text file)
+
+## When to place the text, and the text block (`--digit-order-text-at`)
+
+You can choose where, among the fill shapes (when `--digit-order-fill` is a shape), the characters of the text are placed. `tail` and `spread` make a parts box video where "the text flies in after the picture is done" or "the text is mixed in along the way". The characters are searched, so in the finished image they take the color of the picture underneath and blend in. `block` (the text block) places the characters after the picture is drawn, without searching: they are laid out in reading order inside a frame, with a light/dark contrast against the picture underneath. The text can be read in the finished image.
+
+```sh
+kasane in.png out.svg --shape digit --digit-order-text "Go for it!" -n 1500 --digit-order-text-at tail --digit-order-text-min 14 --digit-order-text-max 20 --digit-order-text-tilt 15
+kasane in.png out.svg --shape digit --digit-order-file msg.txt -n 1500 --digit-order-text-at block
+kasane in.png out.svg --shape digit --digit-order-text "Go for it!" -n 1500 --digit-order-text-at block --digit-order-text-box 0.1,0.05,0.9,0.3 --digit-order-text-color ffffff -a 1
+```
+
+| Option | Range | Default | Meaning |
+|---|---|---|---|
+| `--digit-order-text-at` | `head`, `tail`, `spread`, `block` | `head` | When to place the characters. `head` from the start (as before), `tail` in the last rounds after the fill shapes, `spread` spread evenly among the fill shapes, `block` laid out in a frame after the fill shapes |
+| `--digit-order-text-force` | `auto`, `on`, `off` | `auto` | Whether to place the characters even when the difference grows (`auto` is on for `tail` and `spread`, off for `head`). With off, `tail` and `spread` drop characters that cannot be placed in their round and report how many |
+| `--digit-order-text-min` | 0.5 to 100 | same as `--digit-min` | Lower limit of half the character height (evaluation pixels). For `tail` and `spread`, this nearly decides the character size |
+| `--digit-order-text-max` | 0.5 to 1000 | no limit | Upper limit of half the character height (stops the first characters from filling the screen) |
+| `--digit-order-text-tilt` | 0 to 180 | same as `--digit-tilt` | How far the characters may tilt (± degrees. Not with `block`) |
+
+Options only for the text block (`block`):
+
+| Option | Range | Default | Meaning |
+|---|---|---|---|
+| `--digit-order-text-box` | four values 0 to 1 | `0.05,0.7,0.95,0.95` | The frame (left,top,right,bottom as fractions of the image width and height) |
+| `--digit-order-text-size` | 0.5 to 1000 | largest that fits | Half the character height (evaluation pixels. Not together with `-min` or `-max`. Without it, the largest size between `-min` and `-max` at which all characters fit) |
+| `--digit-order-text-align` | `left`, `center`, `right` | `center` | Alignment within a line |
+| `--digit-order-text-valign` | `top`, `middle`, `bottom` | `middle` | Vertical alignment of the lines |
+| `--digit-order-text-gap` | 0 to 2 | 0.05 | Space between characters (fraction of the character height) |
+| `--digit-order-text-leading` | 0 to 3 | 0.25 | Space between lines (fraction of the character height) |
+| `--digit-order-text-break` | `keep`, `flow` | `keep` | Whether a newline in the src starts a new line (`flow` treats it as one space) |
+| `--digit-order-text-color` | `contrast`, `fit`, `rrggbb` | `contrast` | Character color. `contrast` contrasts with the picture underneath, `fit` matches the picture, `rrggbb` is that color |
+| `--digit-order-text-contrast` | 0 to 1 | 0.6 | With `contrast`, how far the visible color moves to the opposite of the light/dark underneath |
+| `--digit-order-text-pivot` | 0 to 255 | 128 | With `contrast`, the brightness that separates light from dark (0.299R + 0.587G + 0.114B) |
+| `--digit-order-space` | `auto`, `skip`, `keep` | `auto` | Spaces and newlines in the src (`auto` is `keep` for the block and the grid). `keep` leaves one space for each run, `skip` closes them up |
+
+- `tail`, `spread`, and `block` can only be used when `--digit-order-fill` is a shape (`repeat` and `kaomoji` are errors). Each character's turn is decided by the round number, and it is not delayed when fill shapes are discarded for overlapping. Even when the stop condition stops early, the remaining characters are placed
+- Characters are only placed where they cover paintable pixels (not transparent, not outside `--region`)
+- `contrast` decides the direction from the mean brightness of the current picture under the character, and makes the visible color darker (on light areas) or lighter (on dark areas) by the `-contrast` fraction. Characters are layered with opacity `-a`, so the written color is strengthened to match (fractions beyond what `-a` allows are capped at black or white). The direction is decided per character, so near the `-pivot` brightness, neighboring characters may flip direction. For a clear result, use `-a 1` or an `rrggbb` color
+- `block` only works with `--digit-order-unit char` and `--digit-order-file-as text` or `lossy`. Lines wrap one character at a time (word boundaries are not considered), and spaces at the start of a line are not placed. Characters that do not fit in the frame, and those after a character wider than the frame, are not placed and are reported. It is an error if the characters to place are as many as the shapes or more (no shapes would be left to draw the picture)
+- In the parts box video, with `tail` and `block` the characters fly in after the picture is done (with `block`, into the block's positions). `find=` in the script matches the characters in placement order
+- The SVG metadata records the values of the options that were given
 
 ## Treating a line, a chunk, or an image as one part (`--digit-order-unit`)
 
@@ -184,6 +225,27 @@ kasane in.jpg out.svg --style binary --digit-text bits.txt      # text of 0s and
 - Cells where nothing is placed produce no shape. The parts box video (`--parts`) checks the 6000 limit against the number of placed characters. Characters are not shown in the parts box meter
 - Viewed in a monospaced font, the text lines up in the same rows and columns as the image (the aspect ratio depends on the line height of the viewer). With `--video`, the grid of the last frame is written (for example `kasane in.mp4 out.svg --video out.mp4 --style aa --digit-text out.txt`; if the granularity of the last frame is 0, the text is empty)
 - `kasane --digit-read` does not read character-grid SVGs
+
+## Filling the grid with text (`--digit-grid` with text order)
+
+Places the characters of a text (a cheer message, lyrics) in the character grid in cell order (from the top row, left to right within a row). The color of each cell matches the picture, so up close you read the text, and from afar you see the picture (a typographic portrait). If the text is shorter than the number of cells, it repeats from the start with a separator in between.
+
+```sh
+kasane in.png out.svg --shape digit --digit-grid 64 -a 1 --digit-order-file lyrics.txt --digit-text out.txt
+kasane in.png out.svg --shape digit --digit-grid 48 -a 1 --digit-order-text "Go for it! We are always with you." --digit-order-sep " ♪ "
+kasane in.jpg out.svg --style binary --digit-order-text "HELLO WORLD"     # text on the binary style (grid 96, Menlo-Bold)
+```
+
+| Option | Range | Default | Meaning |
+|---|---|---|---|
+| `--digit-order-sep` | characters | one full-width space | String placed between repeats (spaces are blank cells, other characters are placed. Empty means nothing in between). With search placement and `--digit-order-fill repeat`, the non-space characters are placed between repeats too |
+| `--digit-order-space` | `auto`, `skip`, `keep` | `auto` (`keep` for the grid) | Whether each run of spaces and newlines in the src becomes one blank cell (`keep`) or is closed up (`skip`) |
+
+- Full-width and half-width characters may be mixed. The cell size is set by the widest character, and narrower characters are centered in the cell
+- Only `--digit-order-unit char`. `--digit-order-fill` can only be `repeat` (the default here). `--digit-grid-pick`, `--digit-grid-norm`, and the placement options (`--digit-order-text-at` and so on) cannot be used
+- The text is cut at the number of cells. Up to 255 kinds of characters (the blank cell's character counts as one kind)
+- `--digit-text` writes the grid as text (blank cells are spaces). The parts box video (`--parts`) allows up to 6000 placed characters. Cannot be used with `--video`
+- Adding text order to the `binary` style makes a grid filled with text (Japanese characters are not in the `Menlo-Bold` font, so change `--digit-font`). The `aa` style fixes its set of characters, so it cannot be used with text order
 
 ## Embedding text and lyrics in 0/1 (`--digit-message`, `--digit-read`)
 

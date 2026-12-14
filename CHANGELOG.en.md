@@ -6,6 +6,20 @@ This is a translation; the Japanese `CHANGELOG.md` is primary.
 
 Versions follow [SemVer](https://semver.org/). The yardstick for compatibility is what the usage (`kasane -h`, the README, and `docs/`) describes: breaking it raises the major number (2.0.0), adding to it raises the minor number (1.1.0), and fixes and speed-ups raise the patch number (1.0.1). The same version, the same environment, and the same settings give the same result (a new version may change the picture through fixes to the search; such changes are noted here).
 
+## 1.2.0 (2026-12-14)
+
+### Added
+
+- **When to place the text:** Place the characters of the text order after the fill shapes (`tail`) or spread among them (`spread`) (`--digit-order-text-at`). Size and tilt limits only for the text characters (`--digit-order-text-min`, `-max`, `-tilt`), and whether to place them even when the difference grows (`--digit-order-text-force`)
+- **Text block:** After the picture is drawn, lay out the characters of the text in reading order inside a frame, with a light/dark contrast against the picture underneath (`--digit-order-text-at block`, `--digit-order-text-box`, `-size`, `-align`, `-valign`, `-gap`, `-leading`, `-break`, `-color`, `-contrast`, `-pivot`). The text can be read in the finished image
+- **Filling the grid with text:** Place the characters of the text order in the character grid (`--digit-grid`) in cell order, repeating with a separator (`--digit-order-sep`). Spaces and newlines in the src become blank cells (`--digit-order-space`). It also works with text order on the `binary` style
+
+### Changed
+
+- Text order can now be used with `--digit-grid` (it used to be an error)
+- Characters of the text order are not placed where they cover no paintable pixel
+- With search placement and `--digit-order-fill repeat`, the non-space characters of the separator `--digit-order-sep` are placed between repeats (the default separator is a full-width space, so nothing changes by default)
+
 ## 1.1.0 (2026-12-14)
 
 ### Added
