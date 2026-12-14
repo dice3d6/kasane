@@ -158,9 +158,19 @@ pub(super) fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std
         let mut src_text = String::new();
         let g = match (text_order, &chars) {
             (true, _) => {
-                let n0 = (o.shapes * lv.num / lv.den).max(1);
+                // 文の順の格子（GDR-FIT-028）: 文はマスの数の上の限りまで読む（字が --digit-min より小さい格子は誤りなので、これより多くならない）
+                let grid_on = ds.num("grid") > 0.0;
+                let n0 = if grid_on {
+                    let min = (ds.num("min") * 10.0).ceil() / 10.0;
+                    ds.num("grid") as usize * ((work.h as f64 / (2.0 * min * (1.0 + ds.num("grid-gap")))).floor() as usize).max(1)
+                } else {
+                    (o.shapes * lv.num / lv.den).max(1)
+                };
                 let block = ds.str("order-text-at") == "block";
-                let (mut to, text) = order_glyphs(o, n0, curve, block)?;
+                let blanks = block || grid_on && ds.str("order-space") != "skip";
+                // 繰り返すときは区切りの字も字形の表に（GDR-FIT-028）
+                let repeat = grid_on || ds.str("order-fill") == "repeat";
+                let (mut to, text) = order_glyphs(o, n0, curve, blanks, if repeat { ds.str("order-sep") } else { "" })?;
                 src_text = text;
                 // 顔文字で補う（GDR-FIT-022）: 字形の表に顔文字の字と丸ごとの顔文字を足し、並びを図形の数まで延ばす
                 if ds.str("order-fill") == "kaomoji" && to.seq.len() < n0 {
@@ -168,7 +178,7 @@ pub(super) fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std
                     to = kaomoji_order(o, to, n0, curve)?;
                     kao = Some(msg_len);
                 }
-                oseq = Some(to.seq);
+                oseq = Some(if grid_on { grid_seq(ds, &to, &src_text)? } else { to.seq });
                 wholes = to.wholes;
                 to.glyphs
             }
@@ -177,7 +187,8 @@ pub(super) fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std
         };
         // 格子でない文字の図形は空白を置かない
         let set: Vec<u8> = match &chars {
-            _ if text_order => (0..g.g.len() as u8).collect(),
+            // 空白の字（文のブロック・格子の空きのマス）は置く字に数えない（格子のマスの幅を決めない。GDR-FIT-028）
+            _ if text_order => (0..g.g.len() as u8).filter(|&i| !glyph::is_space(g.chars[i as usize])).collect(),
             Some(c) if ds.num("grid") == 0.0 => (0..g.g.len() as u8).filter(|&i| !glyph::is_space(c[i as usize])).collect(),
             Some(_) => (0..g.g.len() as u8).collect(),
             None => digit::parse_set(ds.str("set"))?,
@@ -217,6 +228,8 @@ pub(super) fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std
             let u = if ds.str("order-unit") == "char" { "字" } else { "部品" };
             let tail = match ds.str("order-fill") {
                 "repeat" => order::Tail::Repeat,
+                // 格子は繰り返すだけ（GDR-FIT-028）
+                _ if ds.num("grid") > 0.0 => order::Tail::Repeat,
                 "kaomoji" => order::Tail::Kaomoji { whole: ds.num("order-fill-kaomoji-whole").round() as usize, custom: !ds.str("order-fill-kaomoji").is_empty() },
                 f => order::Tail::Shapes(fill_kinds(f)?),
             };
@@ -338,13 +351,18 @@ pub(super) fn kaomoji_order(o: &Opt, to: glyph::TextOrder, n: usize, curve: usiz
 
 /// 返すのは字形と並びと、読んだ文（空白・改行を保つ。文のブロック・文の順の格子の並べ方に使う。区切ったときは空）。
 /// 空白の字を表に足す（blanks。GDR-FIT-027・028）ときは、空白・改行のある文を読む
-pub(super) fn order_glyphs(o: &Opt, n: usize, curve: usize, blanks: bool) -> Result<(glyph::TextOrder, String), String> {
+/// 繰り返すときの区切り sep（GDR-FIT-028）は、置く字を字形の表に入れるため読んだ文の後ろにつないで読む（読んだ文には入れない）
+pub(super) fn order_glyphs(o: &Opt, n: usize, curve: usize, blanks: bool, sep: &str) -> Result<(glyph::TextOrder, String), String> {
     let ds = &o.digit_set;
     let font = ds.str("font");
     if ds.str("order-unit") != "char" {
         return Ok((order_units(o, n, curve)?, String::new()));
     }
-    let load = |t: &str| if blanks { glyph::Glyphs::load_text_blanks(font, curve, t) } else { glyph::Glyphs::load_text(font, curve, t) };
+    let sep_chars: String = sep.chars().filter(|&c| glyph::is_text_char(c)).collect();
+    let load = |t: &str| {
+        let t = if sep_chars.is_empty() { t.to_string() } else { format!("{t}\n{sep_chars}") };
+        if blanks { glyph::Glyphs::load_text_blanks(font, curve, &t) } else { glyph::Glyphs::load_text(font, curve, &t) }
+    };
     let src: String;
     let mut to = if ds.is_given("order-text") {
         src = ds.str("order-text").to_string();
@@ -472,4 +490,68 @@ pub(super) fn block_setup(o: &Opt, dg: &mut digit::Digits, text: &str, work: &Wo
     dg.block = Some(digit::Block { place: laid.place.iter().map(|&(x, y)| (x, y, laid.s)).collect(), color: text_color(ds)? });
     say!("文のブロック: {len} 字・字の大きさ {}・{} 行", laid.s, laid.place.iter().map(|p| p.1.to_bits()).collect::<std::collections::BTreeSet<_>>().len());
     Ok(())
+}
+
+/// 文の順の格子の並び（GDR-FIT-028）: 読んだ文の字をマスの順に、空白・改行の続きは空きのマス 1 つ（`--digit-order-space keep`）、
+/// 繰り返しの間に区切り `--digit-order-sep`（空白は空きのマス・ほかは置く字）。字の種類で切った文（255 種）は、置ける字の数で止める
+pub(super) fn grid_seq(ds: &opts::Set, to: &glyph::TextOrder, text: &str) -> Result<Vec<u8>, String> {
+    let keep = ds.str("order-space") != "skip";
+    let g = &to.glyphs;
+    let idx = |c: char| g.chars.iter().position(|&x| x == c && !glyph::is_space(x)).map(|i| i as u8);
+    let blank = |c: char| g.chars.iter().position(|&x| x == c).or_else(|| g.chars.iter().position(|&x| glyph::is_space(x))).map(|i| i as u8);
+    let mut seq: Vec<u8> = Vec::new();
+    let mut n_glyph = 0;
+    for t in textsrc::tokens(text) {
+        if n_glyph >= to.seq.len() {
+            break;
+        }
+        match t {
+            textsrc::Tok::Char(c) => {
+                if let Some(d) = idx(c) {
+                    seq.push(d);
+                    n_glyph += 1;
+                }
+            }
+            textsrc::Tok::Space(c) if keep => seq.extend(blank(c)),
+            textsrc::Tok::Break(_) if keep => seq.extend(blank(' ')),
+            _ => {}
+        }
+    }
+    // 区切り: 空白の続きは空きのマス 1 つ
+    let mut prev_blank = false;
+    for c in ds.str("order-sep").chars() {
+        if c.is_whitespace() {
+            if keep && !prev_blank {
+                seq.extend(blank(c));
+                prev_blank = true;
+            }
+        } else if let Some(d) = idx(c) {
+            seq.push(d);
+            prev_blank = false;
+        }
+    }
+    if !seq.iter().any(|&d| !glyph::is_space(g.chars[d as usize])) {
+        return Err("文の順の格子に置く字がありません".into());
+    }
+    Ok(seq)
+}
+
+#[cfg(test)]
+mod grid_seq_tests {
+    use super::*;
+
+    /// 文の順の格子の並び（GDR-FIT-028）: 空白・改行の続きは空きのマス 1 つ・区切りの空白は 1 つ・区切りの字は置く字・skip は詰める
+    #[test]
+    fn grid_seq_blanks_and_sep() {
+        let g = glyph::Glyph { contours: Vec::new(), hw: 0.5 };
+        let chars = vec!['あ', 'い', '♪', ' ', '\u{3000}'];
+        let glyphs = glyph::Glyphs { g: vec![g; 5], font: "F".into(), curve: 1, chars, cell: true, wide: true };
+        let to = glyph::TextOrder { glyphs, seq: vec![0, 1, 2], skipped: Vec::new(), cut: false, whole: Vec::new(), wholes: Vec::new() };
+        let mut ds = digit::defaults();
+        assert_eq!(grid_seq(&ds, &to, "あ  い\n\nあ").unwrap(), vec![0, 3, 1, 3, 0, 4]);
+        ds.force("order-sep", "　♪　　").unwrap();
+        assert_eq!(grid_seq(&ds, &to, "あい").unwrap(), vec![0, 1, 4, 2, 4]);
+        ds.force("order-space", "skip").unwrap();
+        assert_eq!(grid_seq(&ds, &to, "あ い").unwrap(), vec![0, 1, 2]);
+    }
 }

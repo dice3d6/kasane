@@ -236,7 +236,8 @@ fn digit_grid_args() {
     for a in ["--digit-order free", "--digit-set 01", "--digit-chars ab", "--digit-message x"] {
         err(&format!("a.png b.svg --shape digit --digit-order-text がんばれ {a}"), "文の順");
     }
-    err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-grid 24", "--digit-grid・--digit-chars");
+    assert!(args("a.png b.svg --shape digit --digit-order-text がんばれ --digit-grid 24").is_ok());
+    err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-chars ab", "--digit-chars");
     err("a.png b.svg --style aa --digit-order-text がんばれ", "作風 aa");
     err("a.png b.svg --shape digit --digit-order-text がんばれ -n 1500 --parts p.mp4 --parts-hype --parts-hype-meter-digits on", "文の順");
     err("a.png b.svg --shape digit --digit-chars ab -n 1500 --parts p.mp4 --parts-hype --parts-hype-meter-digits on", "文字の図形");
@@ -261,6 +262,16 @@ fn digit_grid_args() {
     err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-text-at block --digit-order-unit word", "unit char");
     err("a.png b.svg --shape digit --digit-order-file x.bin --digit-order-file-as hex --digit-order-text-at block", "text・lossy");
     err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-space keep", "ブロック");
+    // 文の順の格子（GDR-FIT-028）
+    assert!(args("a.png b.svg --shape digit --digit-grid 40 --digit-order-text がんばれ --digit-order-sep ♪ --digit-order-space skip --digit-text t.txt").is_ok());
+    assert!(args("a.png b.svg --style binary --digit-order-text がんばれ --digit-font HiraginoSans-W6").is_ok());
+    assert!(args("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-fill repeat --digit-order-sep ♪").is_ok());
+    err("a.png b.svg --shape digit --digit-grid 40 --digit-order-text がんばれ --digit-order-fill ellipse", "repeat だけ");
+    err("a.png b.svg --shape digit --digit-grid 40 --digit-order-text がんばれ --digit-grid-pick ink", "文の順の格子");
+    err("a.png b.svg --shape digit --digit-grid 40 --digit-order-text がんばれ --digit-order-unit word", "unit char");
+    err("a.png b.svg --shape digit --digit-grid 40 --digit-order-text がんばれ --digit-order-text-at tail", "格子");
+    err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-sep ♪", "繰り返す");
+    err("a.png b.svg --shape digit --digit-order-sep ♪", "文の順");
     // 読み方・補う図形（GDR-FIT-021）
     assert!(args("a.png b.svg --shape digit --digit-order-file x.bin --digit-order-file-as bytes --digit-order-file-max 4").is_ok());
     assert!(args("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-fill ellipse,rect,triangle").is_ok());

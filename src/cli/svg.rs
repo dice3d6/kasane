@@ -65,6 +65,17 @@ pub(super) fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
                 let ds = &o.digit_set;
                 match &cm.digit {
                     // 文字の格子（GDR-FIT-019）: 並びの縛り・傾き・使う数字は書かない
+                    // 文の順の格子（GDR-FIT-028）: 文の順の鍵と字の組
+                    Some(dg) if dg.order.is_text() && ds.num("grid") > 0.0 => {
+                        write!(m, " digit-order=text digit-font={} digit-min={} digit-curve={} digit-chars={}", ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), glyph::chars_label(&dg.glyphs.chars)).unwrap();
+                        if let Some(t) = dg.order.meta_text() {
+                            m.push_str(&t);
+                        }
+                        if ds.is_given("order-file") {
+                            write!(m, " digit-order-file-as={}", ds.str("order-file-as")).unwrap();
+                        }
+                        text_meta(&mut m, ds);
+                    }
                     Some(dg) if dg.glyphs.cell && ds.num("grid") > 0.0 => write!(m, " digit-font={} digit-min={} digit-curve={} digit-chars={}", ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), glyph::chars_label(&dg.glyphs.chars)).unwrap(),
                     // 文字の図形・文の順（GDR-FIT-020）: 使う数字は書かない。文の順は文そのものは書かず字の数だけ
                     Some(dg) if dg.glyphs.cell => {
@@ -100,23 +111,18 @@ pub(super) fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
                             if ds.is_given("order-file") {
                                 write!(m, " digit-order-file-as={}", ds.str("order-file-as")).unwrap();
                             }
-                            // 置いた文の字に掛かるオプション（GDR-FIT-026・027）: 付けた値だけ
-                            for k in TEXT_META_STR {
-                                if ds.is_given(k) {
-                                    write!(m, " digit-{k}={}", ds.str(k)).unwrap();
-                                }
-                            }
-                            for k in TEXT_META_NUM {
-                                if ds.is_given(k) {
-                                    write!(m, " digit-{k}={}", ds.num(k)).unwrap();
-                                }
-                            }
+                            text_meta(&mut m, ds);
                         }
                     }
                     _ => write!(m, " digit-order={} digit-font={} digit-min={} digit-curve={} digit-tilt={} digit-set={}", ds.str("order"), ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), ds.num("tilt"), ds.str("set")).unwrap(),
                 }
                 if ds.num("grid") > 0.0 {
-                    write!(m, " digit-grid={} digit-grid-gap={} digit-grid-pick={} digit-grid-norm={}", ds.num("grid"), ds.num("grid-gap"), ds.str("grid-pick"), ds.str("grid-norm")).unwrap();
+                    if cm.digit.as_ref().is_some_and(|dg| dg.order.is_text()) {
+                        // 文の順の格子は選び方を使わない（GDR-FIT-028）
+                        write!(m, " digit-grid={} digit-grid-gap={}", ds.num("grid"), ds.num("grid-gap")).unwrap();
+                    } else {
+                        write!(m, " digit-grid={} digit-grid-gap={} digit-grid-pick={} digit-grid-norm={}", ds.num("grid"), ds.num("grid-gap"), ds.str("grid-pick"), ds.str("grid-norm")).unwrap();
+                    }
                 }
                 // 小数点の書き方（GDR-ANIM-040）は付けたときだけ
                 if ds.is_given("order-point") {
@@ -279,6 +285,24 @@ pub(super) fn layer_name(output: &str, tag: &str) -> String {
     }
 }
 
-/// metadata に書く、置いた文の字に掛かるオプション（付けたときだけ。GDR-FIT-026・027）
-const TEXT_META_STR: &[&str] = &["order-text-at", "order-text-force"];
-const TEXT_META_NUM: &[&str] = &["order-text-min", "order-text-max", "order-text-tilt"];
+/// metadata に書く、置いた文の字に掛かるオプションと文の読み方（付けたときだけ。GDR-FIT-026・027・028）
+const TEXT_META_STR: &[&str] = &["order-text-at", "order-text-force", "order-text-box", "order-text-align", "order-text-valign", "order-text-break", "order-text-color", "order-space"];
+const TEXT_META_NUM: &[&str] = &["order-text-min", "order-text-max", "order-text-tilt", "order-text-size", "order-text-gap", "order-text-leading", "order-text-contrast", "order-text-pivot"];
+
+/// 置いた文の字に掛かるオプションを metadata に（付けた値だけ。区切りの空白は U+3000 の形で）
+fn text_meta(m: &mut String, ds: &opts::Set) {
+    for k in TEXT_META_STR {
+        if ds.is_given(k) {
+            write!(m, " digit-{k}={}", ds.str(k)).unwrap();
+        }
+    }
+    for k in TEXT_META_NUM {
+        if ds.is_given(k) {
+            write!(m, " digit-{k}={}", ds.num(k)).unwrap();
+        }
+    }
+    if ds.is_given("order-sep") {
+        let v: Vec<char> = ds.str("order-sep").chars().collect();
+        write!(m, " digit-order-sep={}", if v.is_empty() { "none".to_string() } else { glyph::chars_label(&v) }).unwrap();
+    }
+}

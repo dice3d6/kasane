@@ -286,6 +286,15 @@ pub(super) fn check_digit(o: &mut Opt) -> Result<(), String> {
         }
         // 文の字を置く時と文の字だけの縛り（GDR-FIT-026）
         text_at_check(ds, ot || of, grid)?;
+        // 区切り（GDR-FIT-028）: 文を繰り返すときだけ
+        if ds.is_given("order-sep") {
+            if !(ot || of) {
+                return Err("--digit-order-sep は文の順（--digit-order-text・--digit-order-file）と一緒に使います".into());
+            }
+            if !grid && ds.str("order-fill") != "repeat" {
+                return Err("--digit-order-sep は文を繰り返すとき（--digit-grid か --digit-order-fill repeat）に使います".into());
+            }
+        }
         if ot || of {
             let by = o.style.map_or(String::new(), |st| format!("（作風 {} が決めています）", st.name));
             for k in ["order", "set", "chars", "message", "message-file", "message-offset"] {
@@ -293,8 +302,22 @@ pub(super) fn check_digit(o: &mut Opt) -> Result<(), String> {
                     return Err(format!("--digit-{k} は文の順（--digit-order-text・--digit-order-file）と一緒に使えません"));
                 }
             }
-            if !ds.str("chars").is_empty() || grid {
-                return Err(format!("文の順（--digit-order-text・--digit-order-file）は --digit-grid・--digit-chars と一緒に使えません{by}"));
+            if !ds.str("chars").is_empty() {
+                return Err(format!("文の順（--digit-order-text・--digit-order-file）は --digit-chars と一緒に使えません{by}"));
+            }
+            // 文の順の格子（GDR-FIT-028）: 1 字ずつ・繰り返すだけ・選び方は使わない
+            if grid {
+                if unit != "char" {
+                    return Err(format!("文の順の格子（--digit-grid）は --digit-order-unit char のときだけです（今は {unit}）"));
+                }
+                if ds.is_given("order-fill") && ds.str("order-fill") != "repeat" {
+                    return Err(format!("文の順の格子（--digit-grid）の --digit-order-fill は repeat だけです（今は {}。格子は文を繰り返してマスを埋めます）", ds.str("order-fill")));
+                }
+                for k in ["grid-pick", "grid-norm"] {
+                    if ds.is_given(k) {
+                        return Err(format!("--digit-{k} は文の順の格子では使えません（マスの順に文の字を置きます）"));
+                    }
+                }
             }
             if o.hype_set.str("meter-digits") == "on" {
                 return Err("--parts-hype-meter-digits on は文の順と一緒に使えません（メーターは数字だけ）".into());
@@ -402,7 +425,10 @@ pub(super) fn text_at_check(ds: &opts::Set, text: bool, grid: bool) -> Result<()
         return Err(format!("--digit-{k} は文の順（--digit-order-text・--digit-order-file）と一緒に使います"));
     }
     if grid {
-        return Err(format!("--digit-{k} は数字の格子（--digit-grid）と一緒に使えません（格子はマスの順に置きます）"));
+        if let Some(k) = KEYS.iter().chain(BLOCK_KEYS).find(|k| **k != "order-space" && ds.is_given(k)) {
+            return Err(format!("--digit-{k} は数字の格子（--digit-grid）と一緒に使えません（格子はマスの順に置きます）"));
+        }
+        return Ok(());
     }
     let at = ds.str("order-text-at");
     if at != "head" && ["repeat", "kaomoji"].contains(&ds.str("order-fill")) {

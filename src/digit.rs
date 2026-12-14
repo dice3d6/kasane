@@ -55,6 +55,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "order-text-contrast", ty: Ty::Num(0.0, 1.0, 0.6), help: "contrast で、見える色を明暗の反対へ寄せる割合（不透明度 -a より大きい分は黒・白で頭打ち。block）" },
     Spec { name: "order-text-pivot", ty: Ty::Num(0.0, 255.0, 128.0), help: "contrast で、明るい・暗いを分ける明るさ（0.299R + 0.587G + 0.114B。block）" },
     Spec { name: "order-space", ty: Ty::Choice(&["auto", "skip", "keep"], "auto"), help: "文の順の src の空白・改行（auto は文のブロックと格子で keep・ほかは skip。keep は空白の続き 1 つを空白 1 つ（ブロック）・空きのマス 1 つ（格子）に。skip は詰める。GDR-FIT-027）" },
+    Spec { name: "order-sep", ty: Ty::Text("\u{3000}"), help: "文を繰り返すとき（格子・--digit-order-fill repeat）、繰り返しの間に挟む文字列（空白は空白の扱い --digit-order-space に従い、ほかの字は置く。空なら挟まない。既定は全角の空白 1 つ。GDR-FIT-028）" },
     Spec { name: "text", ty: Ty::Text(""), help: "数字の格子の字を行ごとのテキストに書き出すファイル（--video は最後のコマ。GDR-IO-026・GDR-IO-027）" },
     Spec { name: "order-point", ty: Ty::Choice(&["auto", "on", "off"], "auto"), help: "メーター・流れる列で頭の字の後に小数点を書くか（auto は --digit-order pi のときだけ on。印の近道の番号も小数の桁で数える。GDR-ANIM-040）" },
     Spec { name: "message-offset", ty: Ty::Num(-600.0, 600.0, 0.0), help: "時刻付きの文を動画に合わせるずれ（秒。正の値で早く出る）" },

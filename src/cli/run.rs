@@ -164,7 +164,8 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
             batch
         }
         Some(d) if !d.order.is_free() => {
-            if batch > 1 {
+            // 格子は探さないので知らせない
+            if batch > 1 && o.digit_set.num("grid") == 0.0 {
                 let ord = if d.order.is_text() { "text（文の順）".to_string() } else { order_label(o.digit_set.str("order")) };
                 say!("--digit-order {ord} なので、1 ラウンドに 1 枚だけ探します（--batch 1）");
             }
