@@ -4,12 +4,58 @@
 use crate::geom::Kinds;
 use std::fmt::Write;
 
-/// 1 ラウンドに探す図形の縛り（GDR-FIT-016・GDR-FIT-021）: なし・この字（並びの縛り）・この種類（文の順を置き終えて図形で埋める）
+/// 1 ラウンドに探す図形の縛り（GDR-FIT-016・GDR-FIT-021・GDR-FIT-026）: なし・この字（並びの縛り）・この文の字（文の順の字。文の字だけの縛りで探す）・
+/// この種類（文の順を置き終えて・文の字の番の間に図形で埋める）
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fixed {
     Free,
     Glyph(u8),
+    Text(u8),
     Fill(Kinds),
+}
+
+impl Fixed {
+    /// 字を決めた縛りの字（並びの字か文の字）
+    pub fn glyph(self) -> Option<u8> {
+        match self {
+            Fixed::Glyph(d) | Fixed::Text(d) => Some(d),
+            _ => None,
+        }
+    }
+}
+
+/// 文の字を置く時（`--digit-order-text-at`。GDR-FIT-026・GDR-FIT-027）
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum At {
+    /// 頭から（今まで）
+    #[default]
+    Head,
+    /// 補う図形の後の最後の L ラウンド
+    Tail,
+    /// 補う図形の間に等しく散らす
+    Spread,
+    /// 最後の L ラウンドに、決めた位置へ探さずに置く（文のブロック）
+    Block,
+}
+
+impl At {
+    pub fn parse(s: &str) -> At {
+        match s {
+            "tail" => At::Tail,
+            "spread" => At::Spread,
+            "block" => At::Block,
+            _ => At::Head,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            At::Head => "head",
+            At::Tail => "tail",
+            At::Spread => "spread",
+            At::Block => "block",
+        }
+    }
 }
 
 /// 並びの決まり（GDR-DEV-006）
@@ -69,6 +115,8 @@ pub struct Order {
     pub seq: Vec<u8>,
     /// 図形の数（円周率の桁の数・格子ならマスの数）
     pub n: usize,
+    /// 文の字を置く時（GDR-FIT-026。文の順で図形で補うときだけ head 以外になる）
+    pub at: At,
 }
 
 impl Order {
@@ -81,7 +129,7 @@ impl Order {
             s if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => (Rule::List, s.bytes().map(|b| b - b'0').collect()),
             s => return Err(format!("--digit-order は free・pi・数字の列（0〜9）です: {s}")),
         };
-        Ok(Order { rule, seq, n })
+        Ok(Order { rule, seq, n, at: At::Head })
     }
 
     /// 自由か（並びの縛りがなく、字も探す）
@@ -145,12 +193,37 @@ impl Order {
         self.seq = (0..n.max(1)).map(|_| set[r.n(set.len() as u64) as usize]).collect();
     }
 
-    /// 置いた数 placed の次の縛り: 並びがなければ Free・並びの中なら Glyph・埋める種類があり並びを置き終えたら Kind（GDR-FIT-021）
+    /// 置いた数 placed の次の縛り: 並びがなければ Free・並びの中なら Glyph（文の順の文の字なら Text）・埋める種類があり並びを置き終えたら Kind（GDR-FIT-021）。
+    /// 置く時が head のときの決め方（ほかの置く時は `scheduled` と `due` でラウンドの番号から決める。GDR-FIT-026）
     pub fn fixed(&self, placed: usize) -> Fixed {
         match (self.seq.is_empty(), self.fill()) {
             (true, _) => Fixed::Free,
             (false, Some(k)) if placed >= self.seq.len() => Fixed::Fill(k),
-            _ => Fixed::Glyph(self.seq[placed % self.seq.len()]),
+            _ => {
+                let i = placed % self.seq.len();
+                let d = self.seq[i];
+                // 文の順の文の字（繰り返しは全部が文。顔文字で補う字は並びの字）
+                match &self.rule {
+                    Rule::Text { tail: Tail::Repeat, .. } => Fixed::Text(d),
+                    Rule::Text { len, .. } if i < *len => Fixed::Text(d),
+                    _ => Fixed::Glyph(d),
+                }
+            }
+        }
+    }
+
+    /// 文の字をラウンドの番号で割り当てるか（置く時が head でなく、補う図形があるとき。GDR-FIT-026）
+    pub fn scheduled(&self) -> bool {
+        self.at != At::Head && self.fill().is_some()
+    }
+
+    /// 文の字 k（0 始まり）の番のラウンド（1 始まり）。rounds はラウンドの数 N、文の字の数 L は並びの長さ（GDR-FIT-026）。
+    /// tail・block は N − L + 1 + k、spread は ⌊(k + 0.5)·N ÷ L⌋ + 1
+    pub fn due(&self, k: usize, rounds: usize) -> usize {
+        let l = self.seq.len().max(1);
+        match self.at {
+            At::Spread => ((k as f64 + 0.5) * rounds as f64 / l as f64).floor() as usize + 1,
+            _ => (rounds + 1 + k).saturating_sub(l).max(1),
         }
     }
 }
@@ -250,8 +323,8 @@ mod tests {
     fn answers_by_rule_and_tail() {
         let k = Kinds::parse("ellipse,rect").unwrap();
         let lrc = crate::bits::Lyrics::parse("[00:01.00]a\n").unwrap();
-        let o = |rule: Rule, seq: &[u8]| Order { rule, seq: seq.to_vec(), n: 5 };
-        let text = |len: usize, tail: Tail| Order { rule: Rule::Text { len, tail }, seq: vec![0; len.min(5)], n: 5 };
+        let o = |rule: Rule, seq: &[u8]| Order { rule, seq: seq.to_vec(), n: 5, at: At::Head };
+        let text = |len: usize, tail: Tail| Order { rule: Rule::Text { len, tail }, seq: vec![0; len.min(5)], n: 5, at: At::Head };
         let pi = Meter { point: true, lead: true };
         let none = Meter::default();
         #[rustfmt::skip]
@@ -264,11 +337,11 @@ mod tests {
             ("bits", o(Rule::Bits { bytes: 3, lyrics: None }, &[0, 1]), false, Fixed::Glyph(0), Fixed::Glyph(0), None, false, none.clone(), false, "free", None, Some(" digit-message=3bytes")),
             ("bits 0 バイト", o(Rule::Bits { bytes: 0, lyrics: None }, &[0]), false, Fixed::Glyph(0), Fixed::Glyph(0), None, false, none.clone(), false, "free", None, None),
             ("lyrics", o(Rule::Bits { bytes: 1, lyrics: Some(lrc) }, &[]), true, Fixed::Free, Fixed::Free, None, false, none.clone(), true, "free", None, Some(" digit-message=1bytes")),
-            ("text repeat", text(2, Tail::Repeat), false, Fixed::Glyph(0), Fixed::Glyph(0), None, true, none.clone(), false, "text", Some(" digit-order-text=2chars digit-order-fill=repeat"), None),
-            ("text shapes 短い", text(2, Tail::Shapes(k)), false, Fixed::Glyph(0), Fixed::Fill(k), Some(k), true, none.clone(), false, "text", Some(" digit-order-text=2chars digit-order-fill=ellipse,rect"), None),
-            ("text shapes 長い", text(5, Tail::Shapes(k)), false, Fixed::Glyph(0), Fixed::Glyph(0), None, true, none.clone(), false, "text", Some(" digit-order-text=5chars digit-order-fill=ellipse,rect"), None),
-            ("text kaomoji", text(2, Tail::Kaomoji { whole: 40, custom: false }), false, Fixed::Glyph(0), Fixed::Glyph(0), None, true, none.clone(), false, "text", Some(" digit-order-text=2chars digit-order-fill=kaomoji digit-order-fill-kaomoji-whole=40 digit-order-fill-kaomoji=builtin"), None),
-            ("text kaomoji custom", text(2, Tail::Kaomoji { whole: 3, custom: true }), false, Fixed::Glyph(0), Fixed::Glyph(0), None, true, none.clone(), false, "text", Some(" digit-order-text=2chars digit-order-fill=kaomoji digit-order-fill-kaomoji-whole=3 digit-order-fill-kaomoji=custom"), None),
+            ("text repeat", text(2, Tail::Repeat), false, Fixed::Text(0), Fixed::Text(0), None, true, none.clone(), false, "text", Some(" digit-order-text=2chars digit-order-fill=repeat"), None),
+            ("text shapes 短い", text(2, Tail::Shapes(k)), false, Fixed::Text(0), Fixed::Fill(k), Some(k), true, none.clone(), false, "text", Some(" digit-order-text=2chars digit-order-fill=ellipse,rect"), None),
+            ("text shapes 長い", text(5, Tail::Shapes(k)), false, Fixed::Text(0), Fixed::Text(0), None, true, none.clone(), false, "text", Some(" digit-order-text=5chars digit-order-fill=ellipse,rect"), None),
+            ("text kaomoji", text(2, Tail::Kaomoji { whole: 40, custom: false }), false, Fixed::Text(0), Fixed::Text(0), None, true, none.clone(), false, "text", Some(" digit-order-text=2chars digit-order-fill=kaomoji digit-order-fill-kaomoji-whole=40 digit-order-fill-kaomoji=builtin"), None),
+            ("text kaomoji custom", text(2, Tail::Kaomoji { whole: 3, custom: true }), false, Fixed::Text(0), Fixed::Text(0), None, true, none.clone(), false, "text", Some(" digit-order-text=2chars digit-order-fill=kaomoji digit-order-fill-kaomoji-whole=3 digit-order-fill-kaomoji=custom"), None),
         ];
         for (name, od, free, f0, f2, fill, is_text, meter, lyr, mo, mt, mm) in rows {
             assert_eq!(od.is_free(), free, "{name}");
@@ -282,6 +355,32 @@ mod tests {
             assert_eq!(od.meta_text().as_deref(), mt, "{name}");
             assert_eq!(od.meta_message().as_deref(), mm, "{name}");
         }
+    }
+
+    /// 文の字の番のラウンド（GDR-FIT-026）: tail は最後の L ラウンド・spread は 1〜N で狭義に増える・head は割り当てない
+    #[test]
+    fn due_rounds_by_at() {
+        let k = Kinds::parse("ellipse").unwrap();
+        let mk = |at: At, l: usize, n: usize| Order { rule: Rule::Text { len: l, tail: Tail::Shapes(k) }, seq: vec![0; l], n, at };
+        let t = mk(At::Tail, 3, 10);
+        assert!(t.scheduled());
+        assert_eq!((0..3).map(|i| t.due(i, 10)).collect::<Vec<_>>(), vec![8, 9, 10]);
+        let b = mk(At::Block, 2, 5);
+        assert_eq!((0..2).map(|i| b.due(i, 5)).collect::<Vec<_>>(), vec![4, 5]);
+        for n in 2..60 {
+            for l in 1..n {
+                let s = mk(At::Spread, l, n);
+                let r: Vec<usize> = (0..l).map(|i| s.due(i, n)).collect();
+                assert!(r[0] >= 1 && r[l - 1] <= n, "{l}/{n} {r:?}");
+                assert!(r.windows(2).all(|w| w[0] < w[1]), "{l}/{n} {r:?}");
+            }
+        }
+        // head・補う図形がない（文が図形の数以上）は割り当てない
+        assert!(!mk(At::Head, 3, 10).scheduled());
+        assert!(!mk(At::Tail, 10, 10).scheduled());
+        // 顔文字で補う並びの字は文の字でない
+        let kao = Order { rule: Rule::Text { len: 1, tail: Tail::Kaomoji { whole: 0, custom: false } }, seq: vec![4, 5], n: 2, at: At::Head };
+        assert_eq!((kao.fixed(0), kao.fixed(1)), (Fixed::Text(4), Fixed::Glyph(5)));
     }
 
     #[test]

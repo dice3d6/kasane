@@ -241,6 +241,26 @@ fn digit_grid_args() {
     err("a.png b.svg --shape digit --digit-order-text がんばれ -n 1500 --parts p.mp4 --parts-hype --parts-hype-meter-digits on", "文の順");
     err("a.png b.svg --shape digit --digit-chars ab -n 1500 --parts p.mp4 --parts-hype --parts-hype-meter-digits on", "文字の図形");
     err("a.mp4 b.svg --video c.mp4 --shape digit --digit-order-text がんばれ", "文の順");
+    // 文の字を置く時と文の字だけの縛り（GDR-FIT-026）
+    assert!(args("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-text-at tail --digit-order-text-min 8 --digit-order-text-max 12 --digit-order-text-tilt 20").is_ok());
+    assert!(args("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-text-at spread --digit-order-text-force off").is_ok());
+    err("a.png b.svg --shape digit --digit-order-text-at tail", "文の順");
+    err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-text-at tail --digit-order-fill repeat", "図形のとき");
+    err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-text-at spread --digit-order-fill kaomoji", "図形のとき");
+    err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-min 6 --digit-order-text-max 5", "下限");
+    err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-text-at sometime", "--digit-order-text-at");
+    // 文のブロック（GDR-FIT-027）
+    assert!(args("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-text-at block --digit-order-text-box 0.1,0.1,0.9,0.4 --digit-order-text-align left --digit-order-text-color ffffff").is_ok());
+    assert!(args("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-text-at block --digit-order-space skip --digit-order-text-break flow --digit-order-text-min 6").is_ok());
+    err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-text-box 0,0,1,1", "block と一緒に使います");
+    err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-text-at block --digit-order-text-tilt 10", "使えません");
+    err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-text-at block --digit-order-text-size 9 --digit-order-text-min 6", "一緒に使えません");
+    err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-text-at block --digit-order-text-box 0.5,0,0.4,1", "左 < 右");
+    err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-text-at block --digit-order-text-box 0,0,1", "4 つ");
+    err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-text-at block --digit-order-text-color red", "contrast・fit・rrggbb");
+    err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-text-at block --digit-order-unit word", "unit char");
+    err("a.png b.svg --shape digit --digit-order-file x.bin --digit-order-file-as hex --digit-order-text-at block", "text・lossy");
+    err("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-space keep", "ブロック");
     // 読み方・補う図形（GDR-FIT-021）
     assert!(args("a.png b.svg --shape digit --digit-order-file x.bin --digit-order-file-as bytes --digit-order-file-max 4").is_ok());
     assert!(args("a.png b.svg --shape digit --digit-order-text がんばれ --digit-order-fill ellipse,rect,triangle").is_ok());

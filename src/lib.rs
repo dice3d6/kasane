@@ -48,6 +48,7 @@ mod rng;
 mod scenario;
 mod silhouette;
 mod synth;
+mod textblock;
 mod textsrc;
 
 pub use cli::{cli_main, run_args};
@@ -78,6 +79,7 @@ mod arch {
         ("glyph", 1),
         ("order", 1),
         ("textsrc", 1),
+        ("textblock", 1),
         ("bits", 1),
         ("digit", 1),
         ("dgrid", 1),

@@ -11,6 +11,11 @@ impl Target {
 
     /// 色を与えたときは、その色で Δ を求める（書き出す桁に丸めた色。GDR-FIT-005 の B-1）
     pub(super) fn eval_with(&self, cur: &[f64], e: Geom, fixed: Option<[f64; 3]>) -> Shape {
+        self.eval_cov(cur, e, fixed).0
+    }
+
+    /// `eval_with` と、覆う割合の 2 乗の和（0 なら描いてよい画素を 1 つも覆わない。GDR-FIT-026 のレビュー A-1）
+    pub(super) fn eval_cov(&self, cur: &[f64], e: Geom, fixed: Option<[f64; 3]>) -> (Shape, f64) {
         const O: f64 = 128.0;
         let al = self.params.alpha;
         // Σw·t・Σw·c・Σw·t·c・Σw·c²・Σw²·c・Σw²·c²（色ごと）と Σw²
@@ -72,7 +77,7 @@ impl Target {
             }
         });
         if sw2 == 0.0 {
-            return Shape { e, color: [0.0; 3], delta: 0.0 };
+            return (Shape { e, color: [0.0; 3], delta: 0.0 }, 0.0);
         }
         // 色: 与えた色 / パレットの中で切り詰めない最適な色にいちばん近い色（Δ が最小。GDR-FIT-007）/ 最適な色
         let free: [f64; 3] = [0, 1, 2].map(|k| (swt[k] - swc[k] + al * sw2c[k]) / (al * sw2) + O);
@@ -91,7 +96,7 @@ impl Target {
             let swac = swtc[k] - swcc[k];
             d += 2.0 * al * (swac - cc * swa) + al * al * (sw2cc[k] - 2.0 * cc * sw2c[k] + cc * cc * sw2);
         }
-        Shape { e, color, delta: d }
+        (Shape { e, color, delta: d }, sw2)
     }
 
     /// 数字の格子の字（GDR-FIT-018）: 中心 (x, y)・大きさ s・まっすぐの字 d の色と Δ（書き出す桁に丸めた色）。
@@ -101,6 +106,35 @@ impl Target {
         let e = Geom::Glyph { e: Ellipse { x, y, rx: s * dg.glyphs.g[d as usize].hw, ry: s, a: 0.0 }, d };
         let free = self.eval(cur, e);
         self.eval_with(cur, e, Some(free.color.map(|c| c.round().clamp(0.0, 255.0))))
+    }
+
+    /// 文のブロックの字（GDR-FIT-027）: 中心 (x, y)・大きさ s・まっすぐの字 d を、色の決め方 color で。
+    /// 描いてよい画素を 1 つも覆わなければ None。形は 0.1 単位にそろえてあること
+    pub fn block_glyph(&self, cur: &[f64], x: f64, y: f64, s: f64, d: u8, color: crate::digit::TextColor) -> Option<Shape> {
+        let dg = self.digit.as_ref().expect("数字の字形の表がありません");
+        let e = Geom::Glyph { e: Ellipse { x, y, rx: s * dg.glyphs.g[d as usize].hw, ry: s, a: 0.0 }, d };
+        let (free, sw2) = self.eval_cov(cur, e, None);
+        if sw2 == 0.0 {
+            return None;
+        }
+        let c = match color {
+            crate::digit::TextColor::Fit => free.color,
+            crate::digit::TextColor::Rgb(c) => c,
+            crate::digit::TextColor::Contrast { k, pivot } => {
+                // 字が覆う所の今の絵の平均 b を基準に、見える色 v を明暗の反対へ寄せ、不透明度で割り戻す（レビュー A-5）
+                let (mut b, mut wsum) = ([0.0f64; 3], 0.0);
+                self.cover(&e, |i, w| {
+                    for q in 0..3 {
+                        b[q] += w * cur[i + q];
+                    }
+                    wsum += w;
+                });
+                let b = b.map(|v| v / wsum.max(1e-9));
+                contrast_color(b, k, pivot, self.params.alpha)
+            }
+        };
+        let c = if self.palette.is_empty() { c } else { crate::palette::nearest(&self.palette, &c) };
+        Some(self.eval_with(cur, e, Some(c.map(|v| v.round().clamp(0.0, 255.0)))))
     }
 
     pub fn apply(&self, cur: &mut [f64], s: &Shape) {
@@ -153,4 +187,14 @@ impl Target {
         }
         if n == 0.0 { 0.0 } else { (e2 / n).sqrt() }
     }
+}
+
+/// 明暗の差を付ける色（GDR-FIT-027）: 下の色 b の明るさが pivot 以上なら見える色を b·(1 − k) へ、未満なら b + (255 − b)·k へ寄せ、
+/// 不透明度 al で重ねたときにその色に見える色 b + (v − b) ÷ al を 0〜255 に切る
+pub fn contrast_color(b: [f64; 3], k: f64, pivot: f64, al: f64) -> [f64; 3] {
+    let lum = 0.299 * b[0] + 0.587 * b[1] + 0.114 * b[2];
+    b.map(|c| {
+        let v = if lum >= pivot { c * (1.0 - k) } else { c + (255.0 - c) * k };
+        (c + (v - c) / al.max(1e-6)).clamp(0.0, 255.0)
+    })
 }

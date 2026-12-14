@@ -100,6 +100,17 @@ pub(super) fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
                             if ds.is_given("order-file") {
                                 write!(m, " digit-order-file-as={}", ds.str("order-file-as")).unwrap();
                             }
+                            // 置いた文の字に掛かるオプション（GDR-FIT-026・027）: 付けた値だけ
+                            for k in TEXT_META_STR {
+                                if ds.is_given(k) {
+                                    write!(m, " digit-{k}={}", ds.str(k)).unwrap();
+                                }
+                            }
+                            for k in TEXT_META_NUM {
+                                if ds.is_given(k) {
+                                    write!(m, " digit-{k}={}", ds.num(k)).unwrap();
+                                }
+                            }
                         }
                     }
                     _ => write!(m, " digit-order={} digit-font={} digit-min={} digit-curve={} digit-tilt={} digit-set={}", ds.str("order"), ds.str("font"), (ds.num("min") * 10.0).ceil() / 10.0, ds.num("curve").round(), ds.num("tilt"), ds.str("set")).unwrap(),
@@ -267,3 +278,7 @@ pub(super) fn layer_name(output: &str, tag: &str) -> String {
         _ => format!("{output}_{tag}"),
     }
 }
+
+/// metadata に書く、置いた文の字に掛かるオプション（付けたときだけ。GDR-FIT-026・027）
+const TEXT_META_STR: &[&str] = &["order-text-at", "order-text-force"];
+const TEXT_META_NUM: &[&str] = &["order-text-min", "order-text-max", "order-text-tilt"];

@@ -284,6 +284,8 @@ pub(super) fn check_digit(o: &mut Opt) -> Result<(), String> {
         if unit == "image" && !platform::AVAILABLE {
             return Err("画像の部品はこの OS では使えません".into());
         }
+        // 文の字を置く時と文の字だけの縛り（GDR-FIT-026）
+        text_at_check(ds, ot || of, grid)?;
         if ot || of {
             let by = o.style.map_or(String::new(), |st| format!("（作風 {} が決めています）", st.name));
             for k in ["order", "set", "chars", "message", "message-file", "message-offset"] {
@@ -391,6 +393,69 @@ pub(super) fn src_images(o: &Opt) -> Vec<iocheck::File> {
 }
 
 /// 数字の格子（GDR-FIT-018）の検査: 列の数・付けたオプションの組み合わせ
+/// 置いた文の字に掛かるオプション（`--digit-order-text-*`。GDR-FIT-026）の検査: 文の順のときだけ・格子では使えない・
+/// tail・spread・block は図形で補うときだけ・上限は下限より小さくない
+pub(super) fn text_at_check(ds: &opts::Set, text: bool, grid: bool) -> Result<(), String> {
+    const KEYS: &[&str] = &["order-text-at", "order-text-force", "order-text-min", "order-text-max", "order-text-tilt", "order-space"];
+    let Some(k) = KEYS.iter().chain(BLOCK_KEYS).find(|k| ds.is_given(k)) else { return Ok(()) };
+    if !text {
+        return Err(format!("--digit-{k} は文の順（--digit-order-text・--digit-order-file）と一緒に使います"));
+    }
+    if grid {
+        return Err(format!("--digit-{k} は数字の格子（--digit-grid）と一緒に使えません（格子はマスの順に置きます）"));
+    }
+    let at = ds.str("order-text-at");
+    if at != "head" && ["repeat", "kaomoji"].contains(&ds.str("order-fill")) {
+        return Err(format!("--digit-order-text-at {at} は --digit-order-fill が図形のとき（ellipse・triangle・rect・mix）に使います（今は {}）", ds.str("order-fill")));
+    }
+    // 文のブロック（GDR-FIT-027）
+    if let Some(k) = BLOCK_KEYS.iter().find(|k| ds.is_given(k))
+        && at != "block"
+    {
+        return Err(format!("--digit-{k} は --digit-order-text-at block と一緒に使います"));
+    }
+    if at == "block" {
+        for k in ["order-text-tilt", "order-text-force"] {
+            if ds.is_given(k) {
+                return Err(format!("--digit-{k} は --digit-order-text-at block と一緒に使えません（ブロックの字はまっすぐ・必ず置く）"));
+            }
+        }
+        if ds.is_given("order-text-size") && let Some(k) = ["order-text-min", "order-text-max"].iter().find(|k| ds.is_given(k)) {
+            return Err(format!("--digit-order-text-size と --digit-{k} は一緒に使えません（大きさを決めるか、範囲で決めるか）"));
+        }
+        if ds.str("order-unit") != "char" {
+            return Err(format!("--digit-order-text-at block は --digit-order-unit char のときだけです（今は {}）", ds.str("order-unit")));
+        }
+        if ds.is_given("order-file") && !["text", "lossy"].contains(&ds.str("order-file-as")) {
+            return Err(format!("--digit-order-text-at block は --digit-order-file-as text・lossy のときだけです（改行と空白を読むため。今は {}）", ds.str("order-file-as")));
+        }
+        let b = ds.nums("order-text-box");
+        if b.len() != 4 || b[0] >= b[2] || b[1] >= b[3] {
+            return Err(format!("--digit-order-text-box は 0〜1 の 4 つ（左,上,右,下。左 < 右・上 < 下）です: {}", ds.str("order-text-box")));
+        }
+        text_color(ds)?;
+    } else if ds.str("order-space") == "keep" && !grid {
+        return Err(format!("--digit-order-space keep は文のブロック（--digit-order-text-at block）と格子のときだけです（今は {at}。探して置く字は空白を置きません）"));
+    }
+    let min = if ds.is_given("order-text-min") { ds.num("order-text-min") } else { ds.num("min") };
+    if ds.is_given("order-text-max") && ds.num("order-text-max") < (min * 10.0).ceil() / 10.0 {
+        return Err(format!("--digit-order-text-max {} が文の字の下限 {min} より小さいです", ds.num("order-text-max")));
+    }
+    Ok(())
+}
+
+/// 文のブロックだけのオプション（GDR-FIT-027）
+const BLOCK_KEYS: &[&str] = &["order-text-box", "order-text-size", "order-text-align", "order-text-valign", "order-text-gap", "order-text-leading", "order-text-break", "order-text-color", "order-text-contrast", "order-text-pivot"];
+
+/// 文のブロックの字の色（`--digit-order-text-color contrast|fit|rrggbb`。GDR-FIT-027）
+pub(super) fn text_color(ds: &opts::Set) -> Result<digit::TextColor, String> {
+    match ds.str("order-text-color") {
+        "contrast" => Ok(digit::TextColor::Contrast { k: ds.num("order-text-contrast"), pivot: ds.num("order-text-pivot") }),
+        "fit" => Ok(digit::TextColor::Fit),
+        c => opts::color(c).map(digit::TextColor::Rgb).ok_or_else(|| format!("--digit-order-text-color は contrast・fit・rrggbb です: {c}")),
+    }
+}
+
 pub(super) fn digit_grid_check(o: &Opt) -> Result<(), String> {
     let ds = &o.digit_set;
     let g = ds.num("grid");

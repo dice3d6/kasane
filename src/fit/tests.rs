@@ -558,3 +558,80 @@ fn fill_after_sequence() {
     assert!(a.len() > 10 && a[3..].iter().all(|e| matches!(e, Geom::Rect(_) | Geom::Tri(_))));
     assert!(a.iter().any(|e| matches!(e, Geom::Rect(_))) && a.iter().any(|e| matches!(e, Geom::Tri(_))));
 }
+
+/// 文の字を置く時（GDR-FIT-026）: tail は最後のラウンドに文の字が順に・spread は間に散らす・差が増えても置く字は描いてよい画素に掛かる・
+/// 止めどころの後も残りの文の字を置く
+#[test]
+fn text_at_tail_spread_force_and_stop() {
+    use crate::order::{At, Rule, Tail};
+    let mk = |at: At, mask_left: bool, flat: bool| {
+        let mut t = target(48, 32, |x, y, k| if flat { 128.0 } else if (x / 6 + y / 6 + k) % 2 == 0 { 230.0 } else { 20.0 }, 0.5);
+        if mask_left {
+            // 左半分は描かない（描いてよい画素に掛からない字を置かない）
+            for y in 0..32 {
+                for x in 0..24 {
+                    t.mask[y * 48 + x] = false;
+                }
+            }
+        }
+        t.params.kinds = Kinds::parse("digit").unwrap();
+        t.params.digit_min = 2.0;
+        t.params.text_min = 3.0;
+        t.params.text_max = 4.0;
+        let mut d = (*odd_digits("314")).clone();
+        d.order.rule = Rule::Text { len: 3, tail: Tail::Shapes(Kinds::parse("ellipse").unwrap()) };
+        d.order.at = at;
+        d.force = true;
+        t.digit = Some(std::sync::Arc::new(d));
+        t
+    };
+    let go = |t: &Target, batch: usize| {
+        let mut out: Vec<(usize, Geom)> = Vec::new();
+        let mut cur = vec![128.0; 48 * 32 * 3];
+        let st = t
+            .run(&mut cur, &plan(30, batch, 2), |n, b, _| {
+                if let Some(b) = b {
+                    out.push((n, b.e));
+                }
+                Ok(())
+            })
+            .unwrap();
+        (out, st)
+    };
+    let glyphs = |o: &[(usize, Geom)]| o.iter().filter_map(|(n, e)| if let Geom::Glyph { d, e } = e { Some((*n, *d, e.ry)) } else { None }).collect::<Vec<_>>();
+    // tail: 番号 28・29・30 に 3・1・4。--batch 4 でも番を越えない。大きさは文の字の下限〜上限
+    let t = mk(At::Tail, true, false);
+    let (o, st) = go(&t, 4);
+    let g = glyphs(&o);
+    assert_eq!(g.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>(), vec![(28, 3), (29, 1), (30, 4)]);
+    assert!(g.iter().all(|x| (3.0..=4.0).contains(&x.2)), "{g:?}");
+    assert_eq!(st.text_lost, 0);
+    // 差が増えても置いた字は、描いてよい画素（右半分）に掛かる
+    for (_, e) in o.iter().filter(|(_, e)| matches!(e, Geom::Glyph { .. })) {
+        let mut w = 0.0;
+        t.cover(e, |_, x| w += x);
+        assert!(w > 0.0, "{e:?}");
+    }
+    // spread: 番は ⌊(i + 0.5)·30 ÷ 3⌋ + 1 = 6・16・26
+    let (o, _) = go(&mk(At::Spread, false, false), 4);
+    assert_eq!(glyphs(&o).iter().map(|x| (x.0, x.1)).collect::<Vec<_>>(), vec![(6, 3), (16, 1), (26, 4)]);
+    // 平らな絵: すぐ止めどころに着くが、残りの文の字は置く
+    let (o, st) = go(&mk(At::Tail, false, true), 4);
+    assert!(st.stopped.is_some());
+    assert_eq!(st.text_after_stop, 3);
+    assert_eq!(glyphs(&o).iter().map(|x| x.1).collect::<Vec<_>>(), vec![3, 1, 4]);
+}
+
+/// 文のブロックの色（GDR-FIT-027）: 見える色を明暗の反対へ寄せ、不透明度で割り戻す（明るい下地は暗く・暗い下地は明るく・頭打ち）
+#[test]
+fn contrast_color_by_visible_color() {
+    use super::eval::contrast_color;
+    // 明るさ 200（≥ 128）: 見える色 200·0.4 = 80。α 1 ならそのまま、α 0.5 なら 200 + (80 − 200) ÷ 0.5 = −40 → 0
+    assert_eq!(contrast_color([200.0; 3], 0.6, 128.0, 1.0), [80.0; 3]);
+    assert_eq!(contrast_color([200.0; 3], 0.6, 128.0, 0.5), [0.0; 3]);
+    // 明るさ 50: 見える色 50 + 205·0.3 = 111.5・α 0.5 で 50 + 61.5 ÷ 0.5 = 173
+    assert_eq!(contrast_color([50.0; 3], 0.3, 128.0, 0.5), [173.0; 3]);
+    // pivot の両側
+    assert!(contrast_color([100.0; 3], 0.5, 90.0, 1.0)[0] < 100.0);
+    assert!(contrast_color([100.0; 3], 0.5, 110.0, 1.0)[0] > 100.0);
+}

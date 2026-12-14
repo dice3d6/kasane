@@ -42,11 +42,15 @@ pub struct Params {
     /// 数字の大きさ（字の高さの半分）の下限と、傾けてよい幅（ラジアン。π 以上なら自由。GDR-FIT-016）
     pub digit_min: f64,
     pub tilt: f64,
+    /// 文の字だけの大きさの下限・上限と傾けてよい幅（GDR-FIT-026。付けなければ数字の値と同じ。上限は無限なら縛らない）
+    pub text_min: f64,
+    pub text_max: f64,
+    pub text_tilt: f64,
 }
 
 impl Default for Params {
     fn default() -> Self {
-        Params { alpha: 0.5, tries: 60, patience: 120, kinds: Kinds::default(), min_r: MIN_R, min_h: MIN_H, elong: 1.0, cap: f64::INFINITY, circle: false, grid: 0.0, digit_min: 4.0, tilt: PI }
+        Params { alpha: 0.5, tries: 60, patience: 120, kinds: Kinds::default(), min_r: MIN_R, min_h: MIN_H, elong: 1.0, cap: f64::INFINITY, circle: false, grid: 0.0, digit_min: 4.0, tilt: PI, text_min: 4.0, text_max: f64::INFINITY, text_tilt: PI }
     }
 }
 
@@ -99,6 +103,10 @@ pub struct Stats {
     pub discarded: usize,
     /// 止めどころ（GDR-FIT-010）で止めたときの、最後の番号
     pub stopped: Option<usize>,
+    /// 置けなかった文の字の数（置く時が tail・spread・block。GDR-FIT-026・027）
+    pub text_lost: usize,
+    /// 止めどころの後に続けて置いた文の字の数（GDR-FIT-026）
+    pub text_after_stop: usize,
 }
 
 /// 止めどころ（GDR-FIT-010）: 評価の RMSE が STOP_RMSE 以下で、描いてよい画素の差（3 色のどれか）がどこでも STOP_DIFF 以下なら止める

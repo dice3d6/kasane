@@ -39,6 +39,22 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "order-fill", ty: Ty::Text("ellipse"), help: "文の順の文が図形の数より短いとき、残りを補う図形（--shape と同じ書き方: ellipse・triangle・rect・mix。カンマで並べると図形ごとに乱数で選ぶ。repeat なら文を頭から繰り返す。kaomoji なら顔文字で補う。GDR-FIT-021・GDR-FIT-022）" },
     Spec { name: "order-fill-kaomoji", ty: Ty::Text(""), help: "顔文字で補うときの顔文字の一覧（空白で区切る。空なら組み込みの一覧）" },
     Spec { name: "order-fill-kaomoji-whole", ty: Ty::Num(0.0, 100000.0, 40.0), help: "顔文字で補う頭の何枚を、顔文字を丸ごと 1 枚の図形にするか（その後は 1 字ずつ。整数に丸める）" },
+    Spec { name: "order-text-at", ty: Ty::Choice(&["head", "tail", "spread", "block"], "head"), help: "文の順の文の字を置く時（head 頭から・tail 補う図形の後の最後のラウンドで・spread 補う図形の間に等しく散らす・block 補う図形の後に枠の中へ読む順に並べる（文のブロック）。tail・spread・block は --digit-order-fill が図形のとき。GDR-FIT-026・GDR-FIT-027）" },
+    Spec { name: "order-text-force", ty: Ty::Choice(&["auto", "on", "off"], "auto"), help: "文の字を、差が増えても置くか（auto は tail・spread で on・head で off。off の tail・spread は置けない字を落とす。block は必ず置く）" },
+    Spec { name: "order-text-min", ty: Ty::NumOr(0.5, 100.0, "--digit-min と同じ"), help: "文の字の高さの半分の下限（評価の画素。0.1 単位に切り上げる。tail・spread の字の大きさはほぼこれで決まる。block は大きさを決める範囲の下限）" },
+    Spec { name: "order-text-max", ty: Ty::NumOr(0.5, 1000.0, "上限なし"), help: "文の字の高さの半分の上限（評価の画素。0.1 単位に切り下げる。block は大きさを決める範囲の上限）" },
+    Spec { name: "order-text-tilt", ty: Ty::NumOr(0.0, 180.0, "--digit-tilt と同じ"), help: "文の字を傾けてよい幅（±度。head・tail・spread）" },
+    Spec { name: "order-text-box", ty: Ty::Nums(0.0, 1.0, "0.05,0.7,0.95,0.95"), help: "文のブロックの枠（絵の幅・高さに対する割合で 左,上,右,下。block）" },
+    Spec { name: "order-text-size", ty: Ty::NumOr(0.5, 1000.0, "枠に入るいちばん大きい"), help: "文のブロックの字の高さの半分（評価の画素。block。-min・-max とは一緒に使えない）" },
+    Spec { name: "order-text-align", ty: Ty::Choice(&["left", "center", "right"], "center"), help: "文のブロックの行の中の揃え（block）" },
+    Spec { name: "order-text-valign", ty: Ty::Choice(&["top", "middle", "bottom"], "middle"), help: "文のブロックの行のかたまりの縦の揃え（block）" },
+    Spec { name: "order-text-gap", ty: Ty::Num(0.0, 2.0, 0.05), help: "文のブロックの字の間（字の高さに対する割合。block）" },
+    Spec { name: "order-text-leading", ty: Ty::Num(0.0, 3.0, 0.25), help: "文のブロックの行の間（字の高さに対する割合。block）" },
+    Spec { name: "order-text-break", ty: Ty::Choice(&["keep", "flow"], "keep"), help: "文のブロックで、src の改行で行を改めるか（keep 改める・flow 空白 1 つと同じ。block）" },
+    Spec { name: "order-text-color", ty: Ty::Text("contrast"), help: "文のブロックの字の色（contrast 下の絵との明暗の差を付ける・fit 絵に合わせる・rrggbb その色。block）" },
+    Spec { name: "order-text-contrast", ty: Ty::Num(0.0, 1.0, 0.6), help: "contrast で、見える色を明暗の反対へ寄せる割合（不透明度 -a より大きい分は黒・白で頭打ち。block）" },
+    Spec { name: "order-text-pivot", ty: Ty::Num(0.0, 255.0, 128.0), help: "contrast で、明るい・暗いを分ける明るさ（0.299R + 0.587G + 0.114B。block）" },
+    Spec { name: "order-space", ty: Ty::Choice(&["auto", "skip", "keep"], "auto"), help: "文の順の src の空白・改行（auto は文のブロックと格子で keep・ほかは skip。keep は空白の続き 1 つを空白 1 つ（ブロック）・空きのマス 1 つ（格子）に。skip は詰める。GDR-FIT-027）" },
     Spec { name: "text", ty: Ty::Text(""), help: "数字の格子の字を行ごとのテキストに書き出すファイル（--video は最後のコマ。GDR-IO-026・GDR-IO-027）" },
     Spec { name: "order-point", ty: Ty::Choice(&["auto", "on", "off"], "auto"), help: "メーター・流れる列で頭の字の後に小数点を書くか（auto は --digit-order pi のときだけ on。印の近道の番号も小数の桁で数える。GDR-ANIM-040）" },
     Spec { name: "message-offset", ty: Ty::Num(-600.0, 600.0, 0.0), help: "時刻付きの文を動画に合わせるずれ（秒。正の値で早く出る）" },
@@ -59,6 +75,24 @@ pub fn defaults() -> Set {
     Set::new(PREFIX, SPECS)
 }
 
+/// 文のブロックの字の色の決め方（`--digit-order-text-color`。GDR-FIT-027）
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TextColor {
+    /// その位置で絵に合わせた色
+    Fit,
+    /// 下の絵との明暗の差（寄せる割合 k・明るい暗いを分ける明るさ）
+    Contrast { k: f64, pivot: f64 },
+    /// 決めた色
+    Rgb([f64; 3]),
+}
+
+/// 文のブロック（GDR-FIT-027）: 文の字 k の位置と大きさ（評価の画素。0.1 単位）と色の決め方
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block {
+    pub place: Vec<(f64, f64, f64)>,
+    pub color: TextColor,
+}
+
 /// 数字の図形の設定（`Target` が持つ。GDR-FIT-016）。字形の表・置いてよい数字・並びの束ね（GDR-DEV-006）
 #[derive(Clone, Debug, PartialEq)]
 pub struct Digits {
@@ -71,12 +105,16 @@ pub struct Digits {
     pub point: Option<bool>,
     /// 丸ごとの字形の字の並び（私用領域の印の字 U+F0000 + i が i 番目。台本のラベル。GDR-ANIM-040）
     pub wholes: Vec<String>,
+    /// 文の字を置けなくても置くか（`--digit-order-text-force`。GDR-FIT-026）
+    pub force: bool,
+    /// 文のブロック（`--digit-order-text-at block`。GDR-FIT-027）
+    pub block: Option<Block>,
 }
 
 impl Digits {
     /// `--digit-order` を読む: free・pi・数字の列。n は図形の数（pi の桁の数）
     pub fn new(glyphs: Glyphs, order: &str, n: usize) -> Result<Digits, String> {
-        Ok(Digits { glyphs, set: (0..10).collect(), order: Order::new(order, n)?, point: None, wholes: Vec::new() })
+        Ok(Digits { glyphs, set: (0..10).collect(), order: Order::new(order, n)?, point: None, wholes: Vec::new(), force: false, block: None })
     }
 
     /// 置いてよい数字を絞る（GDR-FIT-018）。並びの縛りの字はすべてこの中に、円周率は 10 字全部のときだけ

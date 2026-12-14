@@ -4,15 +4,22 @@ use super::*;
 
 impl Target {
     /// 数字の形: 大きさを下限と上限の間にし、字の箱の幅を表から引く（GDR-FIT-016）
-    pub(super) fn digit_geom(&self, x: f64, y: f64, s: f64, a: f64, d: u8) -> Geom {
+    /// 文の字（text）は文の字だけの下限・上限で（GDR-FIT-026）
+    pub(super) fn digit_geom(&self, x: f64, y: f64, s: f64, a: f64, d: u8, text: bool) -> Geom {
         let dg = self.digit.as_ref().expect("数字の字形の表がありません");
-        let s = s.min(self.params.cap).max(self.params.digit_min);
+        let s = if text { s.min(self.params.cap).min(self.params.text_max).max(self.params.text_min) } else { s.min(self.params.cap).max(self.params.digit_min) };
         Geom::Glyph { e: Ellipse { x, y, rx: s * dg.glyphs.g[d as usize].hw, ry: s, a }, d }
     }
 
     /// 数字の向きの乱択（傾けてよい幅の中。GDR-FIT-016）
-    pub(super) fn digit_angle(&self, r: &mut Rng) -> f64 {
-        if self.params.tilt >= PI { r.f() * 2.0 * PI } else { (2.0 * r.f() - 1.0) * self.params.tilt }
+    pub(super) fn digit_angle(&self, r: &mut Rng, text: bool) -> f64 {
+        let tilt = self.tilt(text);
+        if tilt >= PI { r.f() * 2.0 * PI } else { (2.0 * r.f() - 1.0) * tilt }
+    }
+
+    /// 字を傾けてよい幅（文の字は文の字だけの幅。GDR-FIT-026）
+    fn tilt(&self, text: bool) -> f64 {
+        if text { self.params.text_tilt } else { self.params.tilt }
     }
 
     /// 乱択の候補。中心は差の分布から選ぶ（差の合計が 0 なら一様）（GDR-FIT-003）
@@ -46,16 +53,17 @@ impl Target {
             // 数字: 大きさは下限から（下限で切り上げて後半が全部下限ちょうどにならないように。GDR-FIT-016）
             Kind::Glyph => {
                 let u = r.f();
-                let a = self.digit_angle(r);
+                let text = matches!(fixed, Fixed::Text(_));
+                let a = self.digit_angle(r, text);
                 let dg = self.digit.as_ref().expect("数字の字形の表がありません");
-                let d = match fixed {
-                    Fixed::Glyph(d) => d,
-                    _ => dg.pick(r.n(dg.set.len() as u64) as usize),
+                let d = match fixed.glyph() {
+                    Some(d) => d,
+                    None => dg.pick(r.n(dg.set.len() as u64) as usize),
                 };
                 // 丸ごとの顔文字（横長の字形。GDR-FIT-022）は、大きさの幅を横の比で割る（横幅が 1 字の大きさの幅に入る）
                 let div = if crate::glyph::is_whole(dg.glyphs.chars[d as usize]) { dg.glyphs.g[d as usize].hw.max(1.0) } else { 1.0 };
-                let s = self.params.digit_min + u * max_r / div;
-                self.digit_geom(x, y, s, a, d)
+                let s = if text { self.params.text_min } else { self.params.digit_min } + u * max_r / div;
+                self.digit_geom(x, y, s, a, d, text)
             }
         }
     }
@@ -100,7 +108,7 @@ impl Target {
     }
 
     /// 山登りの 1 手。下限を満たさない手は None（GDR-FIT-003・GDR-FIT-006）
-    pub(super) fn mutate(&self, g: Geom, r: &mut Rng) -> Option<Geom> {
+    pub(super) fn mutate(&self, g: Geom, r: &mut Rng, text: bool) -> Option<Geom> {
         let step = |mut e: Ellipse, r: &mut Rng| {
             // 歩幅は図形の大きさに合わせる（GDR-FIT-003）
             match r.n(3) {
@@ -152,8 +160,9 @@ impl Target {
                     1 => s = s * (1.0 + 0.2 * r.norm()) + 0.3 * r.norm(),
                     2 => {
                         a += r.norm() * 0.3;
-                        if self.params.tilt < PI {
-                            a = a.clamp(-self.params.tilt, self.params.tilt);
+                        let tilt = self.tilt(text);
+                        if tilt < PI {
+                            a = a.clamp(-tilt, tilt);
                         }
                     }
                     _ => {
@@ -161,7 +170,7 @@ impl Target {
                         d = dg.pick(r.n(dg.set.len() as u64) as usize);
                     }
                 }
-                Some(self.digit_geom(x, y, s, a, d))
+                Some(self.digit_geom(x, y, s, a, d, text))
             }
             Geom::Tri(mut p) => {
                 let c = centroid(&p);
@@ -187,19 +196,33 @@ impl Target {
     pub fn search(&self, cur: &[f64], em: &ErrMap, state: u64, max_r: f64, tries: usize, fixed: Fixed) -> Shape {
         let mut r = Rng::new(state);
         let mut best = Shape { e: Geom::Ellipse(Ellipse { x: 0., y: 0., rx: 1., ry: 1., a: 0. }), color: [0.; 3], delta: f64::INFINITY };
+        // 文の字は、描いてよい画素を 1 つも覆わない候補を候補にしない（差が増えても置くとき、絵の外が最良にならないように。GDR-FIT-026 のレビュー A-1）
+        let text = matches!(fixed, Fixed::Text(_));
+        let ev = |e: Geom| {
+            if text {
+                let (t, sw2) = self.eval_cov(cur, e, None);
+                if sw2 == 0.0 { Shape { delta: f64::INFINITY, ..t } } else { t }
+            } else {
+                self.eval(cur, e)
+            }
+        };
         for _ in 0..tries {
-            let t = self.eval(cur, self.random(&mut r, max_r, em, fixed));
+            let t = ev(self.random(&mut r, max_r, em, fixed));
             if t.delta < best.delta {
                 best = t;
             }
         }
+        // 候補が 1 つも無い（文の字がどこにも掛からない）なら山登りしない（初めの楕円から歩かない）
+        if !best.delta.is_finite() {
+            return best;
+        }
         let mut miss = 0;
         while miss < self.params.patience {
-            let Some(e) = self.mutate(best.e, &mut r) else {
+            let Some(e) = self.mutate(best.e, &mut r, text) else {
                 miss += 1;
                 continue;
             };
-            let t = self.eval(cur, e);
+            let t = ev(e);
             if t.delta < best.delta {
                 best = t;
                 miss = 0;
@@ -266,24 +289,58 @@ impl Target {
         let mut em = ErrMap::new(self, cur);
         let mut st = Stats::default();
         let npx = self.mask.iter().filter(|m| **m).count() as f64;
+        let dg = self.digit.as_deref();
+        // 文の字をラウンドの番号で割り当てる（置く時が tail・spread・block。GDR-FIT-026）: 次に置く文の字の番号 k と、文の字の数
+        let sched = dg.filter(|g| g.order.scheduled());
+        let tlen = sched.map_or(0, |g| g.order.seq.len());
+        let force = dg.is_some_and(|g| g.force || g.block.is_some());
+        let mut k = 0usize;
+        // 止めどころの後、残りの文の字だけを置いている（GDR-FIT-026 のレビュー A-2）
+        let mut finishing = false;
         // 並びの縛り（GDR-FIT-016）: 1 ラウンドに 1 枚だけ探し、置いた数で次の数字を決める。
         // 文の順を置き終えたら、埋める種類で今までどおりの数を探す（GDR-FIT-021）
         let mut n0 = 1;
         while n0 <= plan.shapes {
-            let fixed = self.digit.as_ref().map_or(Fixed::Free, |g| g.order.fixed(st.placed));
-            let m = if matches!(fixed, Fixed::Glyph(_)) { 1 } else { plan.batch.max(1) };
+            let (fixed, m) = match sched {
+                Some(g) => {
+                    if finishing {
+                        n0 = n0.max(g.order.due(k, plan.shapes));
+                    }
+                    if k < tlen && n0 >= g.order.due(k, plan.shapes) {
+                        (Fixed::Text(g.order.seq[k]), 1)
+                    } else {
+                        // 補う図形のラウンドは、次の文の字の番を越えない（GDR-FIT-026）
+                        let lim = if k < tlen { g.order.due(k, plan.shapes) - n0 } else { usize::MAX };
+                        (Fixed::Fill(g.order.fill().expect("割り当てる並びは補う図形がある")), plan.batch.max(1).min(lim))
+                    }
+                }
+                None => {
+                    let f = dg.map_or(Fixed::Free, |g| g.order.fixed(st.placed));
+                    (f, if f.glyph().is_some() { 1 } else { plan.batch.max(1) })
+                }
+            };
+            let text = matches!(fixed, Fixed::Text(_));
             let len = m.min(plan.shapes - n0 + 1);
             let ns: Vec<usize> = (n0..n0 + len).collect();
-            let cands = self.search_round(cur, &em, plan, plan.seed, &ns, fixed);
-            let mut order: Vec<usize> = (0..len).filter(|&i| cands[i].is_some_and(|c| c.delta < 0.0)).collect();
+            // 文のブロックの字は探さずに決めた位置へ（GDR-FIT-027）
+            let block = if text { dg.and_then(|g| g.block.as_ref()) } else { None };
+            let cands: Vec<Option<Shape>> = match (block, fixed) {
+                (Some(b), Fixed::Text(d)) => {
+                    let (x, y, s) = b.place[k];
+                    vec![self.block_glyph(cur, x, y, s, d, b.color)]
+                }
+                _ => self.search_round(cur, &em, plan, plan.seed, &ns, fixed),
+            };
+            let take = |c: &Shape| c.delta.is_finite() && (text && force || c.delta < 0.0);
+            let mut order: Vec<usize> = (0..len).filter(|&i| cands[i].as_ref().is_some_and(take)).collect();
             order.sort_by(|&a, &b| cands[a].unwrap().delta.total_cmp(&cands[b].unwrap().delta).then(a.cmp(&b)));
             let mut placed: Vec<Option<Shape>> = vec![None; len];
             let mut boxes: Vec<[f64; 4]> = Vec::new();
             let mut rows: Vec<bool> = vec![false; self.h];
             for i in order {
-                // 書き出す桁に丸めた形と色で数え直す（SVG と評価を一致させる）
-                let c = self.rounded(cur, &cands[i].unwrap());
-                if !(c.delta < 0.0) {
+                // 書き出す桁に丸めた形と色で数え直す（SVG と評価を一致させる）。ブロックの字はもう丸めてある
+                let c = if block.is_some() { cands[i].unwrap() } else { self.rounded_as(cur, &cands[i].unwrap(), text) };
+                if !take(&c) {
                     continue;
                 }
                 let bx = bbox(&c.e);
@@ -302,9 +359,29 @@ impl Target {
                 step(n0 + i, p.as_ref(), cur)?;
             }
             n0 += len;
-            // 止めどころ: 評価の RMSE（二乗誤差の合計）で先にふるい、どこでも差が STOP_DIFF 以下なら残りを探さない
-            if n0 <= plan.shapes && em.rows.last().is_some_and(|&e| e <= STOP_RMSE * STOP_RMSE * npx * 3.0) && self.max_diff(cur) <= STOP_DIFF {
+            if sched.is_some() && text {
+                // 文の字のラウンドは、置いても置けなくても次の字へ（置けなかった字は落とす。レビュー A-3）
+                if placed[0].is_none() {
+                    st.text_lost += 1;
+                }
+                if finishing && placed[0].is_some() {
+                    st.text_after_stop += 1;
+                }
+                k += 1;
+                if finishing && k >= tlen {
+                    break;
+                }
+                // 文の字のラウンドの後には止めどころを見ない
+                continue;
+            }
+            // 止めどころ: 評価の RMSE（二乗誤差の合計）で先にふるい、どこでも差が STOP_DIFF 以下なら残りを探さない。
+            // 文の字が残っていれば、補う図形を止めて残りの文の字だけを置いてから止める（レビュー A-2）
+            if !finishing && n0 <= plan.shapes && em.rows.last().is_some_and(|&e| e <= STOP_RMSE * STOP_RMSE * npx * 3.0) && self.max_diff(cur) <= STOP_DIFF {
                 st.stopped = Some(n0 - 1);
+                if k < tlen {
+                    finishing = true;
+                    continue;
+                }
                 break;
             }
         }
@@ -313,6 +390,11 @@ impl Target {
 
     /// 図形を SVG に書き出す桁（座標・半径は小数 1 桁、向きは 0.1 度、色は整数）に丸め、Δ を数え直す
     pub fn rounded(&self, cur: &[f64], s: &Shape) -> Shape {
+        self.rounded_as(cur, s, false)
+    }
+
+    /// 文の字（text）は文の字だけの下限・上限で丸める（GDR-FIT-026）
+    pub fn rounded_as(&self, cur: &[f64], s: &Shape, text: bool) -> Shape {
         let r1 = |v: f64| (v * 10.0).round() / 10.0;
         let e = match s.e {
             Geom::Ellipse(e) | Geom::Rect(e) => {
@@ -343,7 +425,8 @@ impl Target {
             Geom::Glyph { e, d } => {
                 let cap = (self.params.cap * 10.0).floor() / 10.0;
                 let deg = r1(e.a.to_degrees().rem_euclid(360.0)) % 360.0;
-                self.digit_geom(r1(e.x), r1(e.y), r1(e.ry).min(cap), deg.to_radians(), d)
+                let cap = if text { cap.min((self.params.text_max * 10.0).floor() / 10.0) } else { cap };
+                self.digit_geom(r1(e.x), r1(e.y), r1(e.ry).min(cap), deg.to_radians(), d, text)
             }
         };
         let free = self.eval(cur, e);

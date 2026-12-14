@@ -145,6 +145,19 @@ impl Glyphs {
         Glyphs::load_text_whole(font, curve, text, &[])
     }
 
+    /// load_text に、空白の字（半角・全角の空白。輪郭なし・送り幅だけの字。並びには入れない）を表に足す（文のブロック・文の順の格子。GDR-FIT-027・028）
+    pub fn load_text_blanks(font: &str, curve: usize, text: &str) -> Result<TextOrder, String> {
+        let uniq0 = text_chars(text);
+        if uniq0.is_empty() {
+            return Err("文の順の文に置く字がありません（空白と改行だけ）".into());
+        }
+        let mut uniq = uniq0;
+        uniq.extend([' ', '\u{3000}']);
+        let s: String = uniq.iter().collect();
+        let out = crate::platform::glyph_outline(font, &s)?;
+        Glyphs::parse_text_as(&out, font, curve, text, &uniq, &[], true)
+    }
+
     /// load_text に、丸ごと 1 つの字形にする字の並び wholes（顔文字。GDR-FIT-022）を足す。丸ごとの字形は字の表の後ろに足し、番号は TextOrder.whole
     pub fn load_text_whole(font: &str, curve: usize, text: &str, wholes: &[String]) -> Result<TextOrder, String> {
         let mut all = text.to_string();
@@ -162,6 +175,11 @@ impl Glyphs {
 
     /// load_text の読み方（Swift の層の列 out は字の組 uniq の順）
     pub fn parse_text(out: &str, font: &str, curve: usize, text: &str, uniq: &[char], wholes: &[String]) -> Result<TextOrder, String> {
+        Glyphs::parse_text_as(out, font, curve, text, uniq, wholes, false)
+    }
+
+    /// parse_text の本体。blanks なら、字の組 uniq の空白の字（送り幅のあるもの）を、文の字の後・丸ごとの字形の前に表へ足す（並びには入れない）
+    fn parse_text_as(out: &str, font: &str, curve: usize, text: &str, uniq: &[char], wholes: &[String], blanks: bool) -> Result<TextOrder, String> {
         let n = curve.max(1);
         let (frame, raw) = Glyphs::read_raw(out, n)?;
         if raw.len() != uniq.len() {
@@ -185,7 +203,14 @@ impl Glyphs {
             .collect();
         let nwhole = composed.iter().filter(|c| c.is_some()).count();
         let (mut kc, mut kr, mut bad) = (Vec::new(), Vec::new(), Vec::new());
+        let mut sp: Vec<(char, RawGlyph)> = Vec::new();
         for (&c, g) in uniq.iter().zip(raw) {
+            if is_space(c) {
+                if blanks && g.adv.is_some_and(|a| a > 0.0) {
+                    sp.push((c, RawGlyph { contours: Vec::new(), ..g }));
+                }
+                continue;
+            }
             if ok(&g) {
                 kc.push(c);
                 kr.push(g);
@@ -198,11 +223,15 @@ impl Glyphs {
         }
         // 255 種を超えたら、256 種目の字が初めて出た所で文を切る（GDR-FIT-021。字の組は初めて出た順なので、その手前の字は 255 種に入る）。
         // 丸ごとの字形の分は先に取っておく（GDR-FIT-022）
-        let limit = 255 - nwhole.min(255);
+        let limit = 255 - (nwhole + sp.len()).min(255);
         let cut = kc.get(limit).copied();
         kc.truncate(limit);
         kr.truncate(limit);
         let nchars = kc.len();
+        for (c, g) in sp {
+            kc.push(c);
+            kr.push(g);
+        }
         let mut whole = Vec::new();
         for (i, c) in composed.into_iter().enumerate() {
             whole.push(c.map(|g| {

@@ -249,6 +249,43 @@ pub const KAOMOJI: &[&str] = &[
     "＼(^o^)／", "(´∀｀)", "(￣▽￣)", "(・ω・)", "(^ω^)", "(｡･ω･｡)", "♪(´ε｀)", "(*^^*)", "(っ´ω`c)", "(￣ー￣)",
 ];
 
+/// 文の並びの 1 つ（GDR-FIT-027・028）: 字・空白の続き（頭の空白の字）・改行を含む空白の続き（改行の数）
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tok {
+    Char(char),
+    Space(char),
+    Break(usize),
+}
+
+/// 文を字・空白・改行に分ける（`--digit-order-space`。GDR-FIT-027）: 空白（Unicode の空白。改行を含む）の続きは 1 つに数え、
+/// 改行（LF・CRLF・CR）があれば Break(改行の数)・なければ Space(頭の空白の字。タブなどは半角の空白)。文の頭と終わりの空白は除く。
+/// 制御文字（空白でないもの）は字にしない
+pub fn tokens(text: &str) -> Vec<Tok> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = Vec::new();
+    let mut run: Option<(char, usize)> = None;
+    for c in text.chars() {
+        if c.is_whitespace() {
+            let nl = (c == '\n') as usize;
+            run = Some(match run {
+                Some((h, n)) => (h, n + nl),
+                None => (if c == '\u{3000}' { c } else { ' ' }, nl),
+            });
+            continue;
+        }
+        if c.is_control() {
+            continue;
+        }
+        if let Some((h, n)) = run.take()
+            && !out.is_empty()
+        {
+            out.push(if n > 0 { Tok::Break(n) } else { Tok::Space(h) });
+        }
+        out.push(Tok::Char(c));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     /// 数字の列のファイルの中身（GDR-ANIM-040）
@@ -321,5 +358,14 @@ mod tests {
         let ft = read_text_file(p, "bytes", 10, 4096, 1024).unwrap();
         assert!(ft.bytes == 4096 && crate::glyph::text_chars(&ft.text).is_empty());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// 文を字・空白・改行に分ける（GDR-FIT-027）: 空白の続きは 1 つ・改行の数・頭と終わりは除く・CRLF と CR
+    #[test]
+    fn tokens_split() {
+        use Tok::*;
+        assert_eq!(tokens("  あ  い\u{3000}\u{3000}う\r\n\r\nえ\rお \n"), vec![Char('あ'), Space(' '), Char('い'), Space('\u{3000}'), Char('う'), Break(2), Char('え'), Break(1), Char('お')]);
+        assert_eq!(tokens("a\tb\u{7}c"), vec![Char('a'), Space(' '), Char('b'), Char('c')]);
+        assert!(tokens(" \n ").is_empty());
     }
 }

@@ -397,7 +397,7 @@ pub(super) fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Ins
     let min_h = if o.min_r.is_none() && pal.is_empty() { fit::MIN_H } else { 2.0 * min_r };
     let (cap, circle) = o.style.map(|st| (st.cap.map(|c| c * cm.size).unwrap_or(f64::INFINITY), st.circle)).unwrap_or((f64::INFINITY, false));
     let grid = o.style.and_then(|st| st.grid).map_or(0.0, |c| prep::cell(w, h, c) as f64);
-    let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, min_r, min_h, elong: o.elong, cap, circle, grid, digit_min: (o.digit_set.num("min") * 10.0).ceil() / 10.0, tilt: o.digit_set.num("tilt").to_radians(), ..Params::default() }, palette: pal, digit: cm.digit.clone() };
+    let t = Target { w, h, px, mask: m, params: Params { alpha: o.alpha, kinds: ly.kinds, min_r, min_h, elong: o.elong, cap, circle, grid, digit_min: (o.digit_set.num("min") * 10.0).ceil() / 10.0, tilt: o.digit_set.num("tilt").to_radians(), text_min: text_min(&o.digit_set), text_max: if o.digit_set.is_given("order-text-max") { (o.digit_set.num("order-text-max") * 10.0).floor() / 10.0 } else { f64::INFINITY }, text_tilt: o.digit_set.num(if o.digit_set.is_given("order-text-tilt") { "order-text-tilt" } else { "tilt" }).to_radians(), ..Params::default() }, palette: pal, digit: cm.digit.clone() };
     let mut cur: Vec<f64> = (0..w * h * 3).map(|i| avg[i % 3]).collect();
     // 透明のある絵: 動画のコマでは透明を表せないので、透明な所は白にする（図形は不透明な所だけに置く。GDR-IO-008）
     if let Some(op) = &work.opaque {
@@ -516,6 +516,10 @@ pub(super) fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Ins
     };
     d.discarded = st.discarded;
     d.rmse = t.rmse(&cur);
+    // 文の字（GDR-FIT-026・027）
+    if st.text_lost > 0 {
+        say!("文の字 {} 字は置けませんでした（描いてよい所に掛からない・差が減らない。--digit-order-text-force on で差が増えても置きます）", st.text_lost);
+    }
     if let Some(n) = st.stopped {
         // 止めた（GDR-FIT-010）: 動画は完成の絵で残りのコマを埋める
         say!(
@@ -525,6 +529,9 @@ pub(super) fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Ins
             fit::STOP_DIFF,
             ly.n
         );
+        if st.text_after_stop > 0 {
+            say!("止めた後に、残りの文の字 {} 字を置きました", st.text_after_stop);
+        }
         if let Some(m) = mv.as_mut() {
             m.step(ly.n, &cur).map_err(|e| format!("動画: {e}"))?;
         }
@@ -670,4 +677,9 @@ pub(super) fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Ins
         d.placed = placed.clone();
     }
     Ok(d)
+}
+
+/// 文の字の高さの半分の下限（`--digit-order-text-min`。付けなければ `--digit-min`。0.1 単位に切り上げる。GDR-FIT-026）
+pub(super) fn text_min(ds: &opts::Set) -> f64 {
+    (ds.num(if ds.is_given("order-text-min") { "order-text-min" } else { "min" }) * 10.0).ceil() / 10.0
 }

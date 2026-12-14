@@ -155,10 +155,13 @@ pub(super) fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std
         let mut oseq = None;
         let mut kao: Option<usize> = None;
         let mut wholes = Vec::new();
+        let mut src_text = String::new();
         let g = match (text_order, &chars) {
             (true, _) => {
                 let n0 = (o.shapes * lv.num / lv.den).max(1);
-                let mut to = order_glyphs(o, n0, curve)?;
+                let block = ds.str("order-text-at") == "block";
+                let (mut to, text) = order_glyphs(o, n0, curve, block)?;
+                src_text = text;
                 // 顔文字で補う（GDR-FIT-022）: 字形の表に顔文字の字と丸ごとの顔文字を足し、並びを図形の数まで延ばす
                 if ds.str("order-fill") == "kaomoji" && to.seq.len() < n0 {
                     let msg_len = to.seq.len();
@@ -224,12 +227,31 @@ pub(super) fn digit_setup(o: &Opt, lv: &Level, work: &Work) -> Result<Option<std
                 }
                 _ if len >= n => say!("文の順の文の頭から、図形の数の {n} {u}を置きます"),
                 (order::Tail::Repeat, None) => say!("文の順の文 {len} {u}を {:.1} 回くり返して置きます", n as f64 / len as f64),
-                (order::Tail::Shapes(k), None) => say!("文の順の文 {len} {u}を置いた後、残りの {} 枚は {} で補います", n - len, k.label()),
+                (order::Tail::Shapes(k), None) => match order::At::parse(ds.str("order-text-at")) {
+                    order::At::Head => say!("文の順の文 {len} {u}を置いた後、残りの {} 枚は {} で補います", n - len, k.label()),
+                    order::At::Tail => say!("{} で補う {} 枚の後に、文の順の文 {len} {u}を置きます", k.label(), n - len),
+                    order::At::Spread => say!("文の順の文 {len} {u}を、{} で補う {} 枚の間に散らして置きます", k.label(), n - len),
+                    order::At::Block => say!("{} で補う {} 枚の後に、文の順の文 {len} {u}を枠の中に並べます", k.label(), n - len),
+                },
                 // 顔文字で補い文が短ければ、並びは顔文字の分まで延びている（kao がある）
                 (order::Tail::Kaomoji { .. }, None) => unreachable!("顔文字で補う並びは延ばしてある"),
             }
             dg.order.rule = order::Rule::Text { len, tail };
             dg.order.seq = seq;
+            // 文の字を置く時（GDR-FIT-026）: 補う図形がなければ head と同じ
+            let at = order::At::parse(ds.str("order-text-at"));
+            if at == order::At::Block {
+                block_setup(o, &mut dg, &src_text, work, n)?;
+            } else if at != order::At::Head && dg.order.fill().is_none() {
+                say!("文の順の文が図形の数以上なので、--digit-order-text-at {} は効きません（頭から置きます）", at.label());
+            } else {
+                dg.order.at = at;
+            }
+            dg.force = match ds.str("order-text-force") {
+                "on" => true,
+                "off" => false,
+                _ => matches!(dg.order.at, order::At::Tail | order::At::Spread),
+            };
         }
         if let Some(l) = lyrics {
             dg.order.rule = order::Rule::Bits { bytes: l.all().len(), lyrics: Some(l) };
@@ -314,14 +336,19 @@ pub(super) fn kaomoji_order(o: &Opt, to: glyph::TextOrder, n: usize, curve: usiz
     Ok(glyph::TextOrder { seq, ..t })
 }
 
-pub(super) fn order_glyphs(o: &Opt, n: usize, curve: usize) -> Result<glyph::TextOrder, String> {
+/// 返すのは字形と並びと、読んだ文（空白・改行を保つ。文のブロック・文の順の格子の並べ方に使う。区切ったときは空）。
+/// 空白の字を表に足す（blanks。GDR-FIT-027・028）ときは、空白・改行のある文を読む
+pub(super) fn order_glyphs(o: &Opt, n: usize, curve: usize, blanks: bool) -> Result<(glyph::TextOrder, String), String> {
     let ds = &o.digit_set;
     let font = ds.str("font");
     if ds.str("order-unit") != "char" {
-        return order_units(o, n, curve);
+        return Ok((order_units(o, n, curve)?, String::new()));
     }
+    let load = |t: &str| if blanks { glyph::Glyphs::load_text_blanks(font, curve, t) } else { glyph::Glyphs::load_text(font, curve, t) };
+    let src: String;
     let mut to = if ds.is_given("order-text") {
-        glyph::Glyphs::load_text(font, curve, ds.str("order-text"))?
+        src = ds.str("order-text").to_string();
+        load(&src)?
     } else {
         let path = ds.str("order-file");
         let mode = ds.str("order-file-as");
@@ -335,7 +362,9 @@ pub(super) fn order_glyphs(o: &Opt, n: usize, curve: usize) -> Result<glyph::Tex
             if glyph::text_chars(&t).is_empty() {
                 return Err("文の順の文が空です（置く字がありません）".into());
             }
-            glyph::Glyphs::load_text(font, curve, &t)?
+            let to = load(&t)?;
+            src = t;
+            to
         } else {
             let mut want = n;
             loop {
@@ -348,8 +377,9 @@ pub(super) fn order_glyphs(o: &Opt, n: usize, curve: usize) -> Result<glyph::Tex
                     want = want.saturating_mul(2);
                     continue;
                 }
-                let to = glyph::Glyphs::load_text(font, curve, &ft.text)?;
+                let to = load(&ft.text)?;
                 if to.seq.len() >= n || stop || to.cut {
+                    src = ft.text;
                     if ft.bytes >= max && !ft.eof && to.seq.len() < n {
                         say!("{path} は読む上限 {mib} MiB で止めました（置ける字 {}）", to.seq.len());
                     } else if !ft.eof {
@@ -370,5 +400,76 @@ pub(super) fn order_glyphs(o: &Opt, n: usize, curve: usize) -> Result<glyph::Tex
         say!("フォント {font} で置けない字 {} 種（{}{more}）は飛ばします", to.skipped.len(), list.join("・"));
     }
     to.seq.truncate(n);
-    Ok(to)
+    Ok((to, src))
+}
+
+/// 文のブロック（GDR-FIT-027）: 読んだ文を字・空白・改行に分け、枠の中に並べて、文の字の位置と大きさを決める。
+/// 枠に入らない字は並びから外し、並びの文の字の数を置く字の数にする。置く字が図形の数以上なら誤り
+pub(super) fn block_setup(o: &Opt, dg: &mut digit::Digits, text: &str, work: &Work, n: usize) -> Result<(), String> {
+    let ds = &o.digit_set;
+    let keep_space = ds.str("order-space") != "skip";
+    let keep_break = ds.str("order-text-break") == "keep";
+    let blank = |c: char| dg.glyphs.chars.iter().position(|&x| x == c).map(|i| dg.glyphs.g[i].hw);
+    let half = blank(' ').unwrap_or(0.25);
+    let mut items = Vec::new();
+    let mut k = 0;
+    for t in textsrc::tokens(text) {
+        if k >= dg.order.seq.len() {
+            break;
+        }
+        match t {
+            textsrc::Tok::Char(c) => {
+                let d = dg.order.seq[k];
+                if dg.glyphs.chars[d as usize] == c {
+                    items.push(textblock::Item::Glyph(dg.glyphs.g[d as usize].hw));
+                    k += 1;
+                }
+            }
+            textsrc::Tok::Space(c) if keep_space => items.push(textblock::Item::Space(blank(c).unwrap_or(half))),
+            textsrc::Tok::Break(m) if keep_break => items.push(textblock::Item::Break(m)),
+            textsrc::Tok::Break(_) if keep_space => items.push(textblock::Item::Space(half)),
+            _ => {}
+        }
+    }
+    let b = ds.nums("order-text-box");
+    let (w, h) = (work.w as f64, work.h as f64);
+    let align = match ds.str("order-text-align") {
+        "left" => textblock::Align::Left,
+        "right" => textblock::Align::Right,
+        _ => textblock::Align::Center,
+    };
+    let valign = match ds.str("order-text-valign") {
+        "top" => textblock::VAlign::Top,
+        "bottom" => textblock::VAlign::Bottom,
+        _ => textblock::VAlign::Middle,
+    };
+    let cfg = textblock::Cfg {
+        frame: [b[0] * w, b[1] * h, b[2] * w, b[3] * h],
+        gap: ds.num("order-text-gap"),
+        leading: ds.num("order-text-leading"),
+        align,
+        valign,
+        size: ds.is_given("order-text-size").then(|| ds.num("order-text-size")),
+        min: text_min(ds),
+        max: if ds.is_given("order-text-max") { (ds.num("order-text-max") * 10.0).floor() / 10.0 } else { f64::INFINITY },
+    };
+    let laid = textblock::layout(&items, &cfg);
+    if laid.place.is_empty() {
+        return Err(format!("文のブロックの枠に字が 1 つも入りません（字の大きさ {}。--digit-order-text-box を広げるか、-min・-size を小さくしてください）", laid.s));
+    }
+    if laid.place.len() >= n {
+        return Err(format!("文のブロックの字 {} 字が図形の数 {n} 以上です（絵を描く図形がありません。-n を増やしてください）", laid.place.len()));
+    }
+    if laid.dropped > 0 {
+        say!("文のブロックの枠に入らない字 {} 字は置きません（字の大きさ {}）", laid.dropped, laid.s);
+    }
+    let len = laid.place.len();
+    dg.order.seq.truncate(len);
+    if let order::Rule::Text { tail, .. } = &dg.order.rule {
+        dg.order.rule = order::Rule::Text { len, tail: tail.clone() };
+    }
+    dg.order.at = order::At::Block;
+    dg.block = Some(digit::Block { place: laid.place.iter().map(|&(x, y)| (x, y, laid.s)).collect(), color: text_color(ds)? });
+    say!("文のブロック: {len} 字・字の大きさ {}・{} 行", laid.s, laid.place.iter().map(|p| p.1.to_bits()).collect::<std::collections::BTreeSet<_>>().len());
+    Ok(())
 }
