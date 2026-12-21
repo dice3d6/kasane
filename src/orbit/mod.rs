@@ -1,4 +1,4 @@
-//! 彫刻 `--orbit`（GDR-ANIM-052）: 2 枚の絵の図形を、重ねた順に奥行きへ並べ、カメラが回り込む動画。
+//! 彫刻 `--orbit`（GDR-ANIM-052・055）: 2 枚の絵の図形を、重ねた順に奥行きへ並べ、カメラが回り込む動画。
 //! 正面では 1 枚目、真裏では 2 枚目の絵にぴったり重なる。長さの単位は評価の画素で、表の値は絵の長い辺の倍数。
 //! 座標は絵の真ん中が原点。x は右・y は下・z は正面のカメラの側。
 
@@ -8,6 +8,8 @@ use crate::movie::{self, FrameCfg, Open, Screen, Sink};
 use crate::opts::{Set, Spec, Ty};
 use crate::rng;
 use std::f64::consts::PI;
+
+mod piece;
 
 /// オプションの頭の名前
 pub const PREFIX: &str = "--orbit-";
@@ -22,7 +24,7 @@ const FPS: f64 = 30.0;
 const KEY_START: u64 = 0x6f72_6269_7401;
 const KEY_WAY: u64 = 0x6f72_6269_7402;
 
-/// オプションの表（GDR-ANIM-052 の決定の表と同じ）
+/// オプションの表（GDR-ANIM-052・055 の決定の表と同じ）
 pub const SPECS: &[Spec] = &[
     Spec { name: "to", ty: Ty::Text(""), help: "真裏の絵（必ず書く。入力の縦横比に真ん中で切り抜き、同じ設定で描く）" },
     Spec { name: "to-n", ty: Ty::NumOr(1.0, 1.0e6, "入力と同じ"), help: "2 枚目の図形の数（-q の倍率はかからない）" },
@@ -39,6 +41,12 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "ease", ty: Ty::Num(0.0, 1.0, 0.8), help: "出だしと止まりのゆるさ（0 で一定の速さ）" },
     Spec { name: "order", ty: Ty::Num(0.0, 6.0, 2.0), help: "重ねる順を、元の順から本当の奥行きの順へ移す遅さ（0 ですぐ移す。小さいと、回り始めと止まる直前に大きい図形の前後が入れ替わって色が跳ねる）" },
     Spec { name: "back", ty: Ty::Color("121214"), help: "まわりの色（2 枚目の地の色）" },
+    Spec { name: "piece", ty: Ty::Choice(&["keep", "shard", "needle", "diamond"], "keep"), help: "横を向く間の部品の形（keep 元のまま・shard ふぞろいな三角の破片・needle 両端のとがった針・diamond ひし形。needle と diamond はとがり具合の既定だけが違う）。正面と真裏の絵は変わらない" },
+    Spec { name: "piece-sharp", ty: Ty::NumOr(1.0, 60.0, "破片 2.6・針 11・ひし形 1.6"), help: "部品のとがり具合（長い向き ÷ 直角の向き。大きいほど細く鋭い。面積は変えない）" },
+    Spec { name: "piece-size", ty: Ty::Num(0.1, 4.0, 1.0), help: "変えた形の大きさの倍率" },
+    Spec { name: "piece-max", ty: Ty::Num(0.005, 1.0, 0.1), help: "変えた形の、中心から先までの長さの上限（絵の長い辺の倍数。超えたら形を保って縮める）" },
+    Spec { name: "piece-rough", ty: Ty::Num(0.0, 1.0, 0.75), help: "破片のふぞろいさ（0 で全部が同じ三角。shard だけ）" },
+    Spec { name: "piece-change", ty: Ty::Nums(0.0, 90.0, "3,20,28"), help: "図形ごとに変わり始める角度の幅（2 つ。正面・真裏から数えた度）と、変わるのにかける角度（度）" },
 ];
 
 pub fn defaults() -> Set {
@@ -60,6 +68,8 @@ pub struct Cfg {
     pub ease: f64,
     pub order: f64,
     pub back: [f64; 3],
+    /// 横を向く間の形（None は元のまま）
+    pub piece: Option<piece::Cfg>,
 }
 
 impl Cfg {
@@ -79,7 +89,7 @@ impl Cfg {
         if camera <= depth {
             return Err(format!("--orbit-camera（{camera}）は --orbit-depth（{depth}）より大きくします（カメラが図形の中に入る）"));
         }
-        Ok(Cfg { hold: s.num("hold"), turn: s.num("turn"), once: s.str("way") == "once", left: s.str("dir") == "left", depth, camera, pitch: s.num("pitch"), big: s.num("big"), flip, ease: s.num("ease"), order: s.num("order"), back: s.color("back") })
+        Ok(Cfg { hold: s.num("hold"), turn: s.num("turn"), once: s.str("way") == "once", left: s.str("dir") == "left", depth, camera, pitch: s.num("pitch"), big: s.num("big"), flip, ease: s.num("ease"), order: s.num("order"), back: s.color("back"), piece: piece::Cfg::from(s)? })
     }
 }
 
@@ -121,6 +131,8 @@ struct Piece {
     /// 裏返し始める角度（度）・裏返しで半周足すか
     start: f64,
     half: bool,
+    /// 横を向く間に変わる形（`--orbit-piece`）
+    form: Option<piece::Morph>,
 }
 
 /// 奥行きに並べた 2 枚の絵。前の n_front 個が 1 枚目
@@ -165,6 +177,7 @@ impl Scene {
                 let q = (cfg.camera * long - z) / (cfg.camera * long);
                 let (cx, cy) = s.e.center();
                 let r = |key: u64| rng::hash01(seed ^ key, i as u64, side as u64);
+                let half = r(KEY_WAY) < 0.5;
                 v.push(Piece {
                     s: *s,
                     x: sg * (cx - wf / 2.0) * q,
@@ -173,7 +186,8 @@ impl Scene {
                     q,
                     long: reach(&s.e) * q,
                     start: cfg.flip[0] + (cfg.flip[1] - cfg.flip[0]) * r(KEY_START),
-                    half: r(KEY_WAY) < 0.5,
+                    half,
+                    form: cfg.piece.as_ref().map(|c| piece::Morph::new(&s.e, i, side == 0, half, seed, c)),
                 });
             }
         }
@@ -216,7 +230,18 @@ impl Scene {
                 // 横を向く間だけ、大きい図形を縮める
                 let f = 1.0 + ((self.cfg.big * self.long / p.long).min(1.0) - 1.0) * si * si;
                 let u = smooth((th - p.start) / self.cfg.flip[2].max(1e-9));
-                place(p, front, (org.0 + self.w / 2.0 + x * k, org.1 + self.h / 2.0 + y * k), p.q * k * f, u)
+                let at = (org.0 + self.w / 2.0 + x * k, org.1 + self.h / 2.0 + y * k);
+                if let (Some(c), Some(form)) = (&self.cfg.piece, &p.form) {
+                    let m = form.progress(th, c);
+                    // 三角形は裏返し方が違う（`place` は鏡の位置へ動かし、こちらは回す）ので、裏返している間は変わる前でも辺で描く
+                    if m > 0.0 || matches!(p.s.e, Geom::Tri(_)) && u > 0.0 && u < 1.0 {
+                        // 長さの上限は、遠近（k）の前の長さで比べる
+                        let ed = form.edges(at, p.q * k * f, th, m, u, c.max * self.long / (p.q * f));
+                        t.apply_edges_alpha(cur, &ed, p.s.color, self.alpha);
+                        continue;
+                    }
+                }
+                place(p, front, at, p.q * k * f, u)
             };
             let c = p.s.color;
             t.cover(&g, |i, w| {
@@ -339,6 +364,10 @@ mod tests {
         a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0, f64::max)
     }
 
+    fn mean(a: &[f64], b: &[f64]) -> f64 {
+        a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum::<f64>() / a.len() as f64
+    }
+
     #[test]
     fn checks_values() {
         assert!(cfg("").is_ok());
@@ -351,6 +380,14 @@ mod tests {
         err("--orbit-flip 90,20,40", "1 つ目は 2 つ目以下");
         err("--orbit-flip 25,150,40", "180 以下");
         err("--orbit-pitch 50", "0〜45");
+        assert!(cfg("").unwrap().piece.is_none() && cfg("--orbit-piece shard --orbit-piece-rough 0").unwrap().piece.is_some());
+        err("--orbit-piece star", "keep・shard・needle・diamond");
+        err("--orbit-piece-sharp 5", "一緒に使います");
+        err("--orbit-piece keep --orbit-piece-change 3,20,28", "一緒に使います");
+        err("--orbit-piece needle --orbit-piece-rough 0.5", "--orbit-piece shard と一緒");
+        err("--orbit-piece needle --orbit-piece-change 3,20", "3 つ");
+        err("--orbit-piece needle --orbit-piece-change 30,20,10", "1 つ目は 2 つ目以下");
+        err("--orbit-piece needle --orbit-piece-change 3,70,28", "90 以下");
     }
 
     #[test]
@@ -408,6 +445,45 @@ mod tests {
         }
     }
 
+    /// 部品の形を変えても、正面と真裏（止まる直前の計算を通したコマも）は元のまま。真横では変わり、面積はほぼ同じ
+    #[test]
+    fn pieces_change_only_on_the_way() {
+        let (w, h) = (96usize, 64usize);
+        let t = target(w, h, 0.5);
+        for kind in 0..3 {
+            let (a, b) = (some(kind, 60, 96.0, 64.0, 1), some(kind, 50, 96.0, 64.0, 2));
+            let draw = |o: &str, v: View| {
+                let mut cur = vec![0.0; w * h * 3];
+                Scene::new(&a, &b, w, h, 0.5, 0, cfg(o).unwrap()).draw(&t, &mut cur, v, (0.0, 0.0));
+                cur
+            };
+            // 2 つ目は、変わる前に裏返しが進む組（三角形の描き方が替わる所で跳ねない）
+            for (form, change, flip) in [("shard", "0,20,28", "25,115,40"), ("needle", "30,50,28", "0,115,40"), ("diamond", "0,0,90", "60,60,60")] {
+                let base = format!("--orbit-flip {flip}");
+                let o = format!("{base} --orbit-piece {form} --orbit-piece-change {change}");
+                for v in [View::Front, View::Back] {
+                    assert!(draw(&o, v) == draw(&base, v), "{kind} {form}");
+                }
+                for (d, v) in [(1e-7, View::Front), (180.0 - 1e-7, View::Back), (180.0 + 1e-7, View::Back), (360.0 - 1e-7, View::Front)] {
+                    // 楕円は多角形にした分だけ縁が欠ける（0.1 画素まで）ので、平均で見る
+                    let (x, y) = (draw(&o, View::Turn(d)), draw("", v));
+                    assert!(mean(&x, &y) < 0.3 && (kind == 0 || far(&x, &y) < 1.0), "{kind} {form} {d}: {} {}", mean(&x, &y), far(&x, &y));
+                }
+                assert!(far(&draw(&o, View::Turn(90.0)), &draw(&base, View::Turn(90.0))) > 20.0, "{kind} {form}");
+                // 角度を少しだけ動かしたとき、全部の角度で絵が跳ねない（帰りも）
+                let mut d = 0.5;
+                while d < 360.0 {
+                    if d != 180.0 {
+                        let a = draw(&o, View::Turn(d - 1e-6));
+                        let b = draw(&o, View::Turn(d + 1e-6));
+                        assert!(mean(&a, &b) < 0.05, "{kind} {form} {d}: {}", mean(&a, &b));
+                    }
+                    d += 0.5;
+                }
+            }
+        }
+    }
+
     /// はじめに置いた大きい図形の前後は、回り始めでは入れ替わらない（裏の絵の色が乗らない）
     #[test]
     fn keeps_the_order_near_the_stops() {
@@ -449,13 +525,15 @@ mod tests {
     #[test]
     fn same_movie_for_any_threads() {
         let (a, b) = (some(0, 40, 48.0, 32.0, 3), some(2, 40, 48.0, 32.0, 4));
-        let c = cfg("--orbit-hold 0.1 --orbit-turn 0.5").unwrap();
-        let run = |threads: usize, asp: Option<(usize, usize)>| {
-            let scr = Screen::new(48, 32, asp);
-            let sc = Scene::new(&a, &b, 48, 32, 0.5, 0, c);
-            write(&sc, &scr, asp.is_some(), &FrameCfg { threads, memory: 1 << 30 }, movie::mem).unwrap()
-        };
-        assert!(run(1, None) == run(3, None));
-        assert!(run(1, Some((1, 1))) == run(4, Some((1, 1))));
+        for o in ["", "--orbit-piece shard"] {
+            let c = cfg(&format!("--orbit-hold 0.1 --orbit-turn 0.5 {o}")).unwrap();
+            let run = |threads: usize, asp: Option<(usize, usize)>| {
+                let scr = Screen::new(48, 32, asp);
+                let sc = Scene::new(&a, &b, 48, 32, 0.5, 0, c);
+                write(&sc, &scr, asp.is_some(), &FrameCfg { threads, memory: 1 << 30 }, movie::mem).unwrap()
+            };
+            assert!(run(1, None) == run(3, None));
+            assert!(run(1, Some((1, 1))) == run(4, Some((1, 1))));
+        }
     }
 }

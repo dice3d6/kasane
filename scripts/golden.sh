@@ -189,6 +189,11 @@ case_ orbit "$img" a.svg "${ob[@]}"
 case_ orbit_j1 "$img" a.svg "${ob[@]}" -j 1
 case_ orbit_once "$img" a.svg "${ob[@]}" --shape triangle --orbit-to-shape rect --orbit-to-n 60 --orbit-way once --colors 5
 case_ orbit_tall "$img" a.svg "${ob[@]}" --aspect 9:16 --orbit-dir left --orbit-back 203040 --orbit-big 1
+# 部品の形（GDR-ANIM-055）
+case_ orbit_shard "$img" a.svg "${ob[@]}" --orbit-piece shard
+case_ orbit_shard_j1 "$img" a.svg "${ob[@]}" --orbit-piece shard -j 1
+case_ orbit_needle "$img" a.svg "${ob[@]}" --shape triangle --orbit-to-shape rect --orbit-piece needle --orbit-flip 0,115,40 --orbit-piece-change 30,50,28
+case_ orbit_diamond "$img" a.svg "${ob[@]}" --aspect 9:16 --orbit-piece diamond --orbit-piece-sharp 2 --orbit-piece-size 1.5 --orbit-piece-max 0.05
 # 曲が描く絵（GDR-ANIM-053）: 図形・コマ（音は .raw.mov に入らない）・静かな帯と範囲と下地・一様に置く形・-j
 sg=(-q draft -n 400 -s 160 --song s.mp4 --song-music "$work/song.wav")
 case_ song "$img" a.svg "${sg[@]}"
@@ -231,6 +236,10 @@ done <<'EOF'
 --orbit o.mp4 --orbit-to x.png --region r.txt
 --orbit o.mp4 --orbit-to x.png --orbit-camera 1
 --orbit o.mp4 --orbit-to x.png --orbit-flip 25,150,40
+--orbit-piece needle
+--orbit o.mp4 --orbit-to x.png --orbit-piece-sharp 5
+--orbit o.mp4 --orbit-to x.png --orbit-piece needle --orbit-piece-rough 0.5
+--orbit o.mp4 --orbit-to x.png --orbit-piece needle --orbit-piece-change 3,70,28
 --song s.mp4
 --song s.mp4 --song-music /dev/null
 --song s.mp4 --song-music "$work/song.wav" --song-start 5
