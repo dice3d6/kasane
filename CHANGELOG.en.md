@@ -6,6 +6,13 @@ This is a translation; the Japanese `CHANGELOG.md` is primary.
 
 Versions follow [SemVer](https://semver.org/). The yardstick for compatibility is what the usage (`kasane -h`, the README, and `docs/`) describes: breaking it raises the major number (2.0.0), adding to it raises the minor number (1.1.0), and fixes and speed-ups raise the patch number (1.0.1). The same version, the same environment, and the same settings give the same result (a new version may change the picture through fixes to the search; such changes are noted here).
 
+## 1.3.0 (2026-12-22)
+
+### Added
+
+- **Target image per layer:** `input=image` in the layer settings draws only that layer from a different image. If you pass an image with the parts hidden by things in front painted in, no traces of filling are visible when the layers move
+- A tool that overlays an SVG of painted-in additions on the original image, `scripts/overlay.sh`
+
 ## 1.2.0 (2026-12-14)
 
 ### Added

@@ -378,7 +378,9 @@ body  n=15000 region=body.txt holes=head.txt fill=v depth=0.6
 head  n=15000 region=head.txt depth=1
 ```
 
-キーは `n`（図形の数）・`region`・`holes`・`fill`・`grow`（元の絵の画素）・`depth`（視差の強さ 0〜1）・`shape`（図形の種類。層ごとに変えられる）。名前は英字で始まる英数字・`_`・`-` です。
+キーは `n`（図形の数）・`region`・`holes`・`fill`・`grow`（元の絵の画素）・`depth`（視差の強さ 0〜1）・`shape`（図形の種類。層ごとに変えられる）・`input`（その層だけの目標の絵）。名前は英字で始まる英数字・`_`・`-` です。
+
+`input=絵` を書いた層は、入力の絵の代わりにその絵を見て描きます。手前の物に隠れていた所を自分で描き足した絵を渡すと、手前の層を動かしても、まわりの色で埋めた跡（斜めの線が横に引き伸ばされるなど）が見えません。絵は入力の絵と同じ大きさにします。透明な所は描きません。描き足しを SVG で書くなら、`scripts/overlay.sh` で元の絵に重ねられます。
 
 動き（`--anim`）のキーは `move`（`blink` まばたき・`nod` うなずき）と `angle`（うなずきの角度。度。既定 6。符号で向き: 正は時計回り。左を向いた横顔は負で下を向く）。
 
@@ -438,6 +440,7 @@ kasane in.png out.svg --shape digit --digit-order pi --digit-tilt 30 -a 1 -n 250
 - `work.sh`: 作業用の絵（向きを直し、長い辺 800 まで）を作る
 - `render.sh`: SVG を PNG に描く
 - `outline.sh`: 多角形を絵に重ねて確かめる
+- `overlay.sh`: 描き足しの SVG を元の絵に重ねた PNG を作る（層の設定の `input=` に渡す。ffmpeg が要る）
 - `shot.sh`: プレビューの HTML を撮る（Chrome）
 - `quality.sh`: 描いた結果の RMSE / PSNR を測る
 - `curve.sh`: 枚数と画質のグラフ・途中の絵

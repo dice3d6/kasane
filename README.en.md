@@ -378,7 +378,9 @@ body  n=15000 region=body.txt holes=head.txt fill=v depth=0.6
 head  n=15000 region=head.txt depth=1
 ```
 
-The keys are `n` (number of shapes), `region`, `holes`, `fill`, `grow` (in pixels of the original image), `depth` (parallax strength 0 to 1), and `shape` (shape type; can differ per layer). Names are alphanumerics, `_`, and `-`, starting with a letter.
+The keys are `n` (number of shapes), `region`, `holes`, `fill`, `grow` (in pixels of the original image), `depth` (parallax strength 0 to 1), `shape` (shape type; can differ per layer), and `input` (a target image for that layer only). Names are alphanumerics, `_`, and `-`, starting with a letter.
+
+A layer with `input=image` is drawn from that image instead of the input image. If you pass an image in which you have painted in the parts hidden by things in front, moving the front layer no longer reveals traces of filling with the surrounding colors (such as slanted lines stretched sideways). The image must be the same size as the input image. Transparent areas are not drawn. If you write the additions as an SVG, `scripts/overlay.sh` overlays them on the original image.
 
 The keys for motion (`--anim`) are `move` (`blink` blinking, `nod` nodding) and `angle` (nod angle in degrees, default 6. The sign gives the direction: positive is clockwise. A profile facing left looks down with a negative value).
 
@@ -438,6 +440,7 @@ Scripts that help with the work. macOS only. Usage is in the comment at the top 
 - `work.sh`: make a working image (fix orientation, long side up to 800)
 - `render.sh`: render an SVG to PNG
 - `outline.sh`: overlay polygons on the image to check them
+- `overlay.sh`: make a PNG with an SVG of painted-in additions overlaid on the original image (pass it to `input=` in the layer settings; requires ffmpeg)
 - `shot.sh`: take a screenshot of the preview HTML (Chrome)
 - `quality.sh`: measure the RMSE / PSNR of the rendered result
 - `curve.sh`: graph of shape count versus quality, and intermediate images
