@@ -6,6 +6,14 @@ This is a translation; the Japanese `CHANGELOG.md` is primary.
 
 Versions follow [SemVer](https://semver.org/). The yardstick for compatibility is what the usage (`kasane -h`, the README, and `docs/`) describes: breaking it raises the major number (2.0.0), adding to it raises the minor number (1.1.0), and fixes and speed-ups raise the patch number (1.0.1). The same version, the same environment, and the same settings give the same result (a new version may change the picture through fixes to the search; such changes are noted here).
 
+## 1.4.0 (2026-12-22)
+
+### Added
+
+- **Sculpture:** A video that lines up the shapes of two pictures in depth, in the order they were stacked, and circles them with a camera (`--orbit out.mp4 --orbit-to image`). The front is the input picture, the side a cloud of fragments, and the back the other picture. Values are `--orbit-*`
+- **A picture drawn by a song:** A video in which shapes appear at the onsets of the sound and the picture is complete when the song ends (`--song out.mp4 --song-music music`). Large shapes appear with low sounds and small shapes with high sounds. Values are `--song-*`
+- **A breathing still picture:** A video that loops drawings of the same picture that differ only in the random seed (`--breathe out.mp4`). Values are `--breathe-*`
+
 ## 1.3.0 (2026-12-22)
 
 ### Added

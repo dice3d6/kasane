@@ -6,7 +6,7 @@ kasane is a **generative art** tool: it produces pictures from fixed procedures 
 
 - **Reconstruction with shapes:** It rebuilds a picture by layering ellipses, triangles, and rectangles. With styles (`--style`) it can also draw low poly (`lowpoly`), mosaic (`mosaic`), pointillism (`pointillism`), oil-painting brushwork (`brush`), stained glass (`stainedglass`), and more
 - **Image mosaic / typographic portrait:** It rebuilds a picture out of digits and characters. You can layer digit shapes (`--shape digit`, including placing them in the order of pi with `--digit-order pi`), place characters in the order of your own text or lyrics (`--digit-order-text`, including a text block readable in the finished image and a typographic portrait that fills the grid with text), line digits or characters up on a grid (`--digit-grid`, `--digit-chars`), trace outlines with line characters as line AA (`--style aa`), or make a screen of 0s and 1s (`--style binary`) (see [docs/glyphs.en.md](docs/glyphs.en.md))
-- **Motion and staging:** It turns the drawing process, a [quiz](#quiz), a [parts box](#parts-box-video), and [effects](#effects) (wildfire, sand, tornado, and more) into videos. It can also draw the picture split into layers (background, person, objects in front, and so on) and make a preview with mouse-driven parallax or a camera video (see [Splitting into layers and moving them](#splitting-into-layers-and-moving-them))
+- **Motion and staging:** It makes a [sculpture](#sculpture---orbit) that lines up the shapes of two pictures in depth, [a picture drawn by a song](#a-picture-drawn-by-a-song---song), and [a breathing still picture](#a-breathing-still-picture---breathe), and turns the drawing process, a [quiz](#quiz), a [parts box](#parts-box-video), and [effects](#effects) (wildfire, sand, tornado, and more) into videos. It can also draw the picture split into layers (background, person, objects in front, and so on) and make a preview with mouse-driven parallax or a camera video (see [Splitting into layers and moving them](#splitting-into-layers-and-moving-them))
 
 Samples (SVGs, styles, and videos drawn from a single picture, with their commands) are in [examples/index.html](examples/index.html) (clone the repository and open `examples/index.html` in a browser).
 
@@ -159,10 +159,13 @@ These are the main options. The options for videos, the parts box, effects, and 
 | `--movie FILE.mp4` | Also write a video of the drawing process (see "Video" below) | none |
 | `--quiz FILE.mp4` | Also write a quiz staging video (see "Quiz" below) | none |
 | `--title TEXT` / `--answer TEXT` | The quiz title and answer. In a parts box video (`--parts`), shown in the margin around the picture (`"top line\|bottom line"` for 2 lines; above and below the picture in landscape, in a band above the picture in portrait) | 「これは何でしょう？」 / none |
-| `--aspect W:H` | Screen aspect ratio of videos (`--movie`, `--quiz`, `--camera`, `--morph`, `--effect`) (1:3 to 3:1). The picture is not enlarged and is centered; the margins are filled with a blurred picture. For `--parts`, `9:16` (default) or `16:9` (landscape 1280×720) | the picture's shape |
+| `--aspect W:H` | Screen aspect ratio of videos (`--movie`, `--quiz`, `--camera`, `--morph`, `--effect`, `--orbit`, `--song`, `--breathe`) (1:3 to 3:1). The picture is not enlarged and is centered; the margins are filled with a blurred picture. For `--parts`, `9:16` (default) or `16:9` (landscape 1280×720) | the picture's shape |
 | `--camera FILE.mp4` | A camera video that pans sideways according to layer depth and slowly zooms in (about 8 seconds; use with `--layers`) | none |
 | `--anim FILE.mp4` | A video of layer motion (blinking, nodding) (6 seconds; use with `--layers`; see "Splitting into layers and moving them" below) | none |
 | `--morph FILE.mp4 --to B` | A video in which the shapes move and change from the input picture to picture B (6 seconds; see "Morphing" below) | none |
+| `--orbit FILE.mp4 --orbit-to B` | A sculpture video. The camera circles a cloud of shapes that shows the input picture from the front and picture B from behind (see "Sculpture" below) | none |
+| `--song FILE.mp4 --song-music MUSIC` | A video drawn by a song. Shapes appear with the sound of the music, and the picture is complete when the song ends (see "A picture drawn by a song" below) | none |
+| `--breathe FILE.mp4` | A breathing still picture. Loops several drawings of the same picture that differ only in the random seed (see "A breathing still picture" below) | none |
 | `--preview-mode mouse\|scroll` | How the preview is driven (see "Splitting into layers and moving them" below) | `mouse` |
 | `--style NAME` | Style (see "Styles" below). Explicitly given options take precedence | none |
 | `--colors N` | Pick N colors (2–64) from the picture and choose shape colors from among them | none |
@@ -273,6 +276,55 @@ After drawing the input picture (A), it draws B at the same size and settings, p
 - Available only when there is one shape kind (the default ellipse, `--shape triangle`, etc.). Cannot be used with `--layers`, `--movie`, `--quiz`, or `-e`. `--aspect` can be used
 - Since B is drawn as well, it takes about twice as long. With `-q low`, two 512×512 pictures take about 8 seconds. Only A's SVG is written
 
+### Sculpture (`--orbit`)
+
+```sh
+kasane a.jpg out.svg --orbit out.mp4 --orbit-to b.jpg
+kasane a.jpg out.svg -q low --orbit out.mp4 --orbit-to b.jpg --orbit-way once   # end on the picture behind (a quick try)
+```
+
+Lines up the shapes of two pictures in depth, in the order they were stacked and back to back, and writes a video of the camera circling them (by default one turn takes about 14 seconds, and the end joins the start). From the front you see the input picture, from the side a cloud of fragments, and from behind the `--orbit-to` picture.
+
+- **Picture behind:** It is center-cropped to the input's aspect ratio and drawn with the same settings. The shape kind and count can be changed with `--orbit-to-shape` and `--orbit-to-n`
+- **SVG:** The input picture is written. The shapes are semi-transparent, so the picture behind is drawn first and its show-through is used as the ground for drawing the input picture; that way the picture behind is not visible from the front. That ground is included in the SVG. From behind, the show-through of the input picture is not cancelled
+- **Motion:** Length of the stops `--orbit-hold`, length of a half turn `--orbit-turn`, a full turn or ending behind `--orbit-way loop|once`, direction `--orbit-dir right|left`, angle of looking down `--orbit-pitch`, depth `--orbit-depth`, camera distance `--orbit-camera`. The other values are at the end of `kasane -h`
+- **Surroundings:** The color is `--orbit-back`. With `--aspect`, the margins are filled with this color instead of a blurred picture, and shapes that stick out of the edges of the picture are visible there
+- The default number of shapes is 15000 (`-n` or the style's number is used if present). Cannot be used with `--region`, `--holes`, or `--ground`. Transparency in the input is ignored
+- Since two pictures are drawn, it takes about twice as long: just under 1 minute by default (long side 800px), about 10 seconds with `-q low` (10 threads)
+
+### A picture drawn by a song (`--song`)
+
+```sh
+kasane in.jpg out.svg --song out.mp4 --song-music song.mp3
+kasane in.jpg out.svg --song out.mp4 --song-music song.mp3 --song-start 45 --song-len 30   # 30 seconds from 0:45
+```
+
+Writes a video with music in which shapes appear at the onsets of the sound and the picture is complete when the song ends. Large shapes appear with low sounds, medium shapes with middle sounds, and small shapes with high sounds; shapes already placed also swell a little with the sound.
+
+- **The last picture is the same as the SVG:** Shapes that appear later also go into their original place in the stacking order
+- **Matching shapes and sounds:** `--song-split` (Hz) sets the borders between low, middle, and high; `--song-share` (%) sets how far down in size order the shapes go to the low and middle sounds. A larger `--song-curve` makes more of them appear in the second half
+- **Look:** Size at the moment of appearing `--song-pop`, density `--song-pop-alpha`, swelling `--song-pulse` (0 for none). The other values are at the end of `kasane -h`
+- **Songs with little sound:** Shapes whose range has almost no onsets follow the sound of the whole song. For silence or a sound that just keeps ringing, shapes are spread evenly over time. You are told in both cases
+- **Length:** Up to 600 seconds can be used. After the song, the finished picture is shown in silence (`--song-tail`, 1 second by default)
+- The default number of shapes is 10000 (`-n` or the style's number is used if present). `--region`, `--holes`, `--ground`, and `--aspect` can also be used. An 18-second song takes about 10 seconds, and a 3-minute song about 25 seconds (10 threads)
+- Choose music you are allowed to use (see "Rights to check before publishing" below)
+
+### A breathing still picture (`--breathe`)
+
+```sh
+kasane in.jpg out.svg --breathe out.mp4
+kasane in.jpg out.svg --breathe out.mp4 --breathe-keep 0 --breathe-rate 10   # everything trembles, faster
+```
+
+Draws the same picture several times (8 by default), changing only the random seed, and writes a looping video of them (about 6 seconds; the end joins the start). Like hand-drawn animation, a still picture trembles slightly.
+
+- **How it trembles:** The large shapes placed first are the same in every drawing, and only the details tremble (`--breathe-keep`, the share kept the same, 0.25 by default; 0 makes everything tremble). `--breathe-count` sets the number of drawings, `--breathe-rate` how many are shown per second, and `--breathe-len` the length
+- The default number of shapes is 2500 (`-n` or the style's number is used if present). The more shapes, the closer to the source picture and the smaller the trembling
+- `--region`, `--holes`, `--ground`, and `--aspect` can also be used. The SVG is the first drawing, the same as one drawn with the same `-n` without `--breathe`
+- It draws as many pictures as the count, so it takes about 30 seconds by default (10 threads)
+
+Only one of sculpture, song, and breathing can be used at a time. They also cannot be used with the other video outputs (`--movie`, `--quiz`, `--parts`, `--effect`, `--video`, and so on), `--layers`, `-e`, `--shape digit`, `--no-paper`, or the style with edge lines (`stainedglass`).
+
 ### Drawing a video with shapes (`--video`)
 
 ```sh
@@ -354,7 +406,7 @@ The full description and option list are in [docs/effects.en.md](docs/effects.en
 
 - **Draw only the subject (make the background transparent):** If you pass the subject's area (a polygon or a black-and-white image) to `--region`, nothing is drawn outside the area and it becomes transparent. You can make the black-and-white image of the area with `scripts/cutout.py` (for a plain, nearly single-color background, the tool alone is enough; for a background such as sky and a cityscape, combine it with a polygon that roughly encloses the subject. Usage is in the comment at the top of the tool)
 - **Make the ground transparent:** Adding `--no-paper` to `sketch`, `pencil`, `blueprint`, or `chalk` makes the paper color (white, blue, dark green) transparent and leaves only the lines (an SVG `<mask>`. Browsers and sips can render it)
-- **Images with transparent areas** (PNG logos, icons, cut-out photos): only the opaque areas (α ≥ 128) are drawn, and the transparent areas stay transparent in the SVG. When shrinking, only the opaque pixels are averaged, so the outlines do not turn black. Semi-transparent areas (shadows, etc.) are treated as opaque where they are more than half opaque. In videos, transparent areas are shown as white. `--morph` ignores transparency. `scripts/quality.sh` compares only the opaque areas of the input
+- **Images with transparent areas** (PNG logos, icons, cut-out photos): only the opaque areas (α ≥ 128) are drawn, and the transparent areas stay transparent in the SVG. When shrinking, only the opaque pixels are averaged, so the outlines do not turn black. Semi-transparent areas (shadows, etc.) are treated as opaque where they are more than half opaque. In videos, transparent areas are shown as white. `--morph` and `--orbit` ignore transparency. `scripts/quality.sh` compares only the opaque areas of the input
 - **Early stopping:** When the difference in the evaluation drops to 0.4 or less on average (RMSE) and 8 levels or less at every pixel, drawing stops before the `-n` count is reached ("…stopped at shape N" is printed). Beyond this point, it would only match details finer than the difference between how browsers or sips render, so the rendered quality does not improve while the time and the SVG size grow. This is effective for text, line drawings, diagrams, logos, and flat-color images (for example, line drawing 3.0MB → 1.05MB and diagram 1.6MB → 0.71MB, with quality actually slightly higher; a 12×9 image goes from 3835 shapes and 400KB to about 670 shapes and 13KB). Photos do not get this low, so they are drawn to the end
 - **Text, line drawings, diagrams:** Even with `-q low`, 18px text and 1px lines are indistinguishable from the original. The fraction of a pixel covered by a shape is counted with 6 lines per pixel, so near-horizontal edges also come out even (rendered with sips, about 53dB for text and 55dB for line drawings). It stops partway even with the defaults, so you can use it as is. Illustrations (images with outlines and flat colors, such as anime style) do not stop early, but the rendered quality levels off at about 10,000 shapes, so `-q low` is enough
 
@@ -517,9 +569,9 @@ kasane's license does not restrict publishing what you make. But the materials y
 
 | Material | What remains in the output | What to check |
 |---|---|---|
-| Source image (the input image or video, and images for `--to`, `--ground`, `--effect-under`, `--morph`, and so on) | The picture redrawn with shapes (it resembles the source, so the source is recognizable) | Whether you took or drew it yourself. If it is someone else's photo, illustration, character, or logo, the permitted scope (modification, publication, commercial use). If people appear in it, their consent (portrait rights) |
+| Source image (the input image or video, and images for `--to`, `--ground`, `--effect-under`, `--morph`, `--orbit-to`, and so on) | The picture redrawn with shapes (it resembles the source, so the source is recognizable) | Whether you took or drew it yourself. If it is someone else's photo, illustration, character, or logo, the permitted scope (modification, publication, commercial use). If people appear in it, their consent (portrait rights) |
 | Fonts (character shapes `--shape digit`, digit grids, titles and texts, finale text) | Glyph outlines in character-shape SVGs, rendered text in videos | Whether the font's terms allow publishing or selling pictures and videos containing its glyph shapes (fonts included with macOS also follow their terms of use; choose the font with `--digit-font`) |
-| Music and sound effects (`--parts-music`, `--parts-se`, `--parts-jingle`, audio of video layers) | The audio of the video | The permitted scope (publication, commercial use, treatment on video sites). Sounds that kasane makes with `synth` may be used freely |
+| Music and sound effects (`--parts-music`, `--parts-se`, `--parts-jingle`, `--song-music`, audio of video layers) | The audio of the video | The permitted scope (publication, commercial use, treatment on video sites). Sounds that kasane makes with `synth` may be used freely |
 | Text for the src (`--digit-order-text`, `--digit-order-file`, `--digit-message`, lyrics) | The order of characters, and text embedded in the SVG (it can be read back) | If it is lyrics or someone else's writing, the permitted scope |
 | Image parts (`--digit-order-unit image`, `@` lines) | Silhouettes of the shapes | If they are icons or logos, the permitted scope |
 
