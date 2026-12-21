@@ -21,6 +21,8 @@ pub(super) fn inputs(o: &Opt, layers: &[Layer]) -> Vec<iocheck::File> {
     one(&mut v, "--effect-region", &o.effect_region);
     one(&mut v, "--layers", &o.layers);
     one(&mut v, "--parts-music", &o.music);
+    one(&mut v, "--rig", &o.rig);
+    v.extend(o.rig_motion.iter().map(|f| File::new("--rig-motion", f)));
     for u in &o.effect_under {
         v.push(File::new("--effect-under", u));
     }
@@ -73,6 +75,7 @@ pub(super) fn outputs(o: &Opt, layers: &[Layer]) -> Vec<iocheck::File> {
             v.push(File::new(k, p));
         }
     }
+    v.extend(o.rig_out.iter().map(|f| File::new("--rig-out", f)));
     if o.digit_set.is_given("text") {
         v.push(File::new("--digit-text", o.digit_set.str("text")));
     }
@@ -587,6 +590,7 @@ pub(super) fn check_basics(o: &Opt) -> Result<(), String> {
             return Err("--anim は --layers と一緒に使います".into());
         }
     }
+    check_rig(o)?;
     if o.morph.is_some() != o.to.is_some() {
         return Err("--morph と --to（変わった先の絵）は一緒に使います".into());
     }
@@ -604,10 +608,35 @@ pub(super) fn check_basics(o: &Opt) -> Result<(), String> {
     Ok(())
 }
 
+/// 検査: 骨組みの動画（GDR-ANIM-049）。骨と動きのファイルの中身は描く流れの頭（`run.rs` の `load_rig`）で確かめる
+fn check_rig(o: &Opt) -> Result<(), String> {
+    if o.rig.is_none() {
+        let k = if !o.rig_out.is_empty() { Some("--rig-out".to_string()) } else if !o.rig_motion.is_empty() { Some("--rig-motion".into()) } else { o.rig_set.given() };
+        return k.map_or(Ok(()), |k| Err(format!("{k} は --rig（骨のファイル）と一緒に使います")));
+    }
+    if o.layers.is_none() {
+        return Err("--rig は --layers と一緒に使います".into());
+    }
+    if o.rig_out.is_empty() {
+        return Err("--rig は --rig-out（動画の書き先）と一緒に使います".into());
+    }
+    if let Some(c) = o.rig_out.iter().find(|c| !c.to_ascii_lowercase().ends_with(".mp4")) {
+        return Err(format!("--rig-out は .mp4 のファイルです: {c}"));
+    }
+    if o.rig_out.len() != o.rig_motion.len() {
+        return Err(format!("--rig-motion と --rig-out は同じ数だけ書きます（書いた順の組。今は {} と {}）", o.rig_motion.len(), o.rig_out.len()));
+    }
+    let fps = o.rig_set.num("fps");
+    if fps.fract() != 0.0 {
+        return Err(format!("--rig-fps は整数です: {fps}"));
+    }
+    Ok(())
+}
+
 /// 検査: 画面の比（動画と一緒に・部品箱は 9:16 か 16:9。GDR-ANIM-010）
 pub(super) fn check_aspect(o: &Opt) -> Result<(), String> {
-    if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() && o.anim.is_none() && o.morph.is_none() && o.parts.is_none() && o.effect.is_none() {
-        return Err("--aspect は動画（--movie・--quiz・--camera・--anim・--morph・--parts・--effect）と一緒に使います".into());
+    if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() && o.anim.is_none() && o.morph.is_none() && o.parts.is_none() && o.effect.is_none() && o.rig_out.is_empty() {
+        return Err("--aspect は動画（--movie・--quiz・--camera・--anim・--rig-out・--morph・--parts・--effect）と一緒に使います".into());
     }
     // 部品箱の動画は縦長（9:16）と横長（16:9）だけ（GDR-ANIM-010）。ほかの動画と一緒のときは、16:9 なら横長、ほかの比は部品箱では効かない
     if o.parts.is_some()

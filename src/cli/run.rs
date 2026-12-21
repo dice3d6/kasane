@@ -42,6 +42,8 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
             palette: o.palette.clone(),
             mv: Default::default(),
             angle: 6.0,
+            bone: None,
+            no: 0,
             line: String::new(),
         }],
         Some(f) => {
@@ -54,6 +56,7 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
             ls
         }
     };
+    let rigged = load_rig(o, &ls)?;
     // 読むファイル・書き出すファイルを描く前に確かめる（GDR-CLI-007）
     let named: Vec<Layer> = ls.iter().filter(|l| o.layers.is_some() && !l.name.is_empty()).cloned().collect();
     let mut ins = inputs(o, &named);
@@ -126,7 +129,10 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
             return Err(format!("--effect-at は絵の中（0〜{}, 0〜{}）です: {x},{y}", src.w, src.h));
         }
     }
-    if o.movie.is_some() || o.quiz.is_some() || o.camera.is_some() || o.anim.is_some() || o.morph.is_some() || o.effect.is_some() {
+    if let Some(r) = &rigged {
+        r.notices(src.w, src.h, o.rig_set.num("fps")).iter().for_each(|n| say!("{n}"));
+    }
+    if o.movie.is_some() || o.quiz.is_some() || o.camera.is_some() || o.anim.is_some() || !o.rig_out.is_empty() || o.morph.is_some() || o.effect.is_some() {
         movie::check_tool()?;
     }
     let long = (src.w.max(src.h) as f64).min(if o.video_out.is_some() { grain::DEFAULT_SIZE } else { 800.0 });
@@ -299,6 +305,9 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
         anim::write(&imgs, &moves, work.w, work.h, &scr, &frame_cfg(o), movie::open(mp4)).map_err(|e| format!("動き: {e}"))?;
         say!("→ {mp4}（動きの動画）");
     }
+    if let Some(r) = &rigged {
+        write_rig(o, r, &drawn, &work)?;
+    }
     if let Some(p) = &o.preview && o.scroll {
         let srcs: Vec<(f64, String)> = drawn.iter().map(|(_, d)| (d.depth, rel_path(p, &layer_name(&o.output, &d.name)))).collect();
         write_file(p, &layers::preview_scroll(&srcs, work.ow, work.oh))?;
@@ -306,6 +315,72 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
     } else if let Some(p) = &o.preview {
         write_file(p, &layers::preview(&parts, work.ow, work.oh))?;
         say!("→ {p}（ブラウザで開き、マウスを動かす）");
+    }
+    Ok(())
+}
+
+/// 骨組みで動かす動画の材料（GDR-ANIM-049）: 骨・動き（書いた順。`--rig-out` と組）・層ごとの骨の番号
+struct Rigged {
+    rig: rig::Rig,
+    motions: Vec<(String, rig::Motion)>,
+    bones: Vec<Option<usize>>,
+}
+
+/// 骨と動きのファイルを読み、層の `bone=` と結び付ける（描く前に全部確かめる）
+fn load_rig(o: &Opt, ls: &[Layer]) -> Result<Option<Rigged>, String> {
+    let Some(f) = &o.rig else { return Ok(None) };
+    let read = |f: &str| std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"));
+    let r = rig::parse_rig(&read(f)?).map_err(|e| format!("{f}: {e}"))?;
+    let motions = o.rig_motion.iter().map(|m| Ok((m.clone(), rig::parse_motion(&read(m)?, &r).map_err(|e| format!("{m}: {e}"))?))).collect::<Result<_, String>>()?;
+    let at = |l: &Layer, e: String| format!("{}: {}行目: 層 {}: {e}", o.layers.as_deref().unwrap_or_default(), l.no, l.name);
+    let mut bones = Vec::new();
+    for l in ls {
+        let Some(b) = &l.bone else {
+            bones.push(None);
+            continue;
+        };
+        let i = r.find(b).ok_or_else(|| at(l, format!("知らない骨です: {b}（{f} の骨: {}）", r.names())))?;
+        if r.bones[i].is_line() {
+            return Err(at(l, format!("{b} は線の骨です。線の骨に付けた層はまだ動かせません（点が 1 つの骨を使う）")));
+        }
+        bones.push(Some(i));
+    }
+    Ok(Some(Rigged { rig: r, motions, bones }))
+}
+
+impl Rigged {
+    /// 止めないが知らせること: 動く層が無い・絵の外の点・繰り返しのつなぎ目
+    fn notices(&self, w: usize, h: usize, fps: f64) -> Vec<String> {
+        let mut v = Vec::new();
+        if self.bones.iter().all(|b| b.is_none()) {
+            v.push("どの層にも bone がないので、動きません（層の設定に bone=骨の名前 を書く）".to_string());
+        }
+        for b in &self.rig.bones {
+            if let Some(p) = b.pts.iter().find(|p| !(0.0..=w as f64).contains(&p.0) || !(0.0..=h as f64).contains(&p.1)) {
+                v.push(format!("骨 {} の点 {} {} は絵（{w}×{h}）の外です", b.name, p.0, p.1));
+            }
+        }
+        for (f, m) in &self.motions {
+            v.extend(m.seams(&self.rig, fps).into_iter().map(|s| format!("{f}: 繰り返しのつなぎ目が飛びます: {s}（繰り返さないなら loop=off）")));
+        }
+        v
+    }
+}
+
+/// 骨組みで動かす動画を書く（描くのは 1 回で、動きのファイルの数だけ書く）
+fn write_rig(o: &Opt, r: &Rigged, drawn: &[(Layer, Drawn)], work: &Work) -> Result<(), String> {
+    let scr = movie::Screen::new(work.w, work.h, o.aspect);
+    let parts: Vec<rig::Part> = drawn
+        .iter()
+        .zip(&r.bones)
+        .map(|((l, d), &bone)| {
+            let (c, m) = d.canvas.as_ref().unwrap();
+            rig::Part { img: camera::prepare(d.goal.as_ref().unwrap_or(c), m, work.w, work.h, l.depth), bone }
+        })
+        .collect();
+    for ((f, m), mp4) in r.motions.iter().zip(&o.rig_out) {
+        rig::write(&parts, &r.rig, m, work.k, &o.rig_set, &scr, &frame_cfg(o), movie::open_at(mp4, o.rig_set.num("fps") as u32)).map_err(|e| format!("骨組みの動画: {e}"))?;
+        say!("→ {mp4}（骨組みの動画。{f}）");
     }
     Ok(())
 }
@@ -439,7 +514,7 @@ pub(super) fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Ins
         d_ground = Some((ground::base64(&ground::bmp(&bytes, w, h)), meta));
     }
     let plan = Plan { shapes: ly.n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
-    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, ground: None, clip, shapes: String::new(), count: 0, by_kind: [0; 4], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette, canvas: None, placed: Vec::new() };
+    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, ground: None, clip, shapes: String::new(), count: 0, by_kind: [0; 4], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette, canvas: None, goal: None, placed: Vec::new() };
     d.ground = d_ground;
     let every = o.every.unwrap_or(ly.n).max(1);
     // 動画の画面（GDR-IO-006）
@@ -556,8 +631,11 @@ pub(super) fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Ins
     if o.morph.is_some() {
         d.placed = placed.clone();
     }
-    if o.camera.is_some() || o.anim.is_some() {
+    if o.camera.is_some() || o.anim.is_some() || o.rig.is_some() {
         d.canvas = Some((cur.clone(), t.mask.clone()));
+    }
+    if o.rig.is_some() && o.rig_set.str("source") == "pixels" {
+        d.goal = Some(t.px.clone());
     }
     if let Some(m) = mv {
         let res = m.finish().map_err(|e| format!("動画: {e}"));

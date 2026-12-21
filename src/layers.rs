@@ -28,12 +28,15 @@ pub struct Layer {
     /// 動き（GDR-ANIM-001）と、うなずきの角度（度。符号で向き。正は時計回り）
     pub mv: crate::anim::Move,
     pub angle: f64,
+    /// 付ける骨の名前（骨のファイル `--rig`。GDR-ANIM-049）と、設定ファイルの行の番号（骨の誤りの文に使う）
+    pub bone: Option<String>,
+    pub no: usize,
     /// 設定の行（`<metadata>` に書く）
     pub line: String,
 }
 
 /// 層の名前の規則: 英字で始まる英数字・`_`・`-`
-fn valid_name(s: &str) -> bool {
+pub fn valid_name(s: &str) -> bool {
     let mut c = s.chars();
     c.next().is_some_and(|f| f.is_ascii_alphabetic()) && c.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
 }
@@ -55,8 +58,9 @@ pub fn parse(text: &str, base: &std::path::Path, default_n: usize, default_grow:
         if out.iter().any(|o| o.name == name) {
             return Err(at(format!("層の名前が重なっています: {name}")));
         }
-        let mut ly = Layer { name, n: default_n, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: default_grow, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: l.to_string() };
+        let mut ly = Layer { name, n: default_n, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: default_grow, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, bone: None, no: i + 1, line: l.to_string() };
         let path = |v: &str| base.join(v).to_string_lossy().into_owned();
+        let mut moved = false;
         for kv in it {
             let (k, v) = kv.split_once('=').ok_or_else(|| at(format!("キー=値 の形ではありません: {kv}")))?;
             let bad = || at(format!("値が読めません: {kv}"));
@@ -72,10 +76,18 @@ pub fn parse(text: &str, base: &std::path::Path, default_n: usize, default_grow:
                 "colors" => ly.colors = Some(v.parse().ok().filter(|n| (2..=64).contains(n)).ok_or_else(bad)?),
                 "palette" => ly.palette = Some(crate::palette::parse(v).map_err(at)?),
                 "depth" => ly.depth = v.parse().ok().filter(|d: &f64| (0.0..=1.0).contains(d)).ok_or_else(bad)?,
-                "move" => ly.mv = crate::anim::Move::parse(v).ok_or_else(bad)?,
+                "move" => {
+                    ly.mv = crate::anim::Move::parse(v).ok_or_else(bad)?;
+                    moved = true;
+                }
+                "bone" if v.is_empty() => return Err(bad()),
+                "bone" => ly.bone = Some(v.to_string()),
                 "angle" => ly.angle = v.parse().ok().filter(|a: &f64| *a != 0.0 && a.abs() <= 30.0).ok_or_else(bad)?,
-                _ => return Err(at(format!("知らないキーです: {k}（n・region・holes・input・fill・grow・depth・shape・colors・palette・move・angle）"))),
+                _ => return Err(at(format!("知らないキーです: {k}（n・region・holes・input・fill・grow・depth・shape・colors・palette・move・angle・bone）"))),
             }
+        }
+        if moved && ly.bone.is_some() {
+            return Err(at("move と bone は同じ層に書けません（move は --anim、bone は --rig-out の動き）".into()));
         }
         out.push(ly);
     }
@@ -169,6 +181,8 @@ mod tests {
         assert_eq!(ls[0].holes.as_deref(), Some("dir/fig.txt"));
         assert_eq!((ls[0].input.as_deref(), ls[1].input.as_deref()), (Some("dir/bg.png"), None));
         assert_eq!((ls[1].n, ls[1].fill, ls[1].grow), (45000, Fill::Horizontal, 3.0));
+        assert_eq!((ls[0].no, ls[1].no, &ls[1].bone), (2, 4, &None));
+        assert_eq!(parse("a bone=head", std::path::Path::new("."), 1, 0.0).unwrap()[0].bone.as_deref(), Some("head"));
         assert_eq!(ls[1].line, "head region=h.txt depth=1");
         assert_eq!(ls[0].kinds.label(), "ellipse,triangle,rect");
         assert_eq!(ls[1].kinds, Kinds::default());
@@ -187,6 +201,8 @@ mod tests {
             ("bg n=0", "値が読めません"),
             ("bg fill=x", "値が読めません"),
             ("bg input=", "値が読めません"),
+            ("bg bone=", "値が読めません"),
+            ("bg bone=a move=nod", "同じ層に書けません"),
             ("bg shape=circle", "図形の種類"),
             ("# だけ", "1 つもありません"),
         ] {

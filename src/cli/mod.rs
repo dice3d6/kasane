@@ -3,7 +3,7 @@
 //! `video`（動画の出口）・`svg`（SVG と metadata）・`tests`。共有する型（`Opt`・`Work`・`Drawn`・`Common` など）はここに置き、子のファイルは `use super::*` で読む
 
 use crate::effect::Fx as _;
-use crate::{anim, audio, bmp, camera, dgrid, digit, effect, finale, fit, glyph, order, grain, ground, hype, iocheck, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, raster, rng, scenario, silhouette, synth, textblock, textsrc};
+use crate::{anim, audio, bmp, camera, dgrid, digit, effect, finale, fit, glyph, order, grain, ground, hype, iocheck, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, raster, rig, rng, scenario, silhouette, synth, textblock, textsrc};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -63,6 +63,10 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --camera FILE  層の奥行きで横に流れ、ゆっくり寄るカメラの動画（8 秒ほど。--layers と一緒に使う）
       --no-paper     地を透明にして線だけ残す（sketch・pencil・blueprint・chalk の作風）
       --anim FILE    層の動き（層の設定の move=blink・nod）の動画（6 秒。--layers と一緒に使う）
+      --rig FILE --rig-motion FILE --rig-out FILE  骨組みで層を動かす動画（--layers と一緒に使う。GDR-ANIM-049）。
+                    骨のファイルは 1 行に 1 本「名前 親 x y」（元の絵の座標。根元の骨の親は -）。層の設定の bone=名前 の層が骨に付いて動く。
+                    動きのファイルは「key 骨[.x|y|sx|sy] 時刻:数 …」「wave 骨[.x|y|sx|sy] amp= sec=」（値の名前なしは角度）。
+                    --rig-motion と --rig-out は組で何回でも書ける（描くのは 1 回）。値は --rig-*。使い方の終わり
       --morph FILE --to B  入力の絵から B の絵へ、図形が動いて変わる動画（6 秒。B も同じ設定で描く）
       --parts FILE   部品箱から図形を運んで絵を完成させる動画（720×1280・75 秒ほど。図形 6000 枚まで。3000 枚を超えると超極小の箱が加わる）
       --parts-texts 文言,…|quiz  部品箱の動画の文言（箱 1〜5・しめの間・完成形の 7 つ。quiz で基本の組とクイズの演出）
@@ -133,7 +137,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
 入力は BMP。ほかの形式（JPEG・PNG・HEIC など）は macOS・iOS の ImageIO で読む（向きを直し、色は sRGB に）。
 多角形のファイルは 1 行に 1 つ、元の絵の座標で x y x y …
 絵の範囲・穴は元の絵と同じ大きさで、明るい所（明るさが半分以上）が内側。
-層の設定は 1 行に 1 層「名前 キー=値 …」（キー: n region holes input fill grow depth shape colors palette。input はその層だけの目標の絵）。上の行が奥。";
+層の設定は 1 行に 1 層「名前 キー=値 …」（キー: n region holes input fill grow depth shape colors palette bone。input はその層だけの目標の絵）。上の行が奥。";
 
 #[derive(Debug)]
 struct Opt {
@@ -164,6 +168,11 @@ struct Opt {
     /// 層のカメラの動画（GDR-IO-007）
     camera: Option<String>,
     anim: Option<String>,
+    /// 骨組みで層を動かす動画（GDR-ANIM-049）: 骨のファイル・動きのファイルと書き先（書いた順の組）・`--rig-*` の値
+    rig: Option<String>,
+    rig_motion: Vec<String>,
+    rig_out: Vec<String>,
+    rig_set: opts::Set,
     /// 地を透明にする（GDR-IO-010）: 指定と、決まった地の色・線の色
     no_paper: bool,
     /// クイズを線画から始める（GDR-ANIM-003）
@@ -361,9 +370,10 @@ fn usage() -> String {
     let grain = grain::defaults().usage();
     let digit = digit::defaults().usage();
     let stream = parts::stream::defaults().usage();
+    let rigs = rig::defaults().usage();
     format!(
         "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}\n部品箱の動画の合図の表（{{名前}}.cues.txt。時刻・種類 land big box charge reveal finale・強さ。GDR-ANIM-029）:\n      --parts-cues ファイル  書き先（既定は動画の名前.cues.txt）\n      --no-parts-cues  書かない\n{cu}\n部品箱の動画の効果音（合図の表の行の時刻に鳴らす。GDR-IO-018）:\n      --parts-se 種類=ファイル[@倍率]+ファイル…,…  種類は land big box charge reveal finale。+ で並べると選び方で替わる。big を書かなければ land の音。
-                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画の完成形（写真）に重ねる文字（何段でも。段は順に出る。段ごとの値はカンマで。GDR-ANIM-030）:\n      --parts-finale-text 文字  1 段（何回でも書ける。| でも段を分ける）\n      --parts-finale-cta  既定の文言 2 段（「詳細は説明欄に ↓」・「チャンネル登録・高評価もよろしくね」）\n{fi}部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}\n野火（--effect-type wildfire・wildfire-away と一緒に。秒の値で長さが足りなければ誤り。GDR-ANIM-031）:\n{fire}\n色の動きの組のキー（--effect-motion 色,…:キー=値:…。その型で使わないキーは誤り。GDR-ANIM-047）:\n{motion}\n黒い穴（--effect-type blackhole-away・blackhole-build と一緒に。穴の中心は --effect-at・既定は絵の真ん中。秒の値で長さが足りなければ誤り。GDR-ANIM-041）:\n{hole}\n野火の動画の層（入力・--effect-under に動画 .mp4・.mov・.m4v を書いたとき。層 0 が入力・層 k が k 番目の --effect-under。層ごとの値はカンマで。GDR-ANIM-036）:\n{video}\n動画を図形で描き、図形の粒度を時刻で変える（--video と一緒に。各コマはその時刻の粒度で描き上げた絵。図形はコマをまたいで引き継ぐ。GDR-ANIM-037・GDR-FIT-017）:\n{grain}\n数字の図形（--shape digit と一緒に。GDR-FIT-016）:\n{digit}\n部品箱の動画の部品の出し方（--parts と一緒に）:\n      --parts-ui box|stream  box は箱 UI（既定。箱から部品を運ぶ）・stream はストリーム UI（箱を使わず、右から流れる列の部品が左の端から絵へはまる。数字の図形なら数字の列が数字の図形に変わる）\nストリーム UI の値（--parts-ui stream と一緒に）:\n{stream}",
+                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画の完成形（写真）に重ねる文字（何段でも。段は順に出る。段ごとの値はカンマで。GDR-ANIM-030）:\n      --parts-finale-text 文字  1 段（何回でも書ける。| でも段を分ける）\n      --parts-finale-cta  既定の文言 2 段（「詳細は説明欄に ↓」・「チャンネル登録・高評価もよろしくね」）\n{fi}部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}\n野火（--effect-type wildfire・wildfire-away と一緒に。秒の値で長さが足りなければ誤り。GDR-ANIM-031）:\n{fire}\n色の動きの組のキー（--effect-motion 色,…:キー=値:…。その型で使わないキーは誤り。GDR-ANIM-047）:\n{motion}\n黒い穴（--effect-type blackhole-away・blackhole-build と一緒に。穴の中心は --effect-at・既定は絵の真ん中。秒の値で長さが足りなければ誤り。GDR-ANIM-041）:\n{hole}\n野火の動画の層（入力・--effect-under に動画 .mp4・.mov・.m4v を書いたとき。層 0 が入力・層 k が k 番目の --effect-under。層ごとの値はカンマで。GDR-ANIM-036）:\n{video}\n動画を図形で描き、図形の粒度を時刻で変える（--video と一緒に。各コマはその時刻の粒度で描き上げた絵。図形はコマをまたいで引き継ぐ。GDR-ANIM-037・GDR-FIT-017）:\n{grain}\n数字の図形（--shape digit と一緒に。GDR-FIT-016）:\n{digit}\n部品箱の動画の部品の出し方（--parts と一緒に）:\n      --parts-ui box|stream  box は箱 UI（既定。箱から部品を運ぶ）・stream はストリーム UI（箱を使わず、右から流れる列の部品が左の端から絵へはまる。数字の図形なら数字の列が数字の図形に変わる）\nストリーム UI の値（--parts-ui stream と一緒に）:\n{stream}\n骨組みで動かす動画（--rig-out と一緒に。GDR-ANIM-049）:\n{rigs}",
         hype::defaults().usage()
     )
 }
@@ -502,6 +512,8 @@ struct Drawn {
     palette: String,
     /// 描き終えた絵と範囲（--camera のとき。GDR-IO-007）
     canvas: Option<(Vec<f64>, Vec<bool>)>,
+    /// 層の目標の絵（穴を埋めた後。--rig-source pixels のとき。GDR-ANIM-049）
+    goal: Option<Vec<f64>>,
     /// 置いた順の図形（--morph のとき。GDR-ANIM-002）
     placed: Vec<Shape>,
 }

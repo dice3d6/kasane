@@ -138,7 +138,7 @@ pub fn compose_xf(layers: &[LayerImg], w: usize, h: usize, shifts: &[f64], scale
 }
 
 /// 重みを掛けた色と重みを双一次で読む（端は切り詰め）
-fn read4(ly: &LayerImg, w: usize, h: usize, u: f64, v: f64) -> ([f64; 3], f64) {
+pub fn read4(ly: &LayerImg, w: usize, h: usize, u: f64, v: f64) -> ([f64; 3], f64) {
     let u = u.clamp(0.0, (w - 1) as f64);
     let v = v.clamp(0.0, (h - 1) as f64);
     let (x0, y0) = (u.floor() as usize, v.floor() as usize);

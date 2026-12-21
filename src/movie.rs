@@ -24,6 +24,9 @@ pub trait Sink {
     fn finish(self) -> std::io::Result<Self::Out>;
 }
 
+/// 1 秒のコマの数（骨組みの動画だけは `open_at` で替えられる）
+const FPS: u32 = 30;
+
 /// 動画のコマを描く働き手の数の指定（GDR-PERF-003）: スレッドの数（`--frame-threads`。既定は `-j`）と、作業用の領域の上限（`--frame-memory`。バイト）
 #[derive(Clone, Copy, Debug)]
 pub struct FrameCfg {
@@ -100,7 +103,12 @@ fn err(e: String) -> std::io::Error {
 
 /// 出力 mp4 への出口を開く関数
 pub fn open(mp4: &str) -> impl Open<Video> + '_ {
-    open_as(mp4, false, None)
+    open_as(mp4, false, None, FPS)
+}
+
+/// 出力 mp4 への出口を、コマの速さ（1 秒のコマの数）を決めて開く関数（骨組みの動画。GDR-ANIM-049）
+pub fn open_at(mp4: &str, fps: u32) -> impl Open<Video> + '_ {
+    open_as(mp4, false, None, fps)
 }
 
 /// 動画に入れる音（GDR-IO-017）: 全部の音の列・形式・渡した標本の数
@@ -116,22 +124,24 @@ pub type AudioFn<'a> = Box<dyn FnOnce(usize) -> Result<(crate::audio::Fmt, usize
 /// 音付きの出力 mp4 への出口を開く関数（audio が None なら open と同じ。GDR-IO-017）。
 /// `KASANE_RAW_MOV=1` の圧縮しない `.mov` には音を入れず、1 行知らせる
 pub fn open_with_audio<'a>(mp4: &'a str, audio: Option<AudioFn<'a>>) -> impl Open<Video> + 'a {
-    open_as(mp4, false, audio)
+    open_as(mp4, false, audio, FPS)
 }
 
 /// 透明付きの出力 mov への出口を開く関数（コマは RGBA・straight。ProRes 4444。GDR-IO-016）。`KASANE_RAW_MOV=1` なら 32 bit の圧縮しない `.mov`
 pub fn open_alpha(mov: &str) -> impl Open<Video> + '_ {
-    open_as(mov, true, None)
+    open_as(mov, true, None, FPS)
 }
 
-fn open_as<'a>(path: &'a str, alpha: bool, audio: Option<AudioFn<'a>>) -> impl Open<Video> + 'a {
+fn open_as<'a>(path: &'a str, alpha: bool, audio: Option<AudioFn<'a>>, fps: u32) -> impl Open<Video> + 'a {
     move |w, h, total| {
         if std::env::var_os("KASANE_RAW_MOV").is_some() {
             if audio.is_some() {
                 eprintln!("KASANE_RAW_MOV=1 の圧縮しない .mov には音を入れません（GDR-IO-017）");
             }
             let f = std::fs::File::create(format!("{path}.raw.mov"))?;
-            return Ok(Video::Raw(MovWriter::with_alpha(std::io::BufWriter::new(f), w, h, total, alpha)?));
+            let mut m = MovWriter::with_alpha(std::io::BufWriter::new(f), w, h, total, alpha)?;
+            m.fps = fps;
+            return Ok(Video::Raw(m));
         }
         let ext = if alpha { "mov" } else { "mp4" };
         let tmp = TempFile(std::path::PathBuf::from(format!("{path}.kasane-{}.tmp.{ext}", std::process::id())));
@@ -142,7 +152,7 @@ fn open_as<'a>(path: &'a str, alpha: bool, audio: Option<AudioFn<'a>>) -> impl O
             }
             None => None,
         };
-        let enc = crate::platform::Mp4::open(&tmp.0.to_string_lossy(), w, h, 30, bitrate(w, h), alpha, pcm.as_ref().map(|(p, br)| (p.fmt.rate, p.fmt.ch, *br))).map_err(err)?;
+        let enc = crate::platform::Mp4::open(&tmp.0.to_string_lossy(), w, h, fps as i32, bitrate(w, h) * fps as usize / FPS as usize, alpha, pcm.as_ref().map(|(p, br)| (p.fmt.rate, p.fmt.ch, *br))).map_err(err)?;
         Ok(Video::Mp4 { enc, tmp, dest: path.to_string(), audio: pcm.map(|p| p.0) })
     }
 }
@@ -193,6 +203,8 @@ pub struct MovWriter<W: Write> {
     h: usize,
     /// 1 画素のバイト数（3 か 4）
     ch: usize,
+    /// 1 秒のコマの数
+    fps: u32,
     total: usize,
     written: usize,
     /// 画素のデータの始まり（ftyp と mdat の頭の後。mdat の大きさが 32 bit を超えるときは 64 bit の頭で 16 バイト）
@@ -232,7 +244,7 @@ impl<W: Write> MovWriter<W> {
             out.write_all(b"mdat")?;
         }
         let start = 20 + if big { 16 } else { 8 };
-        Ok(MovWriter { out, w, h, ch, total, written: 0, start })
+        Ok(MovWriter { out, w, h, ch, fps: FPS, total, written: 0, start })
     }
 
     /// コマを 1 つ書く（上の行から、RGB の順。透明なら RGBA）
@@ -259,7 +271,7 @@ impl<W: Write> MovWriter<W> {
         let mut mvhd = vec![0u8; 4];
         mvhd.extend(be(0));
         mvhd.extend(be(0));
-        mvhd.extend(be(30)); // 1 秒 = 30
+        mvhd.extend(be(self.fps)); // 1 秒 = コマの数
         mvhd.extend(be(n));
         mvhd.extend(be(0x0001_0000)); // 速さ 1.0
         mvhd.extend(be16(0x0100)); // 音量 1.0
@@ -281,7 +293,7 @@ impl<W: Write> MovWriter<W> {
         let mut mdhd = vec![0u8; 4];
         mdhd.extend(be(0));
         mdhd.extend(be(0));
-        mdhd.extend(be(30));
+        mdhd.extend(be(self.fps));
         mdhd.extend(be(n));
         mdhd.extend([0u8; 4]);
         let hdlr = |kind: &[u8; 4], sub: &[u8; 4]| {
