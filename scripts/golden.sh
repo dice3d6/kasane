@@ -122,6 +122,12 @@ case_ other_quiz "$img" a.svg -n 100 -s 200 --quiz q.mp4
 case_ other_poster "$img" a.svg --style poster -n 200 -s 200
 case_ other_video "$mov" a.svg --video v.mp4 -n 200 -s 160 --video-len 1 --video-size 240
 case_ other_layers "$img" a.svg --layers "$lay" --preview p.html -s 200
+# 層だけの目標の絵（GDR-LAYER-006）: 左右を返した絵を bg だけに渡す
+/usr/bin/sips -f horizontal -s format png "$img" --out "$work/flip.png" > /dev/null
+lay3=$work/layers3.txt
+printf 'bg n=150 input=flip.png\nfg n=80 shape=rect region=fg.txt\n' > "$lay3"
+echo '300 300 600 300 600 600 300 600' > "$work/fg.txt"
+case_ layer_input "$img" a.svg --layers "$lay3" -s 200
 # 部品箱の箱 UI の枝（GDR-DEV-011 の段 0）: 逆向き・雪崩なしとはじけない・完成形の文字・文言とクイズと題と刺激・縦長と雪崩
 bx=(--style mosaic -n 300 -s 200 --parts p.mp4)
 case_ box_reverse "$img" a.svg "${bx[@]}" --parts-reverse

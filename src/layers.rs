@@ -13,6 +13,8 @@ pub struct Layer {
     pub n: usize,
     pub region: Option<String>,
     pub holes: Option<String>,
+    /// この層だけの目標の絵（隠れていた所を描き足した絵など。入力の絵と同じ大きさ。GDR-LAYER-006）
+    pub input: Option<String>,
     pub fill: Fill,
     /// 穴を広げる幅（元の絵の画素）
     pub grow: f64,
@@ -53,7 +55,7 @@ pub fn parse(text: &str, base: &std::path::Path, default_n: usize, default_grow:
         if out.iter().any(|o| o.name == name) {
             return Err(at(format!("層の名前が重なっています: {name}")));
         }
-        let mut ly = Layer { name, n: default_n, region: None, holes: None, fill: Fill::Horizontal, grow: default_grow, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: l.to_string() };
+        let mut ly = Layer { name, n: default_n, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: default_grow, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: l.to_string() };
         let path = |v: &str| base.join(v).to_string_lossy().into_owned();
         for kv in it {
             let (k, v) = kv.split_once('=').ok_or_else(|| at(format!("キー=値 の形ではありません: {kv}")))?;
@@ -62,6 +64,8 @@ pub fn parse(text: &str, base: &std::path::Path, default_n: usize, default_grow:
                 "n" => ly.n = v.parse().ok().filter(|&n| n >= 1).ok_or_else(bad)?,
                 "region" => ly.region = Some(path(v)),
                 "holes" => ly.holes = Some(path(v)),
+                "input" if v.is_empty() => return Err(bad()),
+                "input" => ly.input = Some(path(v)),
                 "fill" => ly.fill = Fill::parse(v).ok_or_else(bad)?,
                 "grow" => ly.grow = v.parse().ok().filter(|g: &f64| g.is_finite() && *g >= 0.0).ok_or_else(bad)?,
                 "shape" => ly.kinds = Kinds::parse(v).map_err(at)?,
@@ -70,7 +74,7 @@ pub fn parse(text: &str, base: &std::path::Path, default_n: usize, default_grow:
                 "depth" => ly.depth = v.parse().ok().filter(|d: &f64| (0.0..=1.0).contains(d)).ok_or_else(bad)?,
                 "move" => ly.mv = crate::anim::Move::parse(v).ok_or_else(bad)?,
                 "angle" => ly.angle = v.parse().ok().filter(|a: &f64| *a != 0.0 && a.abs() <= 30.0).ok_or_else(bad)?,
-                _ => return Err(at(format!("知らないキーです: {k}（n・region・holes・fill・grow・depth・shape・colors・palette・move・angle）"))),
+                _ => return Err(at(format!("知らないキーです: {k}（n・region・holes・input・fill・grow・depth・shape・colors・palette・move・angle）"))),
             }
         }
         out.push(ly);
@@ -158,11 +162,12 @@ mod tests {
 
     #[test]
     fn parses_layers() {
-        let t = "# 奥から\nbg n=4000 holes=fig.txt fill=h grow=10 depth=0.2 shape=mix\n\nhead region=h.txt depth=1\n";
+        let t = "# 奥から\nbg n=4000 holes=fig.txt input=bg.png fill=h grow=10 depth=0.2 shape=mix\n\nhead region=h.txt depth=1\n";
         let ls = parse(t, std::path::Path::new("dir"), 45000, 3.0).unwrap();
         assert_eq!(ls.len(), 2);
         assert_eq!((ls[0].n, ls[0].grow, ls[0].depth), (4000, 10.0, 0.2));
         assert_eq!(ls[0].holes.as_deref(), Some("dir/fig.txt"));
+        assert_eq!((ls[0].input.as_deref(), ls[1].input.as_deref()), (Some("dir/bg.png"), None));
         assert_eq!((ls[1].n, ls[1].fill, ls[1].grow), (45000, Fill::Horizontal, 3.0));
         assert_eq!(ls[1].line, "head region=h.txt depth=1");
         assert_eq!(ls[0].kinds.label(), "ellipse,triangle,rect");
@@ -181,6 +186,7 @@ mod tests {
             ("bg depth=2", "値が読めません"),
             ("bg n=0", "値が読めません"),
             ("bg fill=x", "値が読めません"),
+            ("bg input=", "値が読めません"),
             ("bg shape=circle", "図形の種類"),
             ("# だけ", "1 つもありません"),
         ] {

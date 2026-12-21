@@ -133,7 +133,7 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
 入力は BMP。ほかの形式（JPEG・PNG・HEIC など）は macOS・iOS の ImageIO で読む（向きを直し、色は sRGB に）。
 多角形のファイルは 1 行に 1 つ、元の絵の座標で x y x y …
 絵の範囲・穴は元の絵と同じ大きさで、明るい所（明るさが半分以上）が内側。
-層の設定は 1 行に 1 層「名前 キー=値 …」（キー: n region holes fill grow depth shape colors palette）。上の行が奥。";
+層の設定は 1 行に 1 層「名前 キー=値 …」（キー: n region holes input fill grow depth shape colors palette。input はその層だけの目標の絵）。上の行が奥。";
 
 #[derive(Debug)]
 struct Opt {

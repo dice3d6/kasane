@@ -33,6 +33,7 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
             n: o.shapes,
             region: o.region.clone(),
             holes: o.holes.clone(),
+            input: None,
             fill: o.fill,
             grow: o.grow,
             depth: 0.0,
@@ -179,11 +180,13 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
         return run_grain(&cm, &work, mp4, scale(o.shapes));
     }
 
+    // 層だけの目標の絵（GDR-LAYER-006）: 描く前に全部読み、大きさの違いで長い探索を無駄にしない
+    let own: Vec<Option<Work>> = ls.iter().map(|l| l.input.as_deref().map(|f| layer_input(f, &l.name, &work, size)).transpose()).collect::<Result<_, _>>()?;
     let started = std::time::Instant::now();
     let mut drawn = Vec::new();
-    for ly in &ls {
+    for (ly, own) in ls.iter().zip(&own) {
         let ly = Layer { n: scale(ly.n), ..ly.clone() };
-        let d = draw(&cm, &work, &ly, started)?;
+        let d = draw(&cm, own.as_ref().unwrap_or(&work), &ly, started)?;
         let label = if d.name.is_empty() { String::new() } else { format!("層 {}: ", d.name) };
         let mix = if cm.digit.as_ref().is_some_and(|d| d.order.fill().is_some()) {
             format!("。字 {}・楕円 {}・三角形 {}・長方形 {}", d.by_kind[3], d.by_kind[0], d.by_kind[1], d.by_kind[2])
@@ -317,6 +320,19 @@ pub(super) fn script_lines(o: &Opt) -> Result<Option<Vec<scenario::Line>>, Strin
         v.extend(scenario::load(sp)?);
     }
     Ok(Some(v))
+}
+
+/// 層だけの目標の絵を読み、評価の大きさにする（GDR-LAYER-006）。範囲と穴の座標が合うよう、入力の絵と同じ大きさでなければ止める。
+/// 透明な所は、入力の絵と同じく描かない
+fn layer_input(f: &str, name: &str, work: &Work, size: f64) -> Result<Work, String> {
+    let im = bmp::load(f)?;
+    if (im.w, im.h) != (work.ow, work.oh) {
+        return Err(format!("層 {name}: input の絵は入力の絵と同じ大きさ（{}×{}）にしてください（今は {}×{}）: {f}", work.ow, work.oh, im.w, im.h));
+    }
+    if im.opaque.as_ref().is_some_and(|o| !o.contains(&true)) {
+        return Err(format!("層 {name}: input の絵に不透明な画素がありません（全部が透明です）: {f}"));
+    }
+    Ok(shrink(&im, size))
 }
 
 /// 層を 1 つ描く

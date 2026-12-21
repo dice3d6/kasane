@@ -332,7 +332,7 @@ pub(super) fn run_grain(cm: &Common, work: &Work, mp4: &str, n: usize) -> Result
         say!("→ {mp4}（{frames} コマ・{:.1} 秒。粒度で捨てた {}・合わせ直しで捨てた {}・探した {}・置いた {}）", started.elapsed().as_secs_f64(), sum.cut, sum.dropped, sum.searched, sum.placed);
     }
     // SVG: 最後のコマの図形
-    let ly = Layer { name: String::new(), n, region: None, holes: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: o.kinds, colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
+    let ly = Layer { name: String::new(), n, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: o.kinds, colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
     let mut d = Drawn { name: String::new(), depth: 0.0, avg, ground: None, clip: String::new(), shapes: String::new(), count: follow.list.len(), by_kind: [0; 4], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: String::new(), canvas: None, placed: Vec::new() };
     let id = cm.digit.as_ref().map_or("kd", |dg| dg.glyphs.id());
     for k in &follow.list {

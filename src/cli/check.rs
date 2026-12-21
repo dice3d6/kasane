@@ -34,6 +34,7 @@ pub(super) fn inputs(o: &Opt, layers: &[Layer]) -> Vec<iocheck::File> {
     for l in layers {
         one(&mut v, &format!("--layers の層 {} の region", l.name), &l.region);
         one(&mut v, &format!("--layers の層 {} の holes", l.name), &l.holes);
+        one(&mut v, &format!("--layers の層 {} の input", l.name), &l.input);
     }
     let sound = |f: &str| f != audio::SYNTH && f != audio::NONE;
     for f in o.se.iter().flatten().flatten().filter(|f| sound(&f.path)) {

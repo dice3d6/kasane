@@ -68,6 +68,54 @@ fn image_parts_run() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// 層だけの目標の絵 input=（GDR-LAYER-006）: 入力と同じ絵なら結果は同じ・違う絵ならその層だけが変わる・大きさの違いとないファイルは描く前に誤り
+#[test]
+fn layer_input_picture() {
+    let d = std::env::temp_dir().join(format!("kasane_layer_input_{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    // w×h の 1 色の地に、左半分だけ別の色（BMP・24 ビット）
+    let bmp = |w: usize, h: usize, left: [u8; 3]| {
+        let mut px = Vec::new();
+        for _ in 0..h {
+            for x in 0..w {
+                px.extend(if x < w / 2 { left } else { [255u8; 3] });
+            }
+            px.resize(px.len().div_ceil(4) * 4, 0);
+        }
+        let mut b = b"BM".to_vec();
+        for v in [54 + px.len() as u32, 0, 54, 40, w as u32, h as u32, 1 | 24 << 16, 0, px.len() as u32, 2835, 2835, 0, 0] {
+            b.extend(v.to_le_bytes());
+        }
+        b.extend(&px);
+        b
+    };
+    let put = |n: &str, b: Vec<u8>| std::fs::write(d.join(n), b).unwrap();
+    put("in.bmp", bmp(16, 16, [0; 3]));
+    put("same.bmp", bmp(16, 16, [0; 3]));
+    put("red.bmp", bmp(16, 16, [0, 0, 200]));
+    put("small.bmp", bmp(8, 16, [0; 3]));
+    let p = |s: &str| d.join(s).to_string_lossy().into_owned();
+    // 層ごとの SVG（a_bg.svg・a_fg.svg）の、設定の行を除いた中身
+    let run = |key: &str| {
+        put("l.txt", format!("bg n=12 {key}\nfg n=6 region=r.txt\n").into_bytes());
+        put("r.txt", b"4 4 12 4 12 12 4 12\n".to_vec());
+        let (code, e) = run_args(format!("{} {} --layers {} -s 64", p("in.bmp"), p("a.svg"), p("l.txt")).split_whitespace().map(String::from));
+        let body = |n: &str| std::fs::read_to_string(p(n)).unwrap_or_default().split_once("</metadata>").map(|v| v.1.to_string()).unwrap_or_default();
+        (code, e, body("a_bg.svg"), body("a_fg.svg"))
+    };
+    let (code, e, bg, fg) = run("");
+    assert!(code == 0 && !bg.is_empty() && !fg.is_empty(), "{e}");
+    let (code, e, bg2, fg2) = run("input=same.bmp");
+    assert!(code == 0 && bg2 == bg && fg2 == fg, "{e}");
+    let (code, e, bg3, fg3) = run("input=red.bmp");
+    assert!(code == 0 && bg3 != bg && fg3 == fg, "{e}");
+    let (code, e, ..) = run("input=small.bmp");
+    assert!(code == 1 && e.contains("層 bg: input の絵は入力の絵と同じ大きさ（16×16）"), "{e}");
+    let (code, e, ..) = run("input=nai.bmp");
+    assert!(code == 1 && e.contains("層 bg の input"), "{e}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// 2 回書いたら誤り・数の上限・値が無いときの文（GDR-CLI-009）
 #[test]
 fn twice_and_limits() {
@@ -887,7 +935,7 @@ fn transparent_input() {
     assert_eq!(work.opaque, Some(vec![false, true, true, true, false, true, true, true]));
     let o = args("in.png out.svg -n 5").unwrap();
     let cm = Common { o: &o, size: 4.0, batch: 4, searches: 1, digit: None };
-    let ly = Layer { name: String::new(), n: 5, region: None, holes: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
+    let ly = Layer { name: String::new(), n: 5, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
     let d = draw(&cm, &work, &ly, std::time::Instant::now()).unwrap();
     let s = svg(&cm, &work, &[(&ly, &d)]);
     assert!(s.contains(r#"<clipPath id="alpha">"#) && s.contains(r#"<g clip-path="url(#alpha)">"#));
@@ -909,7 +957,7 @@ fn digit_glyphs_with_no_paper() {
     let g = crate::glyph::Glyphs::parse(&t, "test", 4).unwrap();
     let dg = std::sync::Arc::new(crate::digit::Digits::new(g, "free", 5).unwrap());
     let cm = Common { o: &o, size: 40.0, batch: 4, searches: 4, digit: Some(dg) };
-    let ly = Layer { name: String::new(), n: 5, region: None, holes: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::parse("digit").unwrap(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
+    let ly = Layer { name: String::new(), n: 5, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::parse("digit").unwrap(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
     let d = draw(&cm, &work, &ly, std::time::Instant::now()).unwrap();
     let s = svg(&cm, &work, &[(&ly, &d)]);
     assert!(s.contains(r#"<mask id="paper""#));
@@ -928,7 +976,7 @@ fn tiny_svg(layers: Option<&str>) -> String {
     let work = shrink(&src, 40.0);
     let cm = Common { o: &o, size: 40.0, batch: 4, searches: 4, digit: None };
     let ls = match layers {
-        None => vec![Layer { name: String::new(), n: 30, region: None, holes: None, fill: Fill::Horizontal, grow: 3.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() }],
+        None => vec![Layer { name: String::new(), n: 30, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 3.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() }],
         Some(_) => layers::parse("bg n=20 shape=triangle,rect\nfg--x n=10 depth=1", std::path::Path::new("."), 30, 3.0).unwrap(),
     };
     let t0 = std::time::Instant::now();
