@@ -38,6 +38,8 @@ one_() {
   rm "$out/log.txt"
   for f in $(cd "$out" && ls | sort); do
     case $f in *.mp4) continue ;; esac   # MP4 は入れ物に書いた時刻が毎回変わる。.raw.mov で比べる
+    # SVG（HTML の中のものも）の metadata の版の番号は消す（版を上げただけで違いにしない）
+    case $f in *.svg | *.html) LC_ALL=C sed -E -i '' 's/<metadata>kasane=[0-9.]+ /<metadata>kasane=N /g' "$out/$f" ;; esac
     echo "$name/$f $(shasum -a 256 "$out/$f" | cut -d' ' -f1)" >> "$dst"
   done
   rm -rf "$out"
