@@ -16,13 +16,24 @@ fn near(a: (f64, f64), b: (f64, f64)) -> bool {
 }
 
 /// 奥の層（動かない）と、箱の形の手前の層
-fn parts(bone: Option<usize>) -> Vec<Part> {
+fn imgs() -> Vec<LayerImg> {
     let (w, h) = (40, 30);
     let back: Vec<f64> = (0..w * h * 3).map(|i| (i % 7) as f64 * 10.0).collect();
     let front: Vec<f64> = (0..w * h * 3).map(|i| 200.0 + (i % 5) as f64).collect();
     let bg: Vec<bool> = (0..w * h).map(|i| i % w > 2).collect();
     let m: Vec<bool> = (0..w * h).map(|i| (12..28).contains(&(i % w)) && (4..20).contains(&(i / w))).collect();
-    vec![Part { img: camera::prepare(&back, &bg, w, h, 0.0), bone: None }, Part { img: camera::prepare(&front, &m, w, h, 0.0), bone }]
+    vec![camera::prepare(&back, &bg, w, h, 0.0), camera::prepare(&front, &m, w, h, 0.0)]
+}
+
+/// 奥の層は動かず、手前の層を骨 at（`bone=` の値）に付ける
+fn parts(at: Option<&str>) -> Vec<Part> {
+    let (r, set) = (rig(), defaults());
+    let at = [None, at.map(|v| r.attach(v).unwrap())];
+    imgs().into_iter().zip(at).map(|(img, at)| Part::new(img, at, &r, (40, 30), 1.0, &set)).collect()
+}
+
+fn frame(ps: &[Part], t: &str, sec: f64, back: [f64; 3]) -> Vec<f64> {
+    compose(ps, &rig(), &motion(t), sec, 1.0, (40, 30), back, &mut Sheet::default()).0
 }
 
 #[test]
@@ -45,6 +56,11 @@ fn reads_bones() {
         ("a - 1 inf", "座標が読めません"),
         ("a - 1 2 1 2", "同じ場所"),
         ("a - 1 2 size=3", "知らないキー"),
+        ("a - 1 2 soft=1", "soft は線の骨だけ"),
+        ("a - 1 2 3 4 soft=0", "soft は 0.01〜1"),
+        ("a - 1 2 soft=1 3 4", "soft は線の骨だけ"),
+        ("a - 1 2 3 4 soft=1 5 6", "座標はキーより前"),
+        ("a - 1 2 3 4 soft=1 soft=1", "2 回あります"),
     ] {
         let e = parse_rig(t).unwrap_err();
         assert!(e.contains(msg), "{t}: {e}");
@@ -154,33 +170,28 @@ fn children_follow_parents() {
 #[test]
 fn still_is_the_same_picture() {
     // 全部 0・動きなし・骨なしは、カメラの合成（止めた絵）とビットまで同じ
-    let r = rig();
     let back = [20.0; 3];
-    let ps = parts(Some(1));
-    let still = camera::compose(&[camera_img(0), camera_img(1)], 40, 30, &[0.0; 2], &[1.0; 2]);
+    let ps = parts(Some("head"));
+    let still = camera::compose(&imgs(), 40, 30, &[0.0; 2], &[1.0; 2]);
     for t in ["len=1", "key head 0:0\nkey body.sy 0:1\nkey body.x 0:0"] {
-        assert_eq!(compose(&ps, &r.world(&motion(t), 0.5, 1.0), 40, 30, back), still, "{t}");
+        assert_eq!(frame(&ps, t, 0.5, back), still, "{t}");
+        assert_eq!(frame(&parts(Some("tail")), t, 0.5, back), still, "{t}");
     }
     // 骨に付いた層だけが動く
-    let w = r.world(&motion("key head.x 0:5"), 0.0, 1.0);
-    assert_eq!(compose(&parts(None), &w, 40, 30, back), still);
-    let moved = compose(&ps, &w, 40, 30, back);
+    assert_eq!(frame(&parts(None), "key head.x 0:5", 0.0, back), still);
+    let moved = frame(&ps, "key head.x 0:5", 0.0, back);
     let at = |v: &[f64], x: usize, y: usize| v[(y * 40 + x) * 3];
     assert_eq!(at(&moved, 22, 10), at(&still, 17, 10));
     assert_eq!(at(&moved, 30, 25), at(&still, 30, 25));
     // 覆われない所は指定の色
-    assert_eq!(at(&compose(&ps, &w, 40, 30, [7.0; 3]), 0, 0), 7.0);
-}
-
-fn camera_img(i: usize) -> LayerImg {
-    parts(None).swap_remove(i).img
+    assert_eq!(at(&frame(&ps, "key head.x 0:5", 0.0, [7.0; 3]), 0, 0), 7.0);
 }
 
 #[test]
 fn writes_frames() {
     let (r, m) = (rig(), motion("len=0.5\nwave head amp=20 sec=0.5\nwave body.sy amp=0.1 sec=0.25"));
-    let (ps, scr) = (parts(Some(1)), Screen::new(40, 30, None));
-    let run = |t: usize, m: &Motion, set: &Set| write(&ps, &r, m, 1.0, set, &scr, &FrameCfg { threads: t, memory: 1 << 30 }, crate::movie::mem).unwrap();
+    let (ps, scr) = (parts(Some("head")), Screen::new(40, 30, None));
+    let run = |t: usize, m: &Motion, set: &Set| write(&ps, &r, m, 1.0, set, &scr, &FrameCfg { threads: t, memory: 1 << 30 }, crate::movie::mem).unwrap().0;
     let set = defaults();
     let out = run(3, &m, &set);
     // スレッドの数によらず同じ
@@ -193,4 +204,121 @@ fn writes_frames() {
     // 繰り返しのつなぎ目: 最後のコマの次（len の時刻）は最初のコマと同じ
     let (a, b) = (r.world(&m, 0.0, 1.0), r.world(&m, m.len, 1.0));
     assert!(a.iter().zip(&b).all(|(a, b)| near(a.apply(9.0, 9.0), b.apply(9.0, 9.0))));
+}
+
+/// 線の骨の試しに使う骨（まっすぐ右へ 2 区間）と、それに沿った帯の層（120×80）
+const ARM: &str = "body - 10 70\narm body 20 40 50 40 90 40";
+const SIZE: (usize, usize) = (120, 80);
+
+fn band(y0: usize, y1: usize) -> LayerImg {
+    let (w, h) = SIZE;
+    let c: Vec<f64> = (0..w * h * 3).map(|i| 60.0 + (i / 3 % w) as f64 + (i / 3 / w) as f64).collect();
+    let m: Vec<bool> = (0..w * h).map(|i| (16..94).contains(&(i % w)) && (y0..y1).contains(&(i / w))).collect();
+    camera::prepare(&c, &m, w, h, 0.0)
+}
+
+fn bend(rig_text: &str, at: &str, img: &LayerImg, set: &Set) -> Bend {
+    let r = parse_rig(rig_text).unwrap();
+    let (b, range) = r.attach(at).unwrap();
+    Bend::new(&r.bones[b], range, img, SIZE, 1.0, set)
+}
+
+fn painted(b: &Bend, img: &LayerImg, deg: &[f64]) -> (Vec<f64>, usize) {
+    let mut out = vec![0.0; SIZE.0 * SIZE.1 * 3];
+    let n = b.draw(img, deg, Mat::ID, SIZE, &mut Sheet::default(), &mut out);
+    (out, n)
+}
+
+#[test]
+fn attaches_layers() {
+    let r = rig();
+    assert_eq!((r.attach("head"), r.attach("tail"), r.attach("tail:1"), r.attach("tail:0-1")), (Ok((1, None)), Ok((3, None)), Ok((3, Some((1, 1)))), Ok((3, Some((0, 1))))));
+    for (v, msg) in [("leg", "知らない骨です: leg（ある骨: body"), ("head:0", "区間を書けるのは線の骨だけ"), ("tail:2", "0〜1 の番号"), ("tail:1-0", "0〜1 の番号"), ("tail:", "0〜1 の番号"), ("tail:0-", "0〜1 の番号")] {
+        let e = r.attach(v).unwrap_err();
+        assert!(e.contains(msg), "{v}: {e}");
+    }
+}
+
+#[test]
+fn joint_angles() {
+    // 番号なし（全部の関節）と関節だけの角度を足す。点の骨は空
+    let r = rig();
+    let j = r.joints(&motion("key tail 0:10\nkey tail.1 0:5"), 0.0);
+    assert_eq!((j[1].len(), &j[3]), (0, &vec![10.0, 15.0]));
+    // lag は関節までの道のりの割合で配る（根元は遅れない）
+    let m = motion("wave tail amp=10 sec=4 lag=1");
+    let a = r.bones[3].along(1);
+    assert!(a > 0.4 && a < 0.5, "{a}");
+    let (j, k) = (r.joints(&m, 1.0), r.joints(&m, 1.0 + a));
+    assert!((j[3][0] - 10.0).abs() < 1e-9 && j[3][1] < 10.0 && (k[3][1] - 10.0).abs() < 1e-9);
+}
+
+#[test]
+fn bend_by_nothing_is_the_same() {
+    // 網目を通しても、角度 0 なら元の絵と同じ。1 画素の細い層も落とさない
+    let set = defaults();
+    for img in [band(32, 48), band(40, 41), band(45, 46)] {
+        let (out, n) = painted(&bend(ARM, "arm", &img, &set), &img, &[0.0, 0.0]);
+        let mut want = vec![0.0; out.len()];
+        draw_rigid(&img, Mat::ID, SIZE, &mut want);
+        assert_eq!(n, 0);
+        assert!(want.iter().any(|v| *v > 0.0) && out.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-6));
+    }
+}
+
+#[test]
+fn bend_at_the_root_is_a_turn() {
+    // 根元の関節だけを、折れるように（soft を小さく）回すと、丸ごと回した絵に近い
+    let img = band(32, 48);
+    let mut set = defaults();
+    set.force("soft", "0.01").unwrap();
+    let b = bend(ARM, "arm", &img, &set);
+    let (out, n) = painted(&b, &img, &[30.0, 0.0]);
+    let mut want = vec![0.0; out.len()];
+    draw_rigid(&img, Mat::about((20.0, 40.0), 30.0, (0.0, 0.0), (1.0, 1.0)), SIZE, &mut want);
+    // 根元より先（回した後の x が 30 より右）を比べる
+    let far: Vec<usize> = (0..out.len()).filter(|i| i / 3 % SIZE.0 > 30).collect();
+    let rmse = (far.iter().map(|&i| (out[i] - want[i]).powi(2)).sum::<f64>() / far.len() as f64).sqrt();
+    assert!(n == 0 && rmse < 2.0, "裏返り {n}・違い {rmse}");
+    // soft は骨のキーがオプションより強い。1 なら根元ではまだ向きが変わらず、先は同じ向きになる
+    let soft = bend(&format!("{ARM} soft=1"), "arm", &img, &set);
+    let (p, q) = (soft.moved(&[30.0, 0.0], 90.0, 40.0), b.moved(&[30.0, 0.0], 90.0, 40.0));
+    assert!(p.1 > 45.0 && p.1 < q.1 - 3.0, "{p:?} {q:?}");
+}
+
+#[test]
+fn split_layers_meet_at_the_joint() {
+    // 2 つの層に分けた腕の継ぎ目（ひじの点とそのまわり）は、どちらの層でも同じ場所へ動く
+    let (img, set) = (band(32, 48), defaults());
+    let (u, f) = (bend(ARM, "arm:0", &img, &set), bend(ARM, "arm:1", &img, &set));
+    for deg in [[-30.0, 0.0], [-30.0, -60.0], [40.0, 20.0]] {
+        for y in [36.0, 40.0, 44.0] {
+            let (a, b) = (u.moved(&deg, 50.0, y), f.moved(&deg, 50.0, y));
+            assert!((a.0 - b.0).hypot(a.1 - b.1) < 0.7, "{deg:?} {y}: {a:?} {b:?}");
+        }
+        // 上腕は、ひじの角度では動かない
+        assert_eq!(u.moved(&deg, 35.0, 40.0), u.moved(&[deg[0], 0.0], 35.0, 40.0));
+    }
+}
+
+#[test]
+fn folds_are_counted() {
+    let img = band(20, 60);
+    let set = defaults();
+    let b = bend(&format!("{ARM} soft=0.01"), "arm", &img, &set);
+    assert_eq!(painted(&bend(ARM, "arm", &img, &set), &img, &[0.0, 20.0]).1, 0);
+    assert!(painted(&b, &img, &[0.0, 150.0]).1 > 0);
+    // 頂点 1 つが付く点の数の上限
+    assert!(b.size().1 > 4);
+    let mut few = defaults();
+    few.force("blend-max", "4").unwrap();
+    assert_eq!(bend(ARM, "arm", &img, &few).size().1, 4);
+    // 動画では、骨ごとにいちばん多かった時刻と数を 1 行で知らせ、スレッドの数によらない
+    let r = parse_rig(&format!("{ARM} soft=0.01")).unwrap();
+    let m = parse_motion("len=1 loop=off\nkey arm.1 0:0 0.5:150 1:0", &r).unwrap();
+    let ps = [Part::new(img, Some(r.attach("arm").unwrap()), &r, SIZE, 1.0, &set)];
+    let run = |t: usize| write(&ps, &r, &m, 1.0, &set, &Screen::new(SIZE.0, SIZE.1, None), &FrameCfg { threads: t, memory: 1 << 30 }, crate::movie::mem).unwrap();
+    let (a, b) = (run(3), run(1));
+    assert_eq!(a, b);
+    assert!(a.1.len() == 1 && a.1[0].contains("骨 arm: ") && a.1[0].contains("0.50 秒で"), "{:?}", a.1);
 }

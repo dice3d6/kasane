@@ -64,8 +64,9 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --no-paper     地を透明にして線だけ残す（sketch・pencil・blueprint・chalk の作風）
       --anim FILE    層の動き（層の設定の move=blink・nod）の動画（6 秒。--layers と一緒に使う）
       --rig FILE --rig-motion FILE --rig-out FILE  骨組みで層を動かす動画（--layers と一緒に使う。GDR-ANIM-049）。
-                    骨のファイルは 1 行に 1 本「名前 親 x y」（元の絵の座標。根元の骨の親は -）。層の設定の bone=名前 の層が骨に付いて動く。
-                    動きのファイルは「key 骨[.x|y|sx|sy] 時刻:数 …」「wave 骨[.x|y|sx|sy] amp= sec=」（値の名前なしは角度）。
+                    骨のファイルは 1 行に 1 本「名前 親 x y [x y …] [soft=]」（元の絵の座標。根元の骨の親は -）。点が 1 つならそこを軸に回り、
+                    2 つ以上なら点を通る線に沿って曲がる。層の設定の bone=名前 の層が骨に付いて動く（bone=名前:区間 でその区間にだけ付く。例 0・0-2）。
+                    動きのファイルは「key 骨[.x|y|sx|sy] 時刻:数 …」「wave 骨[.x|y|sx|sy] amp= sec= [phase= lag=]」（値の名前なしは角度。線の骨は 骨.番号 で関節ごと）。
                     --rig-motion と --rig-out は組で何回でも書ける（描くのは 1 回）。値は --rig-*。使い方の終わり
       --morph FILE --to B  入力の絵から B の絵へ、図形が動いて変わる動画（6 秒。B も同じ設定で描く）
       --parts FILE   部品箱から図形を運んで絵を完成させる動画（720×1280・75 秒ほど。図形 6000 枚まで。3000 枚を超えると超極小の箱が加わる）

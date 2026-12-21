@@ -626,9 +626,11 @@ fn check_rig(o: &Opt) -> Result<(), String> {
     if o.rig_out.len() != o.rig_motion.len() {
         return Err(format!("--rig-motion と --rig-out は同じ数だけ書きます（書いた順の組。今は {} と {}）", o.rig_motion.len(), o.rig_out.len()));
     }
-    let fps = o.rig_set.num("fps");
-    if fps.fract() != 0.0 {
-        return Err(format!("--rig-fps は整数です: {fps}"));
+    for k in ["fps", "line-step", "blend-max"] {
+        let v = o.rig_set.num(k);
+        if v.fract() != 0.0 {
+            return Err(format!("--rig-{k} は整数です: {v}"));
+        }
     }
     Ok(())
 }

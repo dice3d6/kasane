@@ -23,6 +23,13 @@ pub struct LayerImg {
     pub neck: (f64, f64),
 }
 
+impl LayerImg {
+    /// 画素 i の重み（0 なら範囲の外）
+    pub fn weight(&self, i: usize) -> f64 {
+        self.wt[i]
+    }
+}
+
 /// 層の変形（GDR-ANIM-001）。outer: 軸 (px, py) のまわりに、縦の倍率 sy を掛けてから角度 θ 回す。
 /// inner: 高さ cy を軸に縦の倍率を掛ける（まばたき）。点は inner → outer の順に動く
 #[derive(Clone, Copy, Default, Debug)]

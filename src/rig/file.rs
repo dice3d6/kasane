@@ -9,6 +9,9 @@ const LEN_MAX: f64 = 600.0;
 /// 倍率の範囲
 const SCALE: (f64, f64) = (0.01, 100.0);
 
+/// `soft` の範囲（`--rig-soft` と同じ）
+pub const SOFT: (f64, f64) = (0.01, 1.0);
+
 /// 骨 1 本。点が 1 つなら点の骨（そこを軸に回る）、2 つ以上なら線の骨（点を通る線に沿って曲がる）
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bone {
@@ -16,13 +19,29 @@ pub struct Bone {
     pub parent: Option<usize>,
     /// 根元から先へ（元の絵の画素）
     pub pts: Vec<(f64, f64)>,
+    /// 線の骨の曲がり方（関節の角度を足し終えるまでの、区間の長さの割合。書かなければ `--rig-soft`。GDR-ANIM-050）
+    pub soft: Option<f64>,
 }
 
 impl Bone {
     pub fn is_line(&self) -> bool {
         self.pts.len() > 1
     }
+
+    /// 関節の数（線の骨の区間の数。先の点は関節に数えない）
+    pub fn joints(&self) -> usize {
+        self.pts.len() - 1
+    }
+
+    /// 関節 j の、根元からの道のりの割合（`wave` の `lag` を配る）
+    pub fn along(&self, j: usize) -> f64 {
+        let d: Vec<f64> = self.pts.windows(2).map(|p| (p[1].0 - p[0].0).hypot(p[1].1 - p[0].1)).collect();
+        d[..j].iter().sum::<f64>() / d.iter().sum::<f64>()
+    }
 }
+
+/// 層の付け先: 骨の番号と、受け持つ区間（最初と最後。None なら全部）
+pub type At = (usize, Option<(usize, usize)>);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rig {
@@ -32,6 +51,23 @@ pub struct Rig {
 impl Rig {
     pub fn find(&self, name: &str) -> Option<usize> {
         self.bones.iter().position(|b| b.name == name)
+    }
+
+    /// 層の `bone=` の値 `骨`・`骨:区間`・`骨:最初-最後` を、骨の番号と受け持つ区間にする（GDR-ANIM-050 の追記）
+    pub fn attach(&self, v: &str) -> Result<At, String> {
+        let (name, range) = v.split_once(':').map_or((v, None), |(n, r)| (n, Some(r)));
+        let i = self.find(name).ok_or_else(|| format!("知らない骨です: {name}（ある骨: {}）", self.names()))?;
+        let Some(r) = range else { return Ok((i, None)) };
+        let b = &self.bones[i];
+        if !b.is_line() {
+            return Err(format!("区間を書けるのは線の骨だけです（{name} は点の骨）: {v}"));
+        }
+        let (a, z) = r.split_once('-').unwrap_or((r, r));
+        let n = b.joints();
+        match (a.parse::<usize>(), z.parse::<usize>()) {
+            (Ok(a), Ok(z)) if a <= z && z < n => Ok((i, Some((a, z)))),
+            _ => Err(format!("骨 {name} の区間は 0〜{} の番号か、最初-最後 です: {v}", n - 1)),
+        }
     }
 
     /// 骨の名前を並べた文（誤りの文に添える）
@@ -145,13 +181,17 @@ fn parse_bone(ws: &[&str], rig: &Rig) -> Result<Bone, String> {
     if let Some(i) = (1..pts.len()).find(|&i| pts[i] == pts[i - 1]) {
         return Err(format!("骨 {name} の隣り合う点が同じ場所です: {} {}", pts[i].0, pts[i].1));
     }
-    if let Some(w) = rest[n..].first() {
-        return Err(match w.split_once('=') {
-            Some((k, _)) => format!("知らないキーです: {k}"),
-            None => format!("座標はキーより前に書きます: {w}"),
-        });
+    let (mut soft, mut seen) = (None, Vec::new());
+    for w in &rest[n..] {
+        let (k, v) = w.split_once('=').ok_or_else(|| format!("座標はキーより前に書きます: {w}"))?;
+        once(&mut seen, k)?;
+        match k {
+            "soft" if pts.len() < 2 => return Err(format!("soft は線の骨だけです（{name} は点の骨）")),
+            "soft" => soft = Some(number(v).filter(|x| (SOFT.0..=SOFT.1).contains(x)).ok_or_else(|| format!("soft は {}〜{} です: {v}", SOFT.0, SOFT.1))?),
+            _ => return Err(format!("知らないキーです: {k}（soft）")),
+        }
     }
-    Ok(Bone { name: name.to_string(), parent, pts })
+    Ok(Bone { name: name.to_string(), parent, pts, soft })
 }
 
 /// 動きのファイル: 1 行目に `len=秒 loop=on|off`（省ける）、続けて `key`・`wave` の行
@@ -228,7 +268,7 @@ fn target(ws: &[&str], rig: &Rig) -> Result<(usize, Ch), String> {
     let ch = match v {
         None => Ch::Angle,
         Some(v) if b.is_line() => {
-            let n = b.pts.len() - 1;
+            let n = b.joints();
             Ch::Joint(v.parse().ok().filter(|j| *j < n).ok_or_else(|| format!("線の骨 {name} で動かせるのは、関節の番号 0〜{} と、番号なし（全部の関節）です: {w}（ずらす・倍率は、親の点の骨で）", n - 1))?)
         }
         Some("x") => Ch::X,

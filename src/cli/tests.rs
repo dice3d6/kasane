@@ -1065,6 +1065,7 @@ fn rig_options() {
     err("a.png b.svg --layers l.txt --rig r.txt --rig-motion m.txt --rig-out o.mov", ".mp4 のファイル");
     err("a.png b.svg --layers l.txt --rig r.txt --rig-out o.mp4", "同じ数だけ書きます（書いた順の組。今は 0 と 1）");
     err("a.png b.svg --layers l.txt --rig r.txt --rig-motion m.txt --rig-out o.mp4 --rig-fps 29.97", "--rig-fps は整数");
+    err("a.png b.svg --layers l.txt --rig r.txt --rig-motion m.txt --rig-out o.mp4 --rig-line-step 2.5", "--rig-line-step は整数");
     err("a.png b.svg --layers l.txt --rig r.txt --rig-source input", "--rig-source は shapes・pixels");
     assert!(usage().contains("--rig-source shapes|pixels"));
 
@@ -1080,7 +1081,7 @@ fn rig_options() {
     };
     for (l, r, m, msg) in [
         ("bg n=5\nfg n=5 bone=hed", "head - 1 2", "key head 0:0", "l.txt: 2行目: 層 fg: 知らない骨です: hed"),
-        ("bg bone=t", "t - 1 2 3 4", "key t 0:0", "線の骨です"),
+        ("bg bone=t:1", "t - 1 2 3 4", "key t 0:0", "l.txt: 1行目: 層 bg: 骨 t の区間は 0〜0"),
         ("bg n=5", "head - 1", "key head 0:0", "r.txt: 1 行目: 骨 head の座標"),
         ("bg n=5", "head - 1 2", "\nkey hed 0:0", "m.txt: 2 行目: 知らない骨です: hed"),
     ] {

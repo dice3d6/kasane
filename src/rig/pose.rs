@@ -1,6 +1,6 @@
 //! 時刻の値（`key`・`wave`）と、親子の変形の計算（GDR-ANIM-049）
 
-use super::file::{Ch, Ease, Key, Motion, Rig, Wave};
+use super::file::{Bone, Ch, Ease, Key, Motion, Rig, Wave};
 
 /// 平面の変形: x' = a x + b y + e、y' = c x + d y + f
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,8 +82,14 @@ impl Motion {
 }
 
 impl Rig {
+    /// 時刻 t の、骨ごとの関節の角度（度。点の骨は空）。番号なしの角度と、関節だけの角度を足す（GDR-ANIM-050）
+    pub fn joints(&self, m: &Motion, t: f64) -> Vec<Vec<f64>> {
+        let one = |(i, b): (usize, &Bone)| (0..b.joints()).map(|j| m.value(i, Ch::Angle, t, b.along(j)) + m.value(i, Ch::Joint(j), t, b.along(j))).collect();
+        self.bones.iter().enumerate().map(one).collect()
+    }
+
     /// 時刻 t の、骨ごとの変形（親の変形を掛けた後）。k は元の絵の画素から評価の画素への倍率。
-    /// 線の骨は、根元に付いて親と一緒に動く分だけ（曲げは GDR-ANIM-050）
+    /// 線の骨は、根元に付いて親と一緒に動く分だけ（曲げは `bend`）
     pub fn world(&self, m: &Motion, t: f64, k: f64) -> Vec<Mat> {
         let mut out: Vec<Mat> = Vec::with_capacity(self.bones.len());
         for (i, b) in self.bones.iter().enumerate() {

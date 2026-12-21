@@ -319,11 +319,11 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
     Ok(())
 }
 
-/// 骨組みで動かす動画の材料（GDR-ANIM-049）: 骨・動き（書いた順。`--rig-out` と組）・層ごとの骨の番号
+/// 骨組みで動かす動画の材料（GDR-ANIM-049）: 骨・動き（書いた順。`--rig-out` と組）・層ごとの骨の番号と受け持つ区間
 struct Rigged {
     rig: rig::Rig,
     motions: Vec<(String, rig::Motion)>,
-    bones: Vec<Option<usize>>,
+    bones: Vec<Option<rig::At>>,
 }
 
 /// 骨と動きのファイルを読み、層の `bone=` と結び付ける（描く前に全部確かめる）
@@ -339,11 +339,7 @@ fn load_rig(o: &Opt, ls: &[Layer]) -> Result<Option<Rigged>, String> {
             bones.push(None);
             continue;
         };
-        let i = r.find(b).ok_or_else(|| at(l, format!("知らない骨です: {b}（{f} の骨: {}）", r.names())))?;
-        if r.bones[i].is_line() {
-            return Err(at(l, format!("{b} は線の骨です。線の骨に付けた層はまだ動かせません（点が 1 つの骨を使う）")));
-        }
-        bones.push(Some(i));
+        bones.push(Some(r.attach(b).map_err(|e| at(l, e))?));
     }
     Ok(Some(Rigged { rig: r, motions, bones }))
 }
@@ -375,11 +371,12 @@ fn write_rig(o: &Opt, r: &Rigged, drawn: &[(Layer, Drawn)], work: &Work) -> Resu
         .zip(&r.bones)
         .map(|((l, d), &bone)| {
             let (c, m) = d.canvas.as_ref().unwrap();
-            rig::Part { img: camera::prepare(d.goal.as_ref().unwrap_or(c), m, work.w, work.h, l.depth), bone }
+            rig::Part::new(camera::prepare(d.goal.as_ref().unwrap_or(c), m, work.w, work.h, l.depth), bone, &r.rig, (work.w, work.h), work.k, &o.rig_set)
         })
         .collect();
     for ((f, m), mp4) in r.motions.iter().zip(&o.rig_out) {
-        rig::write(&parts, &r.rig, m, work.k, &o.rig_set, &scr, &frame_cfg(o), movie::open_at(mp4, o.rig_set.num("fps") as u32)).map_err(|e| format!("骨組みの動画: {e}"))?;
+        let ((), notes) = rig::write(&parts, &r.rig, m, work.k, &o.rig_set, &scr, &frame_cfg(o), movie::open_at(mp4, o.rig_set.num("fps") as u32)).map_err(|e| format!("骨組みの動画: {e}"))?;
+        notes.iter().for_each(|n| say!("{f}: {n}"));
         say!("→ {mp4}（骨組みの動画。{f}）");
     }
     Ok(())
