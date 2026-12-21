@@ -23,13 +23,6 @@ pub struct LayerImg {
     pub neck: (f64, f64),
 }
 
-impl LayerImg {
-    /// 画素 i の重み（0 なら範囲の外）
-    pub fn weight(&self, i: usize) -> f64 {
-        self.wt[i]
-    }
-}
-
 /// 層の変形（GDR-ANIM-001）。outer: 軸 (px, py) のまわりに、縦の倍率 sy を掛けてから角度 θ 回す。
 /// inner: 高さ cy を軸に縦の倍率を掛ける（まばたき）。点は inner → outer の順に動く
 #[derive(Clone, Copy, Default, Debug)]
@@ -145,7 +138,7 @@ pub fn compose_xf(layers: &[LayerImg], w: usize, h: usize, shifts: &[f64], scale
 }
 
 /// 重みを掛けた色と重みを双一次で読む（端は切り詰め）
-pub fn read4(ly: &LayerImg, w: usize, h: usize, u: f64, v: f64) -> ([f64; 3], f64) {
+fn read4(ly: &LayerImg, w: usize, h: usize, u: f64, v: f64) -> ([f64; 3], f64) {
     let u = u.clamp(0.0, (w - 1) as f64);
     let v = v.clamp(0.0, (h - 1) as f64);
     let (x0, y0) = (u.floor() as usize, v.floor() as usize);

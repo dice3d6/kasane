@@ -44,7 +44,6 @@ mod platform;
 mod prep;
 mod quiz;
 mod raster;
-mod rig;
 mod rng;
 mod scenario;
 mod silhouette;
@@ -93,7 +92,6 @@ mod arch {
         ("quiz", 2),
         ("camera", 2),
         ("anim", 2),
-        ("rig", 2),
         ("morph", 2),
         ("grain", 2),
         ("ground", 2),

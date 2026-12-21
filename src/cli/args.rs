@@ -83,7 +83,7 @@ pub(super) const VERSION_ASKED: &str = "\u{1}version";
 pub(super) const LIMIT_STEPS: usize = 1000;
 
 /// 何回でも書けるオプション（書いた順に足されていく。GDR-CLI-009）
-pub(super) const REPEATABLE: &[&str] = &["--effect-under", "--effect-at", "--effect-sway", "--effect-motion", "--parts-finale-text", "--parts-script", "--rig-motion", "--rig-out"];
+pub(super) const REPEATABLE: &[&str] = &["--effect-under", "--effect-at", "--effect-sway", "--effect-motion", "--parts-finale-text", "--parts-script"];
 
 /// 手書きのオプションの名前（短い別名・対の旗は 1 つの名前にそろえる）。表のオプション・位置の引数は None。
 /// `--draft` と `-q` は別の名前（`--draft -q draft` は GDR-CLI-001 のまま通る）
@@ -98,7 +98,7 @@ pub(super) fn hand_name(a: &str) -> Option<&'static str> {
         "--ground", "--grow", "--help", "--holes", "--layers", "--morph", "--movie", "--no-paper", "--no-parts-cues", "--palette", "--parts", "--parts-avalanche", "--parts-burst", "--parts-cues",
         "--parts-finale-cta", "--parts-finale-text", "--parts-hype", "--parts-jingle", "--parts-jingle-extend", "--parts-music", "--parts-music-loop", "--parts-pause", "--parts-quiz",
         "--parts-reverse", "--parts-script", "--parts-se", "--parts-texts", "--parts-ui", "--pow", "--preview", "--preview-mode", "--quality", "--quiz", "--quiz-color-len",
-        "--quiz-from", "--quiz-texts", "--region", "--rig", "--rig-motion", "--rig-out", "--searches", "--seed", "--shape", "--shapes", "--size", "--style", "--threads", "--title", "--to", "--version", "--video",
+        "--quiz-from", "--quiz-texts", "--region", "--searches", "--seed", "--shape", "--shapes", "--size", "--style", "--threads", "--title", "--to", "--version", "--video",
     ];
     let a = ALIAS.iter().find(|(s, _)| *s == a).map_or(a, |(_, l)| l);
     HAND.iter().find(|&&h| h == a).copied()
@@ -162,10 +162,6 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
         aspect: None,
         camera: None,
         anim: None,
-        rig: None,
-        rig_motion: Vec::new(),
-        rig_out: Vec::new(),
-        rig_set: rig::defaults(),
         no_paper: false,
         quiz_lines: false,
         quiz_color_len: None,
@@ -448,9 +444,6 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
             }
             "--camera" => o.camera = Some(text(&a, it.next())?),
             "--anim" => o.anim = Some(text(&a, it.next())?),
-            "--rig" => o.rig = Some(text(&a, it.next())?),
-            "--rig-motion" => o.rig_motion.push(text(&a, it.next())?),
-            "--rig-out" => o.rig_out.push(text(&a, it.next())?),
             "--no-paper" => o.no_paper = true,
             "--morph" => o.morph = Some(text(&a, it.next())?),
             "--to" => o.to = Some(text(&a, it.next())?),
@@ -511,7 +504,6 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
             s if o.stream_set.take(s, &mut it)? => {}
             s if o.shot_set.take(s, &mut it)? => {}
             s if o.ground_set.take(s, &mut it)? => {}
-            s if o.rig_set.take(s, &mut it)? => {}
             s if s.starts_with('-') && s.len() > 1 => {
                 let hint = if s.starts_with("--shape") { "（図形の種類は --shape、数は -n / --shapes）" } else { "" };
                 return Err(format!("知らないオプション: {s}{hint}"));

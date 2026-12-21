@@ -935,7 +935,7 @@ fn transparent_input() {
     assert_eq!(work.opaque, Some(vec![false, true, true, true, false, true, true, true]));
     let o = args("in.png out.svg -n 5").unwrap();
     let cm = Common { o: &o, size: 4.0, batch: 4, searches: 1, digit: None };
-    let ly = Layer { name: String::new(), n: 5, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, bone: None, no: 0, line: String::new() };
+    let ly = Layer { name: String::new(), n: 5, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
     let d = draw(&cm, &work, &ly, std::time::Instant::now()).unwrap();
     let s = svg(&cm, &work, &[(&ly, &d)]);
     assert!(s.contains(r#"<clipPath id="alpha">"#) && s.contains(r#"<g clip-path="url(#alpha)">"#));
@@ -957,7 +957,7 @@ fn digit_glyphs_with_no_paper() {
     let g = crate::glyph::Glyphs::parse(&t, "test", 4).unwrap();
     let dg = std::sync::Arc::new(crate::digit::Digits::new(g, "free", 5).unwrap());
     let cm = Common { o: &o, size: 40.0, batch: 4, searches: 4, digit: Some(dg) };
-    let ly = Layer { name: String::new(), n: 5, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::parse("digit").unwrap(), colors: None, palette: None, mv: Default::default(), angle: 6.0, bone: None, no: 0, line: String::new() };
+    let ly = Layer { name: String::new(), n: 5, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::parse("digit").unwrap(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
     let d = draw(&cm, &work, &ly, std::time::Instant::now()).unwrap();
     let s = svg(&cm, &work, &[(&ly, &d)]);
     assert!(s.contains(r#"<mask id="paper""#));
@@ -976,7 +976,7 @@ fn tiny_svg(layers: Option<&str>) -> String {
     let work = shrink(&src, 40.0);
     let cm = Common { o: &o, size: 40.0, batch: 4, searches: 4, digit: None };
     let ls = match layers {
-        None => vec![Layer { name: String::new(), n: 30, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 3.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, bone: None, no: 0, line: String::new() }],
+        None => vec![Layer { name: String::new(), n: 30, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 3.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() }],
         Some(_) => layers::parse("bg n=20 shape=triangle,rect\nfg--x n=10 depth=1", std::path::Path::new("."), 30, 3.0).unwrap(),
     };
     let t0 = std::time::Instant::now();
@@ -1003,13 +1003,13 @@ fn svg_is_well_formed() {
     assert_eq!(l.matches("<svg").count(), 1);
 }
 
-/// 値が無いときの文（GDR-CLI-009）。腕の名前と文の名前が同じ 41 腕と、文が別の 3 腕を字まで固定する（GDR-DEV-012 の段 0）
+/// 値が無いときの文（GDR-CLI-009）。腕の名前と文の名前が同じ 38 腕と、文が別の 3 腕を字まで固定する（GDR-DEV-012 の段 0）
 #[test]
 fn missing_value_messages() {
-    const SAME: [&str; 41] = [
+    const SAME: [&str; 38] = [
         "--anim", "--answer", "--camera", "--effect", "--effect-at", "--effect-color", "--effect-count", "--effect-motion", "--effect-pick", "--effect-region", "--effect-slide", "--effect-sway", "--effect-type",
         "--effect-under", "--fill", "--ground", "--holes", "--layers", "--morph", "--movie", "--palette", "--parts", "--parts-cues", "--parts-finale-text", "--parts-jingle",
-        "--parts-music", "--parts-script", "--parts-se", "--parts-texts", "--parts-ui", "--preview", "--quiz", "--quiz-texts", "--region", "--rig", "--rig-motion", "--rig-out", "--style", "--title", "--to", "--video",
+        "--parts-music", "--parts-script", "--parts-se", "--parts-texts", "--parts-ui", "--preview", "--quiz", "--quiz-texts", "--region", "--style", "--title", "--to", "--video",
     ];
     for k in SAME {
         assert_eq!(args(&format!("a.png b.svg {k}")).unwrap_err(), format!("{k} に値がありません"));
@@ -1047,50 +1047,4 @@ fn version_option() {
     let want = format!("kasane {}", env!("CARGO_PKG_VERSION"));
     assert_eq!(run("--version"), (0, want.clone()));
     assert_eq!(run("-V"), (0, want));
-}
-
-/// 骨組みの動画（GDR-ANIM-049）: 引数の組み合わせと、描く前に止める誤り
-#[test]
-fn rig_options() {
-    let err = |s: &str, m: &str| {
-        let e = args(s).unwrap_err();
-        assert!(e.contains(m), "{s}: {e}");
-    };
-    let ok = args("a.png b.svg --layers l.txt --rig r.txt --rig-motion m.txt --rig-out o.mp4 --rig-motion n.txt --rig-out p.mp4 --rig-fps 60 --aspect 1:1").unwrap();
-    assert_eq!((ok.rig_motion.len(), ok.rig_out.len(), ok.rig_set.num("fps"), ok.rig_set.str("source")), (2, 2, 60.0, "shapes"));
-    err("a.png b.svg --rig r.txt --rig-motion m.txt --rig-out o.mp4", "--rig は --layers と");
-    err("a.png b.svg --layers l.txt --rig r.txt", "--rig は --rig-out");
-    err("a.png b.svg --layers l.txt --rig-out o.mp4", "--rig-out は --rig（骨のファイル）と");
-    err("a.png b.svg --layers l.txt --rig-fps 24", "--rig-fps は --rig（骨のファイル）と");
-    err("a.png b.svg --layers l.txt --rig r.txt --rig-motion m.txt --rig-out o.mov", ".mp4 のファイル");
-    err("a.png b.svg --layers l.txt --rig r.txt --rig-out o.mp4", "同じ数だけ書きます（書いた順の組。今は 0 と 1）");
-    err("a.png b.svg --layers l.txt --rig r.txt --rig-motion m.txt --rig-out o.mp4 --rig-fps 29.97", "--rig-fps は整数");
-    err("a.png b.svg --layers l.txt --rig r.txt --rig-motion m.txt --rig-out o.mp4 --rig-line-step 2.5", "--rig-line-step は整数");
-    err("a.png b.svg --layers l.txt --rig r.txt --rig-source input", "--rig-source は shapes・pixels");
-    assert!(usage().contains("--rig-source shapes|pixels"));
-
-    // 中身の誤りは、入力の絵を読む前に、ファイルと行の番号を付けて止める
-    let d = std::env::temp_dir().join(format!("kasane-rig-{}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    let p = |n: &str| d.join(n).to_string_lossy().into_owned();
-    let go = |l: &str, r: &str, m: &str, out: &str| {
-        for (n, t) in [("l.txt", l), ("r.txt", r), ("m.txt", m)] {
-            std::fs::write(p(n), t).unwrap();
-        }
-        run_args([p("none.bmp"), p("o.svg"), "--layers".into(), p("l.txt"), "--rig".into(), p("r.txt"), "--rig-motion".into(), p("m.txt"), "--rig-out".into(), p(out)].into_iter())
-    };
-    for (l, r, m, msg) in [
-        ("bg n=5\nfg n=5 bone=hed", "head - 1 2", "key head 0:0", "l.txt: 2行目: 層 fg: 知らない骨です: hed"),
-        ("bg bone=t:1", "t - 1 2 3 4", "key t 0:0", "l.txt: 1行目: 層 bg: 骨 t の区間は 0〜0"),
-        ("bg n=5", "head - 1", "key head 0:0", "r.txt: 1 行目: 骨 head の座標"),
-        ("bg n=5", "head - 1 2", "\nkey hed 0:0", "m.txt: 2 行目: 知らない骨です: hed"),
-    ] {
-        let (code, e) = go(l, r, m, "o.mp4");
-        assert!(code == 1 && e.contains(msg), "{l} / {r} / {m}: {code} {e}");
-    }
-    // 読むファイルと書き先が同じなら止める（GDR-CLI-007）
-    std::fs::copy(p("m.txt"), p("m.mp4")).unwrap();
-    let (code, e) = run_args([p("none.bmp"), p("o.svg"), "--layers".into(), p("l.txt"), "--rig".into(), p("r.txt"), "--rig-motion".into(), p("m.mp4"), "--rig-out".into(), p("m.mp4")].into_iter());
-    std::fs::remove_dir_all(&d).unwrap();
-    assert!(code == 2 && e.contains("--rig-motion") && e.contains("--rig-out"), "{code} {e}");
 }

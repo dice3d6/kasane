@@ -149,17 +149,6 @@ lay2=$work/layers2.txt
 printf 'bg n=150 depth=0.2\nhead n=80 region=eye.txt move=nod\n' > "$lay2"
 case_ par_camera_j3 "$img" a.svg --layers "$lay" --camera c.mp4 -s 200 -j 3
 case_ par_anim_j3 "$img" a.svg --layers "$lay2" --anim an.mp4 -s 200 -j 3
-# 骨組みで動かす（GDR-ANIM-049・050）: 点の骨の親子・線の骨の曲げ（区間で分けた層・soft・lag）・動き 2 本を 1 回で。スレッドの数・動かす絵・コマの速さを変えて
-echo '620 200 900 200 900 420 620 420' > "$work/arm.txt"
-lay4=$work/layers4.txt
-printf 'bg n=150\nhead n=80 region=eye.txt bone=head\narm n=80 region=arm.txt bone=arm\narmU n=40 region=fg.txt bone=arm:0\n' > "$lay4"
-printf 'body - 400 700\nhead body 450 600\narm body 620 310 760 300 900 340 soft=0.5\n' > "$work/bones.txt"
-printf 'len=1\nwave body.sy amp=0.05 sec=1\nkey head 0:0 0.5:20 1:0\nwave arm amp=12 sec=1 lag=0.3\n' > "$work/m1.txt"
-printf 'len=0.5 loop=off\nkey arm.0 0:0 0.5:-30\nkey arm.1 ease=linear 0:0 0.5:60\nkey body.x 0:0 0.5:40\n' > "$work/m2.txt"
-rg=(--layers "$lay4" -s 200 --rig "$work/bones.txt" --rig-motion "$work/m1.txt" --rig-out m1.mp4 --rig-motion "$work/m2.txt" --rig-out m2.mp4)
-case_ rig_j1 "$img" a.svg "${rg[@]}" -j 1
-case_ rig_j3 "$img" a.svg "${rg[@]}" -j 3
-case_ rig_pixels "$img" a.svg "${rg[@]}" --rig-source pixels --rig-fps 12 --rig-back ff0000 --aspect 1:1
 # 野火と黒い穴（GDR-DEV-013 の段 0）: 既定・紙と虹のパレット・2 段と重ねと最後の燃え方／golden と spiral の軌跡・2 枚の絵とまっすぐの道と筋
 fx=(-q draft -n 100 -s 200 --effect e.mp4)
 case_ fire_build "$img" a.svg "${fx[@]}" --effect-type wildfire --effect-len 10
@@ -179,8 +168,6 @@ while IFS= read -r line; do
   msg=$(eval "\"$k\" \"$img\" \"$work/e.svg\" $line" 2>&1 | head -1)
   echo "err [$line] $msg" >> "$sums"
 done <<'EOF'
---rig r.txt --rig-motion m.txt --rig-out o.mp4
---layers l.txt --rig r.txt --rig-out o.mp4
 --shape digit --digit-chars ／＼ --digit-order pi
 --shape digit --digit-chars ／＼ --digit-set 01
 --shape digit --digit-grid 24 --digit-order random
