@@ -6,6 +6,12 @@ This is a translation; the Japanese `CHANGELOG.md` is primary.
 
 Versions follow [SemVer](https://semver.org/). The yardstick for compatibility is what the usage (`kasane -h`, the README, and `docs/`) describes: breaking it raises the major number (2.0.0), adding to it raises the minor number (1.1.0), and fixes and speed-ups raise the patch number (1.0.1). The same version, the same environment, and the same settings give the same result (a new version may change the picture through fixes to the search; such changes are noted here).
 
+## 1.5.0 (2026-12-22)
+
+### Added
+
+- **Shape of the sculpture's pieces:** `--orbit-piece shard|needle|diamond` turns the shapes of `--orbit` into shards, needles, or diamonds only while the view is sideways. The front and back pictures do not change. Values are `--orbit-piece-*`
+
 ## 1.4.0 (2026-12-22)
 
 ### Added

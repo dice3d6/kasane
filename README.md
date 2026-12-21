@@ -281,6 +281,7 @@ kasane a.jpg out.svg -q low --morph morph.mp4 --to b.jpg
 ```sh
 kasane a.jpg out.svg --orbit out.mp4 --orbit-to b.jpg
 kasane a.jpg out.svg -q low --orbit out.mp4 --orbit-to b.jpg --orbit-way once   # 真裏の絵で終わる（速く試す）
+kasane a.jpg out.svg --orbit out.mp4 --orbit-to b.jpg --orbit-piece needle       # 回っている間だけ、部品が針になる
 ```
 
 2 枚の絵の図形を、重ねた順に奥行きへ並べて背中合わせにし、カメラが回り込む動画（既定は 1 周 14 秒ほど。最後が頭につながります）を書きます。正面では入力の絵、横からは破片の雲、真裏では `--orbit-to` の絵に見えます。
@@ -288,6 +289,7 @@ kasane a.jpg out.svg -q low --orbit out.mp4 --orbit-to b.jpg --orbit-way once   
 - **真裏の絵:** 入力の縦横比に真ん中で切り抜き、同じ設定で描きます。図形の種類と数は `--orbit-to-shape`・`--orbit-to-n` で替えられます
 - **SVG:** 入力の絵を書きます。図形は半透明なので、先に描いた真裏の絵の透けを下地にして入力の絵を描き、正面で裏の絵が見えないようにします。その下地も SVG に入ります。真裏では、入力の絵の透けは打ち消していません
 - **動き:** 止まる長さ `--orbit-hold`・半周の長さ `--orbit-turn`・1 周か真裏で終わるか `--orbit-way loop|once`・向き `--orbit-dir right|left`・見下ろす角度 `--orbit-pitch`・奥行き `--orbit-depth`・カメラの距離 `--orbit-camera`。ほかの値は `kasane -h` の終わりにあります
+- **部品の形:** `--orbit-piece shard|needle|diamond` で、横を向く間だけ、図形が破片（ふぞろいな三角）・針（両端のとがった細い形）・ひし形に変わります。正面と真裏の絵と SVG は変わりません（付けなければ元の形のまま）。とがり具合 `--orbit-piece-sharp`（大きいほど細く鋭い）・大きさ `--orbit-piece-size`・長さの上限 `--orbit-piece-max`・破片のふぞろいさ `--orbit-piece-rough`・変わる角度 `--orbit-piece-change`。図形の数が少ないほど（`-n`・`-q low`）、1 つ 1 つの形がよく見えます
 - **まわり:** 色は `--orbit-back`。`--aspect` を付けると、余白はぼかした絵ではなくこの色になり、絵の縁からはみ出した図形も見えます
 - 図形の数の既定は 15000（`-n`・作風の数があればそちら）。`--region`・`--holes`・`--ground` とは一緒に使えません。入力の透明は見ません
 - 絵を 2 枚描くので時間は 2 倍ほどかかります。既定（長い辺 800px）で 1 分弱、`-q low` で 10 秒ほど（10 スレッド）

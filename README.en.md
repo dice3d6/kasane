@@ -281,6 +281,7 @@ After drawing the input picture (A), it draws B at the same size and settings, p
 ```sh
 kasane a.jpg out.svg --orbit out.mp4 --orbit-to b.jpg
 kasane a.jpg out.svg -q low --orbit out.mp4 --orbit-to b.jpg --orbit-way once   # end on the picture behind (a quick try)
+kasane a.jpg out.svg --orbit out.mp4 --orbit-to b.jpg --orbit-piece needle       # the pieces turn into needles only while circling
 ```
 
 Lines up the shapes of two pictures in depth, in the order they were stacked and back to back, and writes a video of the camera circling them (by default one turn takes about 14 seconds, and the end joins the start). From the front you see the input picture, from the side a cloud of fragments, and from behind the `--orbit-to` picture.
@@ -288,6 +289,7 @@ Lines up the shapes of two pictures in depth, in the order they were stacked and
 - **Picture behind:** It is center-cropped to the input's aspect ratio and drawn with the same settings. The shape kind and count can be changed with `--orbit-to-shape` and `--orbit-to-n`
 - **SVG:** The input picture is written. The shapes are semi-transparent, so the picture behind is drawn first and its show-through is used as the ground for drawing the input picture; that way the picture behind is not visible from the front. That ground is included in the SVG. From behind, the show-through of the input picture is not cancelled
 - **Motion:** Length of the stops `--orbit-hold`, length of a half turn `--orbit-turn`, a full turn or ending behind `--orbit-way loop|once`, direction `--orbit-dir right|left`, angle of looking down `--orbit-pitch`, depth `--orbit-depth`, camera distance `--orbit-camera`. The other values are at the end of `kasane -h`
+- **Shape of the pieces:** With `--orbit-piece shard|needle|diamond`, the shapes turn into shards (irregular triangles), needles (thin, pointed at both ends), or diamonds only while the view is sideways. The front and back pictures and the SVG do not change (without the option, the shapes stay as they are). Sharpness `--orbit-piece-sharp` (larger is thinner and sharper), size `--orbit-piece-size`, length limit `--orbit-piece-max`, irregularity of shards `--orbit-piece-rough`, angles of the change `--orbit-piece-change`. The fewer the shapes (`-n`, `-q low`), the easier each one is to see
 - **Surroundings:** The color is `--orbit-back`. With `--aspect`, the margins are filled with this color instead of a blurred picture, and shapes that stick out of the edges of the picture are visible there
 - The default number of shapes is 15000 (`-n` or the style's number is used if present). Cannot be used with `--region`, `--holes`, or `--ground`. Transparency in the input is ignored
 - Since two pictures are drawn, it takes about twice as long: just under 1 minute by default (long side 800px), about 10 seconds with `-q low` (10 threads)
