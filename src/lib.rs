@@ -38,6 +38,7 @@ mod mask;
 mod morph;
 mod movie;
 mod opts;
+mod orbit;
 mod order;
 mod palette;
 mod parts;
@@ -101,6 +102,7 @@ mod arch {
         ("scenario", 2),
         ("layers", 2),
         ("breathe", 2),
+        ("orbit", 2),
         // 3 入口
         ("cli", 3),
         ("ffi", 3),

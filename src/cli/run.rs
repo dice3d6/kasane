@@ -78,8 +78,8 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
     let start0 = if o.video_out.is_some() { o.grain_set.num("start") } else { o.video_set.nums("start")[0] };
     let mut src = if effect::video::is_video(&o.input) { video_poster(&o.input, start0)? } else { bmp::load(&o.input)? };
     if src.opaque.is_some() {
-        if o.morph.is_some() {
-            say!("入力に透明な所がありますが、--morph では透明を見ずに描きます");
+        if o.morph.is_some() || o.orbit.is_some() {
+            say!("入力に透明な所がありますが、{} では透明を見ずに描きます", if o.morph.is_some() { "--morph" } else { "--orbit" });
             src.opaque = None;
         } else if src.opaque.as_ref().is_some_and(|op| !op.contains(&true)) {
             return Err("入力の絵に不透明な画素がありません（全部が透明です）".into());
@@ -187,7 +187,9 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
     }
     let started = std::time::Instant::now();
     // 描いてから動画にする出口は、置いた図形と描き終えた絵を使う（GDR-ANIM-054）
-    let extra = Extra { keep: show(o).is_some(), ..Extra::default() };
+    // 彫刻は 2 枚目を先に描き、その透けた絵を下地にして 1 枚目を探す（GDR-ANIM-052）
+    let back = if o.orbit.is_some() { Some(orbit_back(&cm, &work, &Layer { n: scale(ls[0].n), ..ls[0].clone() }, started)?) } else { None };
+    let extra = Extra { keep: show(o).is_some(), under: back.as_ref().map(|b| (&b.under[..], b.meta.clone())), ..Extra::default() };
     let mut drawn = Vec::new();
     for (ly, own) in ls.iter().zip(&own) {
         let ly = Layer { n: scale(ly.n), ..ly.clone() };
@@ -215,6 +217,9 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
         let (ly, d) = &drawn[0];
         write_file(&o.output, &svg(&cm, &work, &[(ly, d)]))?;
         say!("→ {}（描いた結果の画質は scripts/quality.sh で測る）", o.output);
+        if let (Some(mp4), Some(b)) = (&o.orbit, &back) {
+            write_orbit(&cm, &work, d, b, mp4)?;
+        }
         if let Some(mp4) = &o.breathe {
             write_breathe(&cm, &work, ly, d, mp4, started)?;
         }
@@ -419,6 +424,9 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
     if let ground::Src::Color(c) = ground::parse(&o.ground) {
         avg = c;
     }
+    if let Some(c) = x.base {
+        avg = c;
+    }
     if !pal.is_empty() && !x.quiet {
         say!("{}パレット: {}", if ly.name.is_empty() { String::new() } else { format!("層 {}: ", ly.name) }, palette::label(&pal));
     }
@@ -454,6 +462,11 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
             say!("下地: {} の{}（{sw}×{sh} に {}）を残し、その上に描きます（SVG・--movie・--quiz にも入ります）", o.ground, if matches!(ground::parse(&o.ground), ground::Src::Video(_)) { "コマ" } else { "絵" }, o.ground_set.str("fit"));
         }
         d_ground = Some((ground::base64(&ground::bmp(&bytes, w, h)), meta));
+    }
+    if let Some((px, meta)) = &x.under {
+        cur.copy_from_slice(px);
+        let bytes: Vec<u8> = cur.iter().map(|v| *v as u8).collect();
+        d_ground = Some((ground::base64(&ground::bmp(&bytes, w, h)), meta.clone()));
     }
     let plan = Plan { shapes: ly.n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch, reseed: x.reseed };
     let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, ground: None, clip, shapes: String::new(), count: 0, by_kind: [0; 4], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette, canvas: None, placed: Vec::new(), start: Vec::new() };

@@ -3,7 +3,7 @@
 //! `video`（動画の出口）・`svg`（SVG と metadata）・`tests`。共有する型（`Opt`・`Work`・`Drawn`・`Common` など）はここに置き、子のファイルは `use super::*` で読む
 
 use crate::effect::Fx as _;
-use crate::{anim, audio, bmp, breathe, camera, dgrid, digit, effect, finale, fit, glyph, order, grain, ground, hype, iocheck, layers, mask, morph, movie, opts, palette, parts, platform, prep, quiz, raster, rng, scenario, silhouette, synth, textblock, textsrc};
+use crate::{anim, audio, bmp, breathe, camera, dgrid, digit, effect, finale, fit, glyph, order, grain, ground, hype, iocheck, layers, mask, morph, movie, opts, orbit, palette, parts, platform, prep, quiz, raster, rng, scenario, silhouette, synth, textblock, textsrc};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -59,6 +59,8 @@ const USAGE: &str = "使い方: kasane 入力 出力.svg [オプション]
       --video FILE   入力の動画（.mp4・.mov・.m4v）の各コマを図形で描いた MP4。図形の粒度が時刻で変わる（粗い → 細かい など。
                     値は --video-*。使い方の終わり）。--movie は 1 枚の絵の制作の過程、--video は動画そのものを描く。
                     図形の数の既定は 12000・評価の大きさの既定は 480。SVG は最後のコマの図形
+      --orbit FILE   彫刻の動画: 重ねた順に奥行きへ並べた図形の雲をカメラが回り込み、正面は入力・真裏は --orbit-to の絵になる
+                    （--orbit-to 絵 が要る。値は --orbit-*。使い方の終わり）。図形の数の既定は 15000。SVG は入力の絵
       --breathe FILE  種だけを替えて描いた同じ絵を輪にして回し、止まった絵が息をするように揺れる動画（値は --breathe-*。使い方の終わり）。
                     図形の数の既定は 2500。SVG は輪の 0 枚目
       --quiz FILE    クイズの演出の動画（21 秒ほど。題 → 図形が飛んできて収まる → 白黒から色へ鮮明に → ヒント → 正解は… → 写真へ）
@@ -166,6 +168,9 @@ struct Opt {
     /// 種だけを替えた絵を輪にして回す動画の出口と値（GDR-ANIM-054）
     breathe: Option<String>,
     breathe_set: opts::Set,
+    /// 2 枚の絵の図形を奥行きに並べてカメラが回る動画の出口と値（GDR-ANIM-052）
+    orbit: Option<String>,
+    orbit_set: opts::Set,
     /// 図形の数を、動画の既定（`show`）で決めた
     show_shapes: bool,
     /// 動画の画面の比（GDR-IO-006）
@@ -371,9 +376,10 @@ fn usage() -> String {
     let digit = digit::defaults().usage();
     let stream = parts::stream::defaults().usage();
     let br = breathe::defaults().usage();
+    let ob = orbit::defaults().usage();
     format!(
         "{USAGE}\n\n部品箱の刺激の演出（--parts-hype と一緒に。倍率は 0 でなし・1 で既定。秒はコマに丸める。番号は 1 特大 … 6 超極小）:\n{}\n部品箱の動画に差し込む曲（MP4 に AAC で入れる。GDR-IO-017）:\n      --parts-music ファイル  曲（MP3・M4A・WAV・AIFF など OS が読める音。曲の条件は使う人の責任）\n      --parts-music-loop  使う区間が動画より短いとき繰り返す\n{music}{au}\n部品箱の動画の合図の表（{{名前}}.cues.txt。時刻・種類 land big box charge reveal finale・強さ。GDR-ANIM-029）:\n      --parts-cues ファイル  書き先（既定は動画の名前.cues.txt）\n      --no-parts-cues  書かない\n{cu}\n部品箱の動画の効果音（合図の表の行の時刻に鳴らす。GDR-IO-018）:\n      --parts-se 種類=ファイル[@倍率]+ファイル…,…  種類は land big box charge reveal finale。+ で並べると選び方で替わる。big を書かなければ land の音。
-                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画の完成形（写真）に重ねる文字（何段でも。段は順に出る。段ごとの値はカンマで。GDR-ANIM-030）:\n      --parts-finale-text 文字  1 段（何回でも書ける。| でも段を分ける）\n      --parts-finale-cta  既定の文言 2 段（「詳細は説明欄に ↓」・「チャンネル登録・高評価もよろしくね」）\n{fi}部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}\n野火（--effect-type wildfire・wildfire-away と一緒に。秒の値で長さが足りなければ誤り。GDR-ANIM-031）:\n{fire}\n色の動きの組のキー（--effect-motion 色,…:キー=値:…。その型で使わないキーは誤り。GDR-ANIM-047）:\n{motion}\n黒い穴（--effect-type blackhole-away・blackhole-build と一緒に。穴の中心は --effect-at・既定は絵の真ん中。秒の値で長さが足りなければ誤り。GDR-ANIM-041）:\n{hole}\n野火の動画の層（入力・--effect-under に動画 .mp4・.mov・.m4v を書いたとき。層 0 が入力・層 k が k 番目の --effect-under。層ごとの値はカンマで。GDR-ANIM-036）:\n{video}\n動画を図形で描き、図形の粒度を時刻で変える（--video と一緒に。各コマはその時刻の粒度で描き上げた絵。図形はコマをまたいで引き継ぐ。GDR-ANIM-037・GDR-FIT-017）:\n{grain}\n数字の図形（--shape digit と一緒に。GDR-FIT-016）:\n{digit}\n部品箱の動画の部品の出し方（--parts と一緒に）:\n      --parts-ui box|stream  box は箱 UI（既定。箱から部品を運ぶ）・stream はストリーム UI（箱を使わず、右から流れる列の部品が左の端から絵へはまる。数字の図形なら数字の列が数字の図形に変わる）\nストリーム UI の値（--parts-ui stream と一緒に）:\n{stream}\n息をする静止画（--breathe と一緒に。GDR-ANIM-054）:\n{br}",
+                    ファイルの代わりに synth で kasane が作る音・none で音無し。=のない synth は 5 種類（finale 以外）をまとめて synth に（書いた種類が勝つ）\n{se}\nはまる音を図形から作る（--parts-se の land・big に synth と書く。叩いた膜の固有振動の比を形から・基音を大きさから・音色と響きを色から・左右を位置から。GDR-IO-020）:\n{sy}\n答えのジャジャーン（--parts-se の reveal・finale に synth と書く。金管の和音・シンバル・キック・締めのティンパニ。GDR-IO-021）:\n{ff}\nドラムロール（--parts-se の charge に synth と書く。答えの瞬間に鳴り終わる。GDR-IO-021）:\n{dr}\n箱の音（--parts-se の box に synth と書く。風が通る音。GDR-IO-021）:\n{wh}\n部品箱の動画の完成形（写真）に重ねる文字（何段でも。段は順に出る。段ごとの値はカンマで。GDR-ANIM-030）:\n      --parts-finale-text 文字  1 段（何回でも書ける。| でも段を分ける）\n      --parts-finale-cta  既定の文言 2 段（「詳細は説明欄に ↓」・「チャンネル登録・高評価もよろしくね」）\n{fi}部品箱の動画のジングル（場面で 1 回鳴らす短い曲。鳴っている間は曲を止める。GDR-IO-019）:\n      --parts-jingle 場所=ファイル[@倍率]+ファイル…,…  場所は open charge reveal finale end（end は鳴り終わりを動画の終わりに合わせる）。+ で並べると動画ごとに替わる（--parts-jingle-index）\n      --parts-jingle-extend  最後のジングルが鳴り終わるまで完成形を延ばす\n{ji}\n野火（--effect-type wildfire・wildfire-away と一緒に。秒の値で長さが足りなければ誤り。GDR-ANIM-031）:\n{fire}\n色の動きの組のキー（--effect-motion 色,…:キー=値:…。その型で使わないキーは誤り。GDR-ANIM-047）:\n{motion}\n黒い穴（--effect-type blackhole-away・blackhole-build と一緒に。穴の中心は --effect-at・既定は絵の真ん中。秒の値で長さが足りなければ誤り。GDR-ANIM-041）:\n{hole}\n野火の動画の層（入力・--effect-under に動画 .mp4・.mov・.m4v を書いたとき。層 0 が入力・層 k が k 番目の --effect-under。層ごとの値はカンマで。GDR-ANIM-036）:\n{video}\n動画を図形で描き、図形の粒度を時刻で変える（--video と一緒に。各コマはその時刻の粒度で描き上げた絵。図形はコマをまたいで引き継ぐ。GDR-ANIM-037・GDR-FIT-017）:\n{grain}\n数字の図形（--shape digit と一緒に。GDR-FIT-016）:\n{digit}\n部品箱の動画の部品の出し方（--parts と一緒に）:\n      --parts-ui box|stream  box は箱 UI（既定。箱から部品を運ぶ）・stream はストリーム UI（箱を使わず、右から流れる列の部品が左の端から絵へはまる。数字の図形なら数字の列が数字の図形に変わる）\nストリーム UI の値（--parts-ui stream と一緒に）:\n{stream}\n彫刻（--orbit と一緒に。GDR-ANIM-052）:\n{ob}\n息をする静止画（--breathe と一緒に。GDR-ANIM-054）:\n{br}",
         hype::defaults().usage()
     )
 }
@@ -520,7 +526,11 @@ struct Drawn {
 
 /// 描き方の足し前（`draw_with`）。既定は何も足さない
 #[derive(Default)]
-struct Extra {
+struct Extra<'a> {
+    /// 下地の色（パレット・作風の色より優先する。GDR-ANIM-052）
+    base: Option<[f64; 3]>,
+    /// メモリの中の下地（8 bit に丸めた w×h の絵と、metadata の行。SVG にも入る。GDR-FIT-025 の残す形と同じ道）
+    under: Option<(&'a [f64], String)>,
     /// 探索の種を途中から替える（境目の番号・種。GDR-ANIM-054）
     reseed: Option<(usize, u64)>,
     /// 置いた図形・描き終えた絵と範囲・始めの絵を返す

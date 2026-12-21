@@ -1085,6 +1085,31 @@ fn show_args() {
     }
 }
 
+/// 彫刻 `--orbit`（GDR-ANIM-052）の引数
+#[test]
+fn orbit_args() {
+    let err = |s: &str, want: &str| {
+        let e = args(&format!("a.png b.svg {s}")).unwrap_err();
+        assert!(e.contains(want), "{s}: {e}");
+    };
+    let k = "--orbit c.mp4 --orbit-to d.png";
+    let o = args(&format!("a.png b.svg {k}")).unwrap();
+    assert_eq!((o.shapes, show(&o).unwrap().0), (15000, "--orbit"));
+    assert!(args(&format!("a.png b.svg {k} --aspect 9:16 --shape triangle --orbit-to-shape rect --orbit-to-n 500 --colors 4")).is_ok());
+    err("--orbit c.mp4", "--orbit-to 絵");
+    err("--orbit-to d.png", "--orbit-to は --orbit と一緒に使います");
+    err(&format!("{k} --breathe e.mp4"), "--orbit と --breathe は一緒に使えません");
+    err(&format!("{k} --region r.txt"), "--region");
+    err(&format!("{k} --holes r.txt"), "--holes");
+    err(&format!("{k} --ground 000000"), "--ground");
+    err(&format!("{k} --movie m.mp4"), "--movie");
+    err(&format!("{k} --orbit-to-shape digit"), "digit は使えません");
+    err(&format!("{k} --orbit-to-n 10.5"), "整数");
+    err(&format!("{k} --orbit-camera 1"), "より大きく");
+    err(&format!("{k} --orbit-flip 1,2"), "3 つ");
+    err("--orbit d.mp4 --orbit-to d.mp4", "d.mp4");
+}
+
 /// 種を途中から替えても、境目までの図形は同じ（色を絵から選ぶときも。GDR-ANIM-054）
 #[test]
 fn reseed_keeps_the_first_shapes() {
@@ -1098,7 +1123,7 @@ fn reseed_keeps_the_first_shapes() {
         let ly = Layer { name: String::new(), n: 40, region: None, holes: None, input: None, fill: o.fill, grow: 0.0, depth: 0.0, kinds: o.kinds, colors: o.colors, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
         let t0 = std::time::Instant::now();
         let a = draw(&cm, &work, &ly, t0).unwrap();
-        let mk = |i| draw_with(&cm, &work, &ly, t0, &Extra { reseed: Some((at, breathe::seed_of(0, i))), keep: true, quiet: true }).unwrap();
+        let mk = |i| draw_with(&cm, &work, &ly, t0, &Extra { reseed: Some((at, breathe::seed_of(0, i))), keep: true, quiet: true, ..Extra::default() }).unwrap();
         (a.shapes, mk(1), mk(2))
     };
     for s in ["", "--colors 4"] {

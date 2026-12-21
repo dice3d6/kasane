@@ -174,6 +174,12 @@ case_ breathe "$img" a.svg "${br[@]}"
 case_ breathe_j1 "$img" a.svg "${br[@]}" -j 1
 case_ breathe_keep0 "$img" a.svg "${br[@]}" --breathe-keep 0 --breathe-rate 12 --style poster
 case_ breathe_region "$img" a.svg "${br[@]}" --region "$work/fg.txt" --aspect 1:1 --colors 5
+# 彫刻（GDR-ANIM-052）: 楕円・三角形と長方形で真裏で終わる形・画面の比と左回り・-j
+ob=(-q draft -n 400 -s 160 --orbit o.mp4 --orbit-to "$work/flip.png" --orbit-hold 0.2 --orbit-turn 1)
+case_ orbit "$img" a.svg "${ob[@]}"
+case_ orbit_j1 "$img" a.svg "${ob[@]}" -j 1
+case_ orbit_once "$img" a.svg "${ob[@]}" --shape triangle --orbit-to-shape rect --orbit-to-n 60 --orbit-way once --colors 5
+case_ orbit_tall "$img" a.svg "${ob[@]}" --aspect 9:16 --orbit-dir left --orbit-back 203040 --orbit-big 1
 wait
 cat "$part"/* > "$sums"
 # 読み戻し
@@ -206,6 +212,10 @@ done <<'EOF'
 --breathe b.mp4 --movie m.mp4
 --breathe b.mp4 --shape digit
 --breathe b.mp4 --breathe-count 2.5
+--orbit o.mp4
+--orbit o.mp4 --orbit-to x.png --region r.txt
+--orbit o.mp4 --orbit-to x.png --orbit-camera 1
+--orbit o.mp4 --orbit-to x.png --orbit-flip 25,150,40
 EOF
 
 mkdir -p "$base"
