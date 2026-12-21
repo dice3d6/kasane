@@ -348,7 +348,7 @@ mod tests {
         }).collect();
         let t = Target { w, h, px, mask: vec![true; w * h], params: fit::Params::default(), palette: Vec::new(), digit: None };
         let n = 64;
-        let plan = Plan { shapes: n, searches: 2, threads: 3, seed: 7, max_r0: 16.0, pow: 3.0, batch: 4 };
+        let plan = Plan { shapes: n, searches: 2, threads: 3, seed: 7, max_r0: 16.0, pow: 3.0, batch: 4, reseed: None };
         let avg = {
             let mut a = [0.0; 3];
             for c in t.px.as_chunks::<3>().0 {

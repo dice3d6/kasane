@@ -70,9 +70,19 @@ pub struct Plan {
     pub pow: f64,
     /// 1 ラウンドで同時に探す数（M）（GDR-PERF-002）
     pub batch: usize,
+    /// この番号より後の探索だけ種を替える（境目の番号・種。`--breathe` の描き直し。GDR-ANIM-054）
+    pub reseed: Option<(usize, u64)>,
 }
 
 impl Plan {
+    /// 番号 n の探索の種
+    pub fn seed_at(&self, n: usize) -> u64 {
+        match self.reseed {
+            Some((at, s)) if n > at => s,
+            _ => self.seed,
+        }
+    }
+
     /// 探索 n（1 から）の最大の半径。初めは大きく、だんだん細かく
     pub fn max_r(&self, n: usize) -> f64 {
         (self.max_r0 * (1.0 - n as f64 / self.shapes as f64).powf(self.pow)).max(MAX_R_FLOOR)

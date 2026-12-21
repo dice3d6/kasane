@@ -126,7 +126,7 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
             return Err(format!("--effect-at は絵の中（0〜{}, 0〜{}）です: {x},{y}", src.w, src.h));
         }
     }
-    if o.movie.is_some() || o.quiz.is_some() || o.camera.is_some() || o.anim.is_some() || o.morph.is_some() || o.effect.is_some() {
+    if o.movie.is_some() || o.quiz.is_some() || o.camera.is_some() || o.anim.is_some() || o.morph.is_some() || o.effect.is_some() || show(o).is_some() {
         movie::check_tool()?;
     }
     let long = (src.w.max(src.h) as f64).min(if o.video_out.is_some() { grain::DEFAULT_SIZE } else { 800.0 });
@@ -182,11 +182,16 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
 
     // 層だけの目標の絵（GDR-LAYER-006）: 描く前に全部読み、大きさの違いで長い探索を無駄にしない
     let own: Vec<Option<Work>> = ls.iter().map(|l| l.input.as_deref().map(|f| layer_input(f, &l.name, &work, size)).transpose()).collect::<Result<_, _>>()?;
+    if o.show_shapes && let Some((k, _, n)) = show(o) {
+        say!("図形の数は {k} の既定の {n} です（-n で変えられます）");
+    }
     let started = std::time::Instant::now();
+    // 描いてから動画にする出口は、置いた図形と描き終えた絵を使う（GDR-ANIM-054）
+    let extra = Extra { keep: show(o).is_some(), ..Extra::default() };
     let mut drawn = Vec::new();
     for (ly, own) in ls.iter().zip(&own) {
         let ly = Layer { n: scale(ly.n), ..ly.clone() };
-        let d = draw(&cm, own.as_ref().unwrap_or(&work), &ly, started)?;
+        let d = draw_with(&cm, own.as_ref().unwrap_or(&work), &ly, started, &extra)?;
         let label = if d.name.is_empty() { String::new() } else { format!("層 {}: ", d.name) };
         let mix = if cm.digit.as_ref().is_some_and(|d| d.order.fill().is_some()) {
             format!("。字 {}・楕円 {}・三角形 {}・長方形 {}", d.by_kind[3], d.by_kind[0], d.by_kind[1], d.by_kind[2])
@@ -210,6 +215,9 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
         let (ly, d) = &drawn[0];
         write_file(&o.output, &svg(&cm, &work, &[(ly, d)]))?;
         say!("→ {}（描いた結果の画質は scripts/quality.sh で測る）", o.output);
+        if let Some(mp4) = &o.breathe {
+            write_breathe(&cm, &work, ly, d, mp4, started)?;
+        }
         if let (Some(mp4), Some(to)) = (&o.morph, &o.to) {
             // モーフィング: B を A と同じ大きさ・設定で描き、図形どうしを補間する（GDR-ANIM-002）
             let mut wb = Work { px: raster::fit_to(&bmp::load(to)?, work.w, work.h), ow: work.ow, oh: work.oh, w: work.w, h: work.h, k: work.k, opaque: None, orig: None, hi: None };
@@ -337,6 +345,11 @@ fn layer_input(f: &str, name: &str, work: &Work, size: f64) -> Result<Work, Stri
 
 /// 層を 1 つ描く
 pub(super) fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant) -> Result<Drawn, String> {
+    draw_with(cm, work, ly, started, &Extra::default())
+}
+
+/// 層を 1 つ描く（足し前 x の分だけ `draw` と違う）
+pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time::Instant, x: &Extra) -> Result<Drawn, String> {
     let (w, h, k) = (work.w, work.h, work.k);
     let read = |p: &Option<String>| p.as_deref().map(|f| Area::read(f, work.ow, work.oh)).transpose();
     let (region, holes) = (read(&ly.region)?, read(&ly.holes)?);
@@ -388,7 +401,7 @@ pub(super) fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Ins
         (Some(p), _) => p.clone(),
         (None, Some(n)) => {
             let p = palette::kmeans(&px, &m, w, h, n, o.seed);
-            if p.len() < n {
+            if p.len() < n && !x.quiet {
                 say!("絵の色が少ないので、パレットは {} 色です", p.len());
             }
             p
@@ -406,8 +419,10 @@ pub(super) fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Ins
     if let ground::Src::Color(c) = ground::parse(&o.ground) {
         avg = c;
     }
-    if !pal.is_empty() {
+    if !pal.is_empty() && !x.quiet {
         say!("{}パレット: {}", if ly.name.is_empty() { String::new() } else { format!("層 {}: ", ly.name) }, palette::label(&pal));
+    }
+    if !pal.is_empty() {
         d_palette = palette::label(&pal);
     }
     let min_r = o.min_r.unwrap_or(if pal.is_empty() { fit::MIN_R } else { PALETTE_MIN_R });
@@ -435,11 +450,13 @@ pub(super) fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Ins
             write!(meta, " ground-at={}", o.ground_set.str("at")).unwrap();
         }
         write!(meta, " ground-fit={} ground-screen={sw}x{sh} ground-rect={},{},{},{}", o.ground_set.str("fit"), num1(r.0), num1(r.1), num1(r.2), num1(r.3)).unwrap();
-        say!("下地: {} の{}（{sw}×{sh} に {}）を残し、その上に描きます（SVG・--movie・--quiz にも入ります）", o.ground, if matches!(ground::parse(&o.ground), ground::Src::Video(_)) { "コマ" } else { "絵" }, o.ground_set.str("fit"));
+        if !x.quiet {
+            say!("下地: {} の{}（{sw}×{sh} に {}）を残し、その上に描きます（SVG・--movie・--quiz にも入ります）", o.ground, if matches!(ground::parse(&o.ground), ground::Src::Video(_)) { "コマ" } else { "絵" }, o.ground_set.str("fit"));
+        }
         d_ground = Some((ground::base64(&ground::bmp(&bytes, w, h)), meta));
     }
-    let plan = Plan { shapes: ly.n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
-    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, ground: None, clip, shapes: String::new(), count: 0, by_kind: [0; 4], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette, canvas: None, placed: Vec::new() };
+    let plan = Plan { shapes: ly.n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch, reseed: x.reseed };
+    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, ground: None, clip, shapes: String::new(), count: 0, by_kind: [0; 4], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette, canvas: None, placed: Vec::new(), start: Vec::new() };
     d.ground = d_ground;
     let every = o.every.unwrap_or(ly.n).max(1);
     // 動画の画面（GDR-IO-006）
@@ -508,7 +525,7 @@ pub(super) fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Ins
             m.step(n, now).map_err(|e| format!("動画: {e}"))?;
         }
         if let Some(b) = best
-            && (quiz_texts.is_some() || o.morph.is_some() || o.parts.is_some() || o.effect.is_some())
+            && (quiz_texts.is_some() || o.morph.is_some() || o.parts.is_some() || o.effect.is_some() || x.keep)
         {
             placed.push(*b);
         }
@@ -537,7 +554,7 @@ pub(super) fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Ins
     if st.text_lost > 0 {
         say!("文の字 {} 字は置けませんでした（描いてよい所に掛からない・差が減らない。--digit-order-text-force on で差が増えても置きます）", st.text_lost);
     }
-    if let Some(n) = st.stopped {
+    if let Some(n) = st.stopped.filter(|_| !x.quiet) {
         // 止めた（GDR-FIT-010）: 動画は完成の絵で残りのコマを埋める
         say!(
             "{}評価の RMSE が {} 以下・差がどこでも {} 階調以下になったので、{n}/{} 枚目で止めました",
@@ -556,7 +573,11 @@ pub(super) fn draw(cm: &Common, work: &Work, ly: &Layer, started: std::time::Ins
     if o.morph.is_some() {
         d.placed = placed.clone();
     }
-    if o.camera.is_some() || o.anim.is_some() {
+    if x.keep {
+        d.placed = placed.clone();
+        d.start = base.clone();
+    }
+    if o.camera.is_some() || o.anim.is_some() || x.keep {
         d.canvas = Some((cur.clone(), t.mask.clone()));
     }
     if let Some(m) = mv {

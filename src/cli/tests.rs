@@ -1048,3 +1048,71 @@ fn version_option() {
     assert_eq!(run("--version"), (0, want.clone()));
     assert_eq!(run("-V"), (0, want));
 }
+
+/// 描いてから動画にする出口（`--breathe`。GDR-ANIM-054）の引数
+#[test]
+fn show_args() {
+    let err = |s: &str, want: &str| {
+        let e = args(s).unwrap_err();
+        assert!(e.contains(want), "{s}: {e}");
+    };
+    let o = args("a.png b.svg --breathe c.mp4").unwrap();
+    assert_eq!((o.shapes, o.show_shapes, show(&o)), (2500, true, Some(("--breathe", "c.mp4", 2500))));
+    // 図形の数は 書いた数 → 作風の数 → 動画の既定
+    assert_eq!(args("a.png b.svg --breathe c.mp4 -n 300").unwrap().shapes, 300);
+    assert_eq!(args("a.png b.svg --breathe c.mp4 --style poster").unwrap().shapes, 4500);
+    let o = args("a.png b.svg --breathe c.mp4 --style mono").unwrap();
+    assert_eq!((o.shapes, o.show_shapes), (2500, true));
+    assert!(args("a.png b.svg --breathe c.mp4 --aspect 9:16 --region r.txt --holes h.txt --ground 000000 --colors 5").is_ok());
+    err("a.png b.svg --breathe-count 4", "--breathe-count は --breathe と一緒に使います");
+    err("a.png b.svg --breathe c.mov", "--breathe は .mp4");
+    err("a.png b.svg --breathe c.mp4 --breathe-count 1", "--breathe-count は 2〜60");
+    err("a.png b.svg --breathe c.mp4 --breathe-count 2.5", "整数");
+    err("a.png b.svg --breathe c.mp4 --breathe-keep 1", "0〜0.95");
+    for (a, k) in [
+        ("--movie m.mp4", "--movie"),
+        ("--quiz m.mp4", "--quiz"),
+        ("--morph m.mp4 --to c.png", "--morph"),
+        ("--parts m.mp4 -n 100", "--parts"),
+        ("--effect m.mp4 --effect-type fire", "--effect"),
+        ("--layers l.txt", "--layers"),
+        ("-e 100", "-e"),
+        ("--style sketch --no-paper", "--no-paper"),
+        ("--shape digit", "--shape digit"),
+        ("--style stainedglass", "縁の線"),
+    ] {
+        err(&format!("a.png b.svg --breathe c.mp4 {a}"), k);
+    }
+}
+
+/// 種を途中から替えても、境目までの図形は同じ（色を絵から選ぶときも。GDR-ANIM-054）
+#[test]
+fn reseed_keeps_the_first_shapes() {
+    let run = |s: &str, at: usize, threads: usize| {
+        let mut o = args(&format!("a.png b.svg --breathe c.mp4 -n 40 -s 24 --batch 4 {s}")).unwrap();
+        o.threads = threads;
+        let (w, h) = (24, 18);
+        let px: Vec<f64> = (0..w * h).flat_map(|i| [(i % w * 6) as f64, (i / w * 8) as f64, rng::hash01(9, (i % w / 3) as u64, (i / w / 3) as u64) * 255.0]).collect();
+        let work = Work { ow: w, oh: h, w, h, k: 1.0, px, opaque: None, orig: None, hi: None };
+        let cm = Common { o: &o, size: 24.0, batch: 4, searches: 1, digit: None };
+        let ly = Layer { name: String::new(), n: 40, region: None, holes: None, input: None, fill: o.fill, grow: 0.0, depth: 0.0, kinds: o.kinds, colors: o.colors, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
+        let t0 = std::time::Instant::now();
+        let a = draw(&cm, &work, &ly, t0).unwrap();
+        let mk = |i| draw_with(&cm, &work, &ly, t0, &Extra { reseed: Some((at, breathe::seed_of(0, i))), keep: true, quiet: true }).unwrap();
+        (a.shapes, mk(1), mk(2))
+    };
+    for s in ["", "--colors 4"] {
+        let (a, b, c) = run(s, 20, 1);
+        let shapes = |x: &str| x.split_inclusive("/>").map(String::from).collect::<Vec<_>>();
+        let (a, bs, cs) = (shapes(&a), shapes(&b.shapes), shapes(&c.shapes));
+        let same = |x: &[String], y: &[String]| x.iter().zip(y).take_while(|(p, q)| p == q).count();
+        // 重なりで捨てる分があるので、20 個の番号で置いた数は 20 以下
+        let (x, y, z) = (same(&a, &bs), same(&a, &cs), same(&bs, &cs));
+        assert!(x >= 3 && x < a.len() && y >= 3 && y < a.len() && z >= 3 && z < bs.len(), "{s}: {x} {y} {z} / {}", a.len());
+        assert_eq!(b.placed.len(), b.count);
+        // スレッドの数によらない
+        assert_eq!(run(s, 20, 3).1.shapes, b.shapes);
+        // 境目が 0 なら頭から替わる
+        assert_ne!(shapes(&run(s, 0, 1).1.shapes)[0], a[0], "{s}");
+    }
+}

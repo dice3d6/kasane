@@ -209,7 +209,7 @@ pub(super) fn run_grain(cm: &Common, work: &Work, mp4: &str, n: usize) -> Result
     let min_h = if o.min_r.is_none() && pal.is_empty() { fit::MIN_H } else { 2.0 * min_r };
     let params = Params { alpha: o.alpha, kinds: o.kinds, min_r, min_h, elong: o.elong, cap, circle, digit_min: (o.digit_set.num("min") * 10.0).ceil() / 10.0, tilt: o.digit_set.num("tilt").to_radians(), ..Params::default() };
     let mut t = Target { w, h, px: Vec::new(), mask: vec![true; w * h], params, palette: pal.clone(), digit: cm.digit.clone() };
-    let plan = Plan { shapes: n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch };
+    let plan = Plan { shapes: n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch, reseed: None };
     let kind = match gs.str("grain-curve") {
         "linear" => grain::Kind::Linear,
         "ease" => grain::Kind::Ease,
@@ -333,7 +333,7 @@ pub(super) fn run_grain(cm: &Common, work: &Work, mp4: &str, n: usize) -> Result
     }
     // SVG: 最後のコマの図形
     let ly = Layer { name: String::new(), n, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: o.kinds, colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
-    let mut d = Drawn { name: String::new(), depth: 0.0, avg, ground: None, clip: String::new(), shapes: String::new(), count: follow.list.len(), by_kind: [0; 4], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: String::new(), canvas: None, placed: Vec::new() };
+    let mut d = Drawn { name: String::new(), depth: 0.0, avg, ground: None, clip: String::new(), start: Vec::new(), shapes: String::new(), count: follow.list.len(), by_kind: [0; 4], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: String::new(), canvas: None, placed: Vec::new() };
     let id = cm.digit.as_ref().map_or("kd", |dg| dg.glyphs.id());
     for k in &follow.list {
         d.shapes.push_str(&shape_svg_id(&k.s, id));

@@ -1,13 +1,13 @@
 #!/bin/bash
 # 前後比べの道具（GDR-DEV-006・007・011・013・015・GDR-PERF-003）: 振る舞いを変えない整理の前後で、同じ入力に同じ出力を返すかを比べる。正解のファイルは持たない。
 # 字形は OS のフォントから取るので、基準は機器に依る。基準はコミットせず、整理の前のコミットで save、段ごとに check する。macOS 専用の開発の道具
-# 使い方: scripts/golden.sh save|check [基準の置き場所（既定 tmp/golden）]。組を足したら既定の場所に save し直す（違うときは基準と今の行数と、基準に無い組の数を出す）
+# 使い方: scripts/golden.sh save|check [基準の置き場所（既定 tmp/golden）]。同時に走らせる組の数は GOLDEN_JOBS（既定 6）・使う実行ファイルは GOLDEN_BIN（既定 target/release/kasane。走っている間にビルドし直すなら写しを渡す）。組を足したら既定の場所に save し直す（違うときは基準と今の行数と、基準に無い組の数を出す）
 # 比べるもの: SVG・知らせの文（経過の秒と出力の場所を消す）・--digit-text のテキスト・部品箱の区切りの表・動画（KASANE_RAW_MOV=1 の .raw.mov）・誤りの文
 set -u
 mode=${1:?save か check}
 root=$(cd "$(dirname "$0")/.." && pwd)
 base=${2:-$root/tmp/golden}
-k=$root/target/release/kasane
+k=${GOLDEN_BIN:-$root/target/release/kasane}
 img=$root/examples/in_00.jpg
 # 動画を入力にする組の入力（見本のページには載せていない。前後比べのために残す）
 mov=$root/examples/in_00/effect_aurora.mp4
@@ -26,10 +26,10 @@ printf '%s\n' "$root/examples/icons/flower.png" "$root/examples/icons/heart.png"
 mix=$work/mix.txt
 printf 'きみに\n=(・∀・)\n@%s\n\\=は\n' "$root/examples/icons/heart.png" > "$mix"
 
-# 1 組: 名前・引数（出力は $out/名前.*）。知らせの文は秒とパスを消して比べる
-case_() {
-  local name=$1; shift
-  rm -rf "$out"; mkdir -p "$out"
+# 1 組: 名前・引数（出力は組ごとの場所 $out/名前/）。知らせの文は秒とパスを消して比べる
+one_() {
+  local name=$1 dst=$2 out=$out/$1; shift 2
+  mkdir -p "$out"
   ( cd "$out" && KASANE_RAW_MOV=1 "$k" "$@" ) > "$out/log.txt" 2>&1
   local st=$?
   echo "status $st" >> "$out/log.txt"
@@ -38,8 +38,17 @@ case_() {
   rm "$out/log.txt"
   for f in $(cd "$out" && ls | sort); do
     case $f in *.mp4) continue ;; esac   # MP4 は入れ物に書いた時刻が毎回変わる。.raw.mov で比べる
-    echo "$name/$f $(shasum -a 256 "$out/$f" | cut -d' ' -f1)" >> "$sums"
+    echo "$name/$f $(shasum -a 256 "$out/$f" | cut -d' ' -f1)" >> "$dst"
   done
+  rm -rf "$out"
+}
+# 組は $jobs 個ずつ並べて走らせる（kasane の結果はスレッドの数によらない）。行は組ごとのファイルに書き、最後に書いた順につなぐ
+jobs=${GOLDEN_JOBS:-6}
+part=$work/part; mkdir -p "$part"; no=0
+case_() {
+  no=$((no + 1))
+  while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do sleep 0.05; done
+  one_ "$1" "$part/$(printf %04d $no)" "${@:2}" &
 }
 
 c=(--shape digit -s 400)
@@ -159,6 +168,14 @@ case_ hole_build "$img" a.svg "${fx[@]}" --effect-type blackhole-build --effect-
 case_ hole_move "$img" a.svg "${fx[@]}" --effect-type blackhole-move --effect-hole-to "$img" --effect-hole-path straight --effect-hole-streak 0.8
 # そよぐ（GDR-ANIM-047 の段 0）: 色の組 2 つ・組の範囲・近くの図形（選ぶ処理を分け合う前後で同じか）
 case_ sway_groups "$img" a.svg -q low -n 400 -s 200 --effect e.mp4 --effect-type sway --effect-len 10 --effect-sway "d8665e,c85a55:tol=55:speed=0.75:region=$eye" --effect-sway 2f8597,3f95a0:tol=62:near=0.03
+# 息をする静止画（GDR-ANIM-054）: 既定の作り・全部を替える・色を絵から選ぶ・範囲・画面の比・-j
+br=(-q draft -n 400 -s 160 --breathe b.mp4 --breathe-count 3 --breathe-len 1)
+case_ breathe "$img" a.svg "${br[@]}"
+case_ breathe_j1 "$img" a.svg "${br[@]}" -j 1
+case_ breathe_keep0 "$img" a.svg "${br[@]}" --breathe-keep 0 --breathe-rate 12 --style poster
+case_ breathe_region "$img" a.svg "${br[@]}" --region "$work/fg.txt" --aspect 1:1 --colors 5
+wait
+cat "$part"/* > "$sums"
 # 読み戻し
 "$k" "$img" "$work/m.svg" --style binary --digit-grid 24 --digit-message かさね > /dev/null 2>&1
 echo "read_back $("$k" --digit-read "$work/m.svg" 2>&1 | shasum -a 256 | cut -d' ' -f1)" >> "$sums"
@@ -185,6 +202,10 @@ done <<'EOF'
 --style binary --digit-tilt 0
 --shape digit --digit-message a --digit-order pi
 --shape digit --digit-chars ab -n 1500 --parts p.mp4 --parts-hype --parts-hype-meter-digits on
+--breathe-count 4
+--breathe b.mp4 --movie m.mp4
+--breathe b.mp4 --shape digit
+--breathe b.mp4 --breathe-count 2.5
 EOF
 
 mkdir -p "$base"

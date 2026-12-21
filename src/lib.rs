@@ -17,6 +17,7 @@
 mod anim;
 mod audio;
 mod bmp;
+mod breathe;
 mod camera;
 mod cli;
 mod effect;
@@ -99,6 +100,7 @@ mod arch {
         ("finale", 2),
         ("scenario", 2),
         ("layers", 2),
+        ("breathe", 2),
         // 3 入口
         ("cli", 3),
         ("ffi", 3),

@@ -329,7 +329,7 @@ impl Target {
                     let (x, y, s) = b.place[k];
                     vec![self.block_glyph(cur, x, y, s, d, b.color)]
                 }
-                _ => self.search_round(cur, &em, plan, plan.seed, &ns, fixed),
+                _ => self.search_round(cur, &em, plan, plan.seed_at(n0), &ns, fixed),
             };
             let take = |c: &Shape| c.delta.is_finite() && (text && force || c.delta < 0.0);
             let mut order: Vec<usize> = (0..len).filter(|&i| cands[i].as_ref().is_some_and(take)).collect();

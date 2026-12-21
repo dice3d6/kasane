@@ -93,7 +93,7 @@ pub(super) fn hand_name(a: &str) -> Option<&'static str> {
         ("--no-parts-avalanche", "--parts-avalanche"), ("--no-parts-burst", "--parts-burst"),
     ];
     const HAND: &[&str] = &[
-        "--alpha", "--anim", "--answer", "--aspect", "--batch", "--camera", "--colors", "--draft", "--effect", "--effect-alpha", "--effect-amount", "--effect-at", "--effect-color",
+        "--alpha", "--anim", "--answer", "--aspect", "--batch", "--breathe", "--camera", "--colors", "--draft", "--effect", "--effect-alpha", "--effect-amount", "--effect-at", "--effect-color",
         "--effect-count", "--effect-dim", "--effect-len", "--effect-motion", "--effect-pick", "--effect-region", "--effect-slide", "--effect-sway", "--effect-type", "--effect-under", "--effect-wind", "--every", "--fill", "--frame-memory", "--frame-threads",
         "--ground", "--grow", "--help", "--holes", "--layers", "--morph", "--movie", "--no-paper", "--no-parts-cues", "--palette", "--parts", "--parts-avalanche", "--parts-burst", "--parts-cues",
         "--parts-finale-cta", "--parts-finale-text", "--parts-hype", "--parts-jingle", "--parts-jingle-extend", "--parts-music", "--parts-music-loop", "--parts-pause", "--parts-quiz",
@@ -159,6 +159,9 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
         movie: None,
         video_out: None,
         grain_set: grain::defaults(),
+        breathe: None,
+        breathe_set: breathe::defaults(),
+        show_shapes: false,
         aspect: None,
         camera: None,
         anim: None,
@@ -329,6 +332,7 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
             }
             "--movie" => o.movie = Some(text(&a, it.next())?),
             "--video" => o.video_out = Some(text(&a, it.next())?),
+            "--breathe" => o.breathe = Some(text(&a, it.next())?),
             "--digit-read" => return Err("--digit-read はそれだけで使います（kasane --digit-read 絵.svg）".into()),
             "--quiz" => o.quiz = Some(text(&a, it.next())?),
             "--parts" => o.parts = Some(text(&a, it.next())?),
@@ -500,6 +504,7 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
             s if o.hole_set.take(s, &mut it)? => {}
             s if o.video_set.take(s, &mut it)? => {}
             s if o.grain_set.take(s, &mut it)? => {}
+            s if o.breathe_set.take(s, &mut it)? => {}
             s if o.digit_set.take(s, &mut it)? => {}
             s if o.stream_set.take(s, &mut it)? => {}
             s if o.shot_set.take(s, &mut it)? => {}
@@ -586,6 +591,8 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
     check_parts_sound(&o)?;
     settle_parts(&mut o)?;
     check_video(&mut o)?;
+    // 絵を描いてから動画にする出口（GDR-ANIM-052〜054）
+    check_shows(&mut o)?;
     check_outputs(&o)?;
     Ok(o)
 }

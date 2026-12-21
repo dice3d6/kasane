@@ -221,7 +221,7 @@ fn delta_matches_apply() {
 }
 
 fn plan(shapes: usize, batch: usize, threads: usize) -> Plan {
-    Plan { shapes, searches: 3, threads, seed: 42, max_r0: 8.0, pow: 3.0, batch }
+    Plan { shapes, searches: 3, threads, seed: 42, max_r0: 8.0, pow: 3.0, batch, reseed: None }
 }
 
 fn run_all(t: &Target, p: &Plan) -> (Vec<Option<Shape>>, Vec<f64>, Stats) {
@@ -319,7 +319,7 @@ fn cap_and_circle_are_kept() {
 #[test]
 fn late_searches_use_one_try() {
     // GDR-FIT-012: 最大の半径が下の限りに着いた後だけ、s ≥ 1 の探索は乱択 LATE_TRIES。前半と s = 0 は今のまま
-    let p = Plan { shapes: 1000, searches: 4, threads: 1, seed: 0, max_r0: 100.0, pow: 2.0, batch: 1 };
+    let p = Plan { shapes: 1000, searches: 4, threads: 1, seed: 0, max_r0: 100.0, pow: 2.0, batch: 1, reseed: None };
     let late = (1..=1000).find(|&n| p.max_r(n) <= MAX_R_FLOOR).unwrap();
     assert!(late > 1 && late < 1000);
     assert_eq!(p.tries(late - 1, 1, 60), 60);
