@@ -132,7 +132,7 @@ pub fn write<S: Sink>(parts: &[Part], rig: &Rig, motion: &Motion, k: f64, set: &
     // 働き手の分け方によらないよう、数の多いほう・同じなら早いコマを取る
     let notes = rig.bones.iter().enumerate().filter_map(|(b, bone)| {
         let (n, f) = works.iter().map(|w| w.folds[b]).max_by_key(|&(n, f)| (n, std::cmp::Reverse(f)))?;
-        (n > 0).then(|| format!("骨 {}: 曲げすぎて裏返った三角形があり、塗らずに飛ばしました（いちばん多いのは {:.2} 秒で {n} 個。角度を小さくするか、層を分けて bone={}:区間 で受け持つ所を決める）", bone.name, f as f64 / fps, bone.name))
+        (n > 0).then(|| format!("骨 {}: 曲げすぎて裏返った三角形があり、塗らずに飛ばしました（いちばん多いのは {:.2} 秒で {n} 個。角度を小さくする・骨の soft を大きくする・層を分けて bone={}:区間 で受け持つ所を決める）", bone.name, f as f64 / fps, bone.name))
     }).collect();
     Ok((mov.finish()?, notes))
 }
