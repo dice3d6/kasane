@@ -73,6 +73,8 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
         }
     }
     check_audio(o)?;
+    // 曲が描く絵の曲は、読めない・使う所が曲の外という誤りを描く前に出すため、先に読む（GDR-ANIM-053）
+    let song = song_read(o)?;
     // 動画の入力は、--effect-video-start の最初の値の秒のコマで描く（GDR-ANIM-036）
     // --video は --video-start の秒のコマ（大きさを決める。GDR-ANIM-037）
     let start0 = if o.video_out.is_some() { o.grain_set.num("start") } else { o.video_set.nums("start")[0] };
@@ -219,6 +221,9 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
         say!("→ {}（描いた結果の画質は scripts/quality.sh で測る）", o.output);
         if let (Some(mp4), Some(b)) = (&o.orbit, &back) {
             write_orbit(&cm, &work, d, b, mp4)?;
+        }
+        if let (Some(mp4), Some(s)) = (&o.song, &song) {
+            write_song(&cm, &work, d, s, mp4)?;
         }
         if let Some(mp4) = &o.breathe {
             write_breathe(&cm, &work, ly, d, mp4, started)?;

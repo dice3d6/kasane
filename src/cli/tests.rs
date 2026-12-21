@@ -1110,6 +1110,26 @@ fn orbit_args() {
     err("--orbit d.mp4 --orbit-to d.mp4", "d.mp4");
 }
 
+/// 曲が描く絵 `--song`（GDR-ANIM-053）の引数
+#[test]
+fn song_args() {
+    let err = |s: &str, want: &str| {
+        let e = args(&format!("a.png b.svg {s}")).unwrap_err();
+        assert!(e.contains(want), "{s}: {e}");
+    };
+    let k = "--song c.mp4 --song-music d.wav";
+    let o = args(&format!("a.png b.svg {k}")).unwrap();
+    assert_eq!((o.shapes, show(&o).unwrap().0), (10000, "--song"));
+    assert!(args(&format!("a.png b.svg {k} --aspect 9:16 --region r.txt --ground 000000 --shape rect --song-len 30")).is_ok());
+    err("--song c.mp4", "--song-music 曲");
+    err("--song-music d.wav", "--song-music は --song と一緒に使います");
+    err(&format!("{k} --breathe e.mp4"), "--song と --breathe は一緒に使えません");
+    err(&format!("{k} --parts p.mp4 -n 100"), "--parts");
+    err(&format!("{k} --song-split 100"), "2 つ");
+    err(&format!("{k} --song-len 0.5"), "1〜600");
+    err("--song d.mp4 --song-music d.mp4", "d.mp4");
+}
+
 /// 種を途中から替えても、境目までの図形は同じ（色を絵から選ぶときも。GDR-ANIM-054）
 #[test]
 fn reseed_keeps_the_first_shapes() {

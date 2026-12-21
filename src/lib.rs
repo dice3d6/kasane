@@ -49,6 +49,7 @@ mod raster;
 mod rng;
 mod scenario;
 mod silhouette;
+mod song;
 mod synth;
 mod textblock;
 mod textsrc;
@@ -103,6 +104,7 @@ mod arch {
         ("layers", 2),
         ("breathe", 2),
         ("orbit", 2),
+        ("song", 2),
         // 3 入口
         ("cli", 3),
         ("ffi", 3),

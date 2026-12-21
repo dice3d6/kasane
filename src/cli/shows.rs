@@ -1,4 +1,4 @@
-//! 描いてから動画にする出口（彫刻 `--orbit`・息 `--breathe`。GDR-ANIM-052・054）: 引数の検査と、描き直して動画のモジュールに渡す流れ
+//! 描いてから動画にする出口（彫刻 `--orbit`・曲 `--song`・息 `--breathe`。GDR-ANIM-052〜054）: 引数の検査と、描き直して動画のモジュールに渡す流れ
 
 use super::*;
 
@@ -8,12 +8,12 @@ pub(super) fn show(o: &Opt) -> Option<(&'static str, &str, usize)> {
 }
 
 fn shows(o: &Opt) -> Vec<(&'static str, &str, usize)> {
-    [("--orbit", &o.orbit, orbit::DEFAULT_SHAPES), ("--breathe", &o.breathe, breathe::DEFAULT_SHAPES)].into_iter().filter_map(|(k, p, n)| p.as_deref().map(|p| (k, p, n))).collect()
+    [("--orbit", &o.orbit, orbit::DEFAULT_SHAPES), ("--song", &o.song, song::DEFAULT_SHAPES), ("--breathe", &o.breathe, breathe::DEFAULT_SHAPES)].into_iter().filter_map(|(k, p, n)| p.as_deref().map(|p| (k, p, n))).collect()
 }
 
 /// 検査: 親のオプション・一緒に使えないもの・図形の数の既定
 pub(super) fn check_shows(o: &mut Opt) -> Result<(), String> {
-    for (set, on, k) in [(&o.orbit_set, o.orbit.is_some(), "--orbit"), (&o.breathe_set, o.breathe.is_some(), "--breathe")] {
+    for (set, on, k) in [(&o.orbit_set, o.orbit.is_some(), "--orbit"), (&o.song_set, o.song.is_some(), "--song"), (&o.breathe_set, o.breathe.is_some(), "--breathe")] {
         if let Some(g) = set.given()
             && !on
         {
@@ -69,6 +69,12 @@ pub(super) fn check_shows(o: &mut Opt) -> Result<(), String> {
             return Err("--orbit-to-shape に digit は使えません".into());
         }
         orbit::Cfg::from(&o.orbit_set)?;
+    }
+    if o.song.is_some() {
+        if o.song_set.str("music").trim().is_empty() {
+            return Err("--song は --song-music 曲 と一緒に使います".into());
+        }
+        song::Cfg::from(&o.song_set)?;
     }
     // 図形の数: -n も作風の数もなければ動画の既定（作風が数を持たない = 1 枚の絵の既定のまま）
     if !o.given.shapes && o.style.is_none_or(|st| st.n == PLAIN.n) {
@@ -147,5 +153,77 @@ pub(super) fn write_orbit(cm: &Common, work: &Work, d: &Drawn, b: &OrbitBack, mp
     say!("彫刻の動画を書きます（図形 {} + {}・{frames} コマ）", d.placed.len(), b.shapes.len());
     orbit::write(&sc, &scr, o.aspect.is_some(), &frame_cfg(o), movie::open(mp4)).map_err(|e| format!("彫刻の動画: {e}"))?;
     say!("→ {mp4}（彫刻の動画。{:.1} 秒）", frames as f64 / 30.0);
+    Ok(())
+}
+
+/// 読んだ曲（使う所だけ）
+pub(super) struct SongSrc {
+    pcm: Vec<f32>,
+    fmt: audio::Fmt,
+    start: f64,
+    len: f64,
+}
+
+/// 曲の使う所を決めて読む（--song のとき）。音の形式は部品箱の動画の既定と同じ
+pub(super) fn song_read(o: &Opt) -> Result<Option<SongSrc>, String> {
+    if o.song.is_none() {
+        return Ok(None);
+    }
+    let path = o.song_set.str("music").trim();
+    let dur = platform::audio_duration(path).map_err(|e| format!("--song-music: {e}"))?;
+    let (start, len) = song::range(&o.song_set, dur)?;
+    let (fmt, _, _) = audio::common(&opts::Set::new(audio::AUDIO_PREFIX, audio::AUDIO_SPECS));
+    let pcm = platform::audio_read(path, start, len, fmt.rate, fmt.ch).map_err(|e| format!("--song-music: {e}"))?;
+    if pcm.is_empty() {
+        return Err(format!("--song-music: {path} の {start} 秒からの音を読めません"));
+    }
+    say!("曲: {path} の {start:.1} 秒から {len:.1} 秒を使います");
+    Ok(Some(SongSrc { pcm, fmt, start, len }))
+}
+
+/// 曲が描く絵の動画（GDR-ANIM-053）を書く。d は描き終えた絵
+pub(super) fn write_song(cm: &Common, work: &Work, d: &Drawn, src: &SongSrc, mp4: &str) -> Result<(), String> {
+    let (o, s) = (cm.o, &cm.o.song_set);
+    let c = song::Cfg::from(s)?;
+    let bands = song::listen(&src.pcm, src.fmt.rate, src.fmt.ch, c.split, c.onset);
+    let area: Vec<f64> = d.placed.iter().map(|s| song::area(&s.e)).collect();
+    let p = song::plan(&bands, &area, src.len, &c);
+    if p.flat {
+        say!("曲に音の立ち上がりが無いので、図形を時間に一様に置きます（--song-onset を小さくすると、小さい増え方も拾います）");
+    }
+    let quiet: Vec<&str> = (0..3).filter(|&k| p.quiet[k]).map(|k| song::BANDS[k]).collect();
+    if !quiet.is_empty() {
+        say!("{}の立ち上がりがほとんど無いので、その図形は曲全体の音に合わせます（境は --song-split・--song-quiet）", quiet.join("・"));
+    }
+    let n = [0, 1, 2].map(|k| p.band.iter().filter(|&&b| b == k).count());
+    say!("曲の動画を書きます（図形 {}{}・{}{}・{}{}、{} コマ）", song::BANDS[0], n[0], song::BANDS[1], n[1], song::BANDS[2], n[2], p.frames);
+    let (cur, mask) = d.canvas.as_ref().expect("描き終えた絵を残している");
+    debug_assert_eq!(cur.len(), d.start.len());
+    let t = Target { w: work.w, h: work.h, px: Vec::new(), mask: mask.clone(), params: Params { alpha: o.alpha, ..Params::default() }, palette: Vec::new(), digit: None };
+    let audio: movie::AudioFn = Box::new(|total| {
+        let (fmt, br, lim) = audio::common(&opts::Set::new(audio::AUDIO_PREFIX, audio::AUDIO_SPECS));
+        // フェードアウトは使う所の終わりで 0。その後の、完成した絵を見せる間は無音
+        let fi = s.num("fade-in");
+        let m = audio::Music {
+            start: src.start,
+            volume: s.num("volume"),
+            fade_in: if fi.is_nan() { if src.start > 0.0 { 0.3 } else { 0.0 } } else { fi },
+            fade_out: s.num("fade-out"),
+            fade_sine: true,
+            delay: 0.0,
+            looped: false,
+            loop_end: None,
+            xfade: 0.0,
+            xfade_sine: true,
+        };
+        let n = total * fmt.rate as usize / 30;
+        let (mut v, _) = audio::music_track(&src.pcm, fmt, &m, fmt.frames(src.len).min(n));
+        v.resize(n * fmt.ch, 0.0);
+        audio::limit(&mut v, fmt, lim);
+        Ok((fmt, br, v))
+    });
+    let scr = movie::Screen::new(work.w, work.h, o.aspect);
+    song::write(&t, &d.start, &d.placed, &p, &c, &scr, &frame_cfg(o), movie::open_with_audio(mp4, Some(audio))).map_err(|e| format!("曲の動画: {e}"))?;
+    say!("→ {mp4}（曲の動画。{:.1} 秒）", p.frames as f64 / 30.0);
     Ok(())
 }

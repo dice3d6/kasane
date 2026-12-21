@@ -168,6 +168,13 @@ case_ hole_build "$img" a.svg "${fx[@]}" --effect-type blackhole-build --effect-
 case_ hole_move "$img" a.svg "${fx[@]}" --effect-type blackhole-move --effect-hole-to "$img" --effect-hole-path straight --effect-hole-streak 0.8
 # そよぐ（GDR-ANIM-047 の段 0）: 色の組 2 つ・組の範囲・近くの図形（選ぶ処理を分け合う前後で同じか）
 case_ sway_groups "$img" a.svg -q low -n 400 -s 200 --effect e.mp4 --effect-type sway --effect-len 10 --effect-sway "d8665e,c85a55:tol=55:speed=0.75:region=$eye" --effect-sway 2f8597,3f95a0:tol=62:near=0.03
+# 曲: 0.5 秒ごとに低い音・中くらいの音・高い音を鳴らす 3 秒の WAV（16 bit・モノラル・8000 Hz）
+python3 -I - "$work/song.wav" <<'PY'
+import math, struct, sys
+v = [int(12000 * math.sin(math.tau * (60, 700, 3300)[i // 4000 % 3] * (i % 4000) / 8000) * math.exp(-(i % 4000) / 8000 * 12)) for i in range(24000)]
+d = struct.pack("<24000h", *v)
+open(sys.argv[1], "wb").write(b"RIFF" + struct.pack("<I", 36 + len(d)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 16000, 2, 16) + b"data" + struct.pack("<I", len(d)) + d)
+PY
 # 息をする静止画（GDR-ANIM-054）: 既定の作り・全部を替える・色を絵から選ぶ・範囲・画面の比・-j
 br=(-q draft -n 400 -s 160 --breathe b.mp4 --breathe-count 3 --breathe-len 1)
 case_ breathe "$img" a.svg "${br[@]}"
@@ -180,6 +187,12 @@ case_ orbit "$img" a.svg "${ob[@]}"
 case_ orbit_j1 "$img" a.svg "${ob[@]}" -j 1
 case_ orbit_once "$img" a.svg "${ob[@]}" --shape triangle --orbit-to-shape rect --orbit-to-n 60 --orbit-way once --colors 5
 case_ orbit_tall "$img" a.svg "${ob[@]}" --aspect 9:16 --orbit-dir left --orbit-back 203040 --orbit-big 1
+# 曲が描く絵（GDR-ANIM-053）: 図形・コマ（音は .raw.mov に入らない）・静かな帯と範囲と下地・一様に置く形・-j
+sg=(-q draft -n 400 -s 160 --song s.mp4 --song-music "$work/song.wav")
+case_ song "$img" a.svg "${sg[@]}"
+case_ song_j1 "$img" a.svg "${sg[@]}" -j 1
+case_ song_part "$img" a.svg "${sg[@]}" --song-start 1 --song-len 1.5 --song-split 50,60 --song-tail 0 --region "$work/fg.txt" --ground "$img" --shape triangle --aspect 1:1
+case_ song_flat "$img" a.svg "${sg[@]}" --song-onset 1 --song-calm 0
 wait
 cat "$part"/* > "$sums"
 # 読み戻し
@@ -216,6 +229,10 @@ done <<'EOF'
 --orbit o.mp4 --orbit-to x.png --region r.txt
 --orbit o.mp4 --orbit-to x.png --orbit-camera 1
 --orbit o.mp4 --orbit-to x.png --orbit-flip 25,150,40
+--song s.mp4
+--song s.mp4 --song-music /dev/null
+--song s.mp4 --song-music "$work/song.wav" --song-start 5
+--song s.mp4 --song-music "$work/song.wav" --song-start 1 --song-len 5
 EOF
 
 mkdir -p "$base"

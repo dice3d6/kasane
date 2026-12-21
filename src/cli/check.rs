@@ -20,6 +20,10 @@ pub(super) fn inputs(o: &Opt, layers: &[Layer]) -> Vec<iocheck::File> {
     if !orbit_to.is_empty() {
         v.push(File::new("--orbit-to", orbit_to));
     }
+    let music = o.song_set.str("music").trim();
+    if !music.is_empty() {
+        v.push(File::new("--song-music", music));
+    }
     one(&mut v, "--region", &o.region);
     one(&mut v, "--holes", &o.holes);
     one(&mut v, "--effect-region", &o.effect_region);
@@ -72,7 +76,7 @@ pub(super) fn inputs(o: &Opt, layers: &[Layer]) -> Vec<iocheck::File> {
 pub(super) fn outputs(o: &Opt, layers: &[Layer]) -> Vec<iocheck::File> {
     use iocheck::File;
     let mut v = vec![File::new("出力", &o.output)];
-    for (k, p) in [("--movie", &o.movie), ("--quiz", &o.quiz), ("--camera", &o.camera), ("--anim", &o.anim), ("--morph", &o.morph), ("--parts", &o.parts), ("--effect", &o.effect), ("--video", &o.video_out), ("--orbit", &o.orbit), ("--breathe", &o.breathe), ("--preview", &o.preview), ("--effect-pick", &o.effect_pick)] {
+    for (k, p) in [("--movie", &o.movie), ("--quiz", &o.quiz), ("--camera", &o.camera), ("--anim", &o.anim), ("--morph", &o.morph), ("--parts", &o.parts), ("--effect", &o.effect), ("--video", &o.video_out), ("--orbit", &o.orbit), ("--song", &o.song), ("--breathe", &o.breathe), ("--preview", &o.preview), ("--effect-pick", &o.effect_pick)] {
         if let Some(p) = p {
             v.push(File::new(k, p));
         }
@@ -611,7 +615,7 @@ pub(super) fn check_basics(o: &Opt) -> Result<(), String> {
 /// 検査: 画面の比（動画と一緒に・部品箱は 9:16 か 16:9。GDR-ANIM-010）
 pub(super) fn check_aspect(o: &Opt) -> Result<(), String> {
     if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() && o.anim.is_none() && o.morph.is_none() && o.parts.is_none() && o.effect.is_none() && show(o).is_none() {
-        return Err("--aspect は動画（--movie・--quiz・--camera・--anim・--morph・--parts・--effect・--orbit・--breathe）と一緒に使います".into());
+        return Err("--aspect は動画（--movie・--quiz・--camera・--anim・--morph・--parts・--effect・--orbit・--song・--breathe）と一緒に使います".into());
     }
     // 部品箱の動画は縦長（9:16）と横長（16:9）だけ（GDR-ANIM-010）。ほかの動画と一緒のときは、16:9 なら横長、ほかの比は部品箱では効かない
     if o.parts.is_some()
