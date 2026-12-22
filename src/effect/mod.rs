@@ -479,6 +479,11 @@ pub fn build(c: &Ctx) -> Box<dyn Fx> {
     }
 }
 
+/// 回数の書き方: 整数ならそのまま、丸めない回数（層の動画）は小数 1 桁
+pub fn times(n: f64) -> String {
+    if n.fract() == 0.0 { format!("{n}") } else { format!("{n:.1}") }
+}
+
 /// 花びらの組の、同時に出ている写しの枚数の平均（GDR-ANIM-025）
 pub fn on_screen(c: &Ctx, vel: (f64, f64)) -> f64 {
     scatter::petals_slide(c, vel).on_screen()

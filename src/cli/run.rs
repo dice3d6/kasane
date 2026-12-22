@@ -612,7 +612,7 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
     if let (Some(r), Some(_)) = (rec.as_mut(), &o.layers) {
         // 層の動画は全部の層を描き終えてから書く（GDR-ANIM-058）
         r.rounds = st.rounds.clone();
-        let lite = Target { w, h, px: Vec::new(), mask: t.mask.clone(), params: t.params, palette: Vec::new(), digit: t.digit.clone() };
+        let lite = Target { w, h, px: t.px.clone(), mask: t.mask.clone(), params: t.params, palette: Vec::new(), digit: t.digit.clone() };
         d.film = Some((lite, base.clone(), std::mem::take(r), ly.n));
     } else if let (Some(mut r), Some(path)) = (rec, &o.movie) {
         r.rounds = st.rounds.clone();
@@ -797,11 +797,22 @@ fn write_film(o: &Opt, work: &Work, drawn: &[(Layer, Drawn)], path: &str) -> Res
     let base = if ms.str("base") == "flat" { replay::Base::Flat } else { replay::Base::Fade };
     let alpha = check::movie_alpha(path);
     let cfg = film::Cfg { base, pow: ms.num("pow"), gap: frames_of(ms.num("gap")), hold: frames_of(secs("hold", 5.0)), paper: opts::color(ms.str("paper")).unwrap_or([255.0; 3]), alpha };
+    let frames: Vec<usize> = drawn.iter().map(|(ly, _)| frames_of(ly.film.paint.unwrap_or(secs("paint", 6.0))).max(1)).collect();
+    let (starts, total) = film::plan(&frames, cfg.gap, cfg.hold);
+    let last = film::done_at(&starts, &frames, frames.len() - 1);
     let mut layers = Vec::new();
-    for (ly, d) in drawn {
+    for (i, (ly, d)) in drawn.iter().enumerate() {
         let (t, start, rec, n) = d.film.as_ref().expect("--movie のときは層ごとに材料を残す");
-        let paint = ly.film.paint.unwrap_or(secs("paint", 6.0));
-        layers.push(film::Layer { t, start, rec, n: *n, frames: frames_of(paint).max(1), fx: None });
+        let fx = match &ly.film.effect {
+            None => None,
+            Some(name) => {
+                let at = if ly.film.start.as_deref().unwrap_or(ms.str("effect-start")) == "end" { last } else { film::done_at(&starts, &frames, i) };
+                let fade = frames_of(ly.film.fade.unwrap_or(ms.num("effect-fade")));
+                let len = ((total - at) as f64 / replay::FPS).max(1.0 / replay::FPS);
+                layer_act(o, work, ly, d, t, start, rec, name, len, i).map_err(|e| format!("層 {}: {e}", ly.name))?.map(|act| film::Fx { act, start: at, fade })
+            }
+        };
+        layers.push(film::Layer { t, start, rec, n: *n, frames: frames[i], fx });
     }
     if drawn.iter().any(|(l, _)| l.depth != 0.0 || l.mv != anim::Move::None) && o.camera.is_none() && o.anim.is_none() {
         say!("層の動画は depth・move を使いません（--camera・--anim の値です）");
@@ -809,9 +820,94 @@ fn write_film(o: &Opt, work: &Work, drawn: &[(Layer, Drawn)], path: &str) -> Res
     let scr = movie::Screen::new(work.w, work.h, o.aspect);
     let res = if alpha { film::write(&layers, &cfg, &scr, movie::open_alpha(path)) } else { film::write(&layers, &cfg, &scr, movie::open(path)) };
     res.map_err(|e| format!("層の動画: {e}"))?;
-    let (starts, total) = film::plan(&layers.iter().map(|l| l.frames).collect::<Vec<_>>(), cfg.gap, cfg.hold);
     let order: Vec<String> = drawn.iter().zip(&starts).map(|((l, _), s)| format!("{} {:.1} 秒〜", l.name, *s as f64 / replay::FPS)).collect();
     let kind = if alpha { format!("透明・ProRes 4444。絵は左上 ({}, {}) に {}×{}・", scr.ox, scr.oy, scr.w, scr.h) } else { String::new() };
     say!("→ {path}（層の動画。{kind}{:.1} 秒・{}×{}・地は {}。{}）", total as f64 / replay::FPS, scr.fw, scr.fh, if base == replay::Base::Fade { "fade" } else { "flat" }, order.join("・"));
     Ok(())
+}
+
+/// 層の演出を組み立てる（GDR-ANIM-058）。len は演出の始まりから動画の終わりまでの秒。演出にする図形がなければ知らせて None。範囲が読めなければ誤り
+#[allow(clippy::too_many_arguments)]
+fn layer_act<'a>(o: &Opt, work: &Work, ly: &Layer, d: &Drawn, t: &'a Target, start: &[f64], rec: &'a replay::Rec, name: &str, len: f64, i: usize) -> Result<Option<Box<dyn film::Act + 'a>>, String> {
+    let f = &ly.film;
+    let (w, h) = (work.w, work.h);
+    let inf = effect::info(name).ok_or("知らない演出です")?;
+    let shapes: Vec<Shape> = rec.shapes.iter().map(|(_, s)| *s).collect();
+    let opts = effect::Opts { wind: f.wind.unwrap_or(inf.wind.unwrap_or(180.0)), amount: f.amount.unwrap_or(1.0), len, seed: rng::mix(o.seed ^ (i as u64 + 1)), dim: 0.0 };
+    let pl = effect::Place { ox: 0.0, oy: 0.0, scale: 1.0, fw: w, fh: h, iw: w, ih: h };
+    let (sx, sy) = (work.ow as f64 / w as f64, work.oh as f64 / h as f64);
+    let region_of = |fs: &[String]| -> Result<Option<effect::Region>, String> {
+        if fs.is_empty() {
+            return Ok(None);
+        }
+        let areas = fs.iter().map(|p| Area::read(p, work.ow, work.oh)).collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(effect::Region::new(&pl, |x, y| areas.iter().any(|a| a.contains(x * sx, y * sy)))))
+    };
+    let region = region_of(f.region.as_slice())?;
+    let scr = movie::Screen::new(w, h, None);
+    let none = |what: &str| {
+        let keys = match name {
+            "sway" => "effect-sway・effect-color・effect-region",
+            "motion" => "effect-motion・effect-color・effect-region",
+            _ => "effect-color・effect-region",
+        };
+        say!("層 {}: {what}図形がないので、演出 {name} はしません（{keys} を見直してください）", ly.name);
+        Ok(None)
+    };
+    match name {
+        "sway" => {
+            let groups = match &f.color {
+                Some(cs) => vec![effect::SwayGroup::of(cs.clone())],
+                None => f.sway.clone(),
+            };
+            let regions = groups.iter().map(|g| region_of(&g.region)).collect::<Result<Vec<_>, _>>()?;
+            let fx = effect::Sway::new(t, &shapes, d.avg, scr, groups, region.as_ref(), &regions, &opts).unrounded().on(start);
+            if fx.chosen().iter().all(|&c| c == 0) {
+                return none("そよがせる色の");
+            }
+            say!("層 {}: 演出 sway（{}）", ly.name, fx.groups_note().join("・"));
+            Ok(Some(Box::new(film::Moves(move |tt, k| fx.picture_k(tt, k)))))
+        }
+        "motion" => {
+            let mut groups = match &f.color {
+                Some(cs) => vec![effect::MotionGroup::of(cs.clone(), effect::motion::Move::Spin)],
+                None => f.motion.clone(),
+            };
+            for g in &mut groups {
+                g.clip_boxes(work.ow as f64, work.oh as f64)?;
+            }
+            let kb = w as f64 / work.ow as f64;
+            let groups: Vec<_> = groups.iter().map(|g| g.scaled(kb)).collect();
+            let regions = groups.iter().map(|g| region_of(&g.region)).collect::<Result<Vec<_>, _>>()?;
+            let fx = effect::Motion::new(t, &shapes, d.avg, scr, groups, region.as_ref(), &regions, &opts).unrounded().on(start);
+            if fx.chosen().iter().all(|&c| c == 0) {
+                return none("動かす色の");
+            }
+            say!("層 {}: 演出 motion（{}）", ly.name, fx.groups_note().join("・"));
+            Ok(Some(Box::new(film::Moves(move |tt, k| fx.picture_k(tt, k)))))
+        }
+        _ => {
+            let colors = match &f.color {
+                Some(cs) => cs.clone(),
+                None if matches!(name, "confetti" | "butterflies") => effect::photo_palette(&t.px, Some(&t.mask), &effect::default_colors(name)),
+                None => effect::default_colors(name),
+            };
+            let seeds = if inf.family == effect::Family::Scatter {
+                let inside = |x: f64, y: f64| region.as_ref().is_none_or(|r| r.inside(x, y));
+                effect::pick(&shapes, inside, f.color.as_deref(), effect::seed_rule(name), w.max(h) as f64, opts.seed)
+            } else {
+                Vec::new()
+            };
+            if inf.family == effect::Family::Scatter && seeds.is_empty() && name != "embers" {
+                return none("写しにする");
+            }
+            let rg = region.clone().unwrap_or_else(|| effect::Region::rect(&pl, inf.rect));
+            let at = f.at.map(|(x, y)| (x * w as f64 / work.ow as f64, y * h as f64 / work.oh as f64));
+            let base = vec![0u8; w * h * 3];
+            let ctx = effect::Ctx { name, seeds: &seeds, pl, o: opts, region: rg, colors, base: &base, at };
+            let fx = effect::build(&ctx);
+            say!("層 {}: 演出 {name}（{}）", ly.name, fx.note());
+            Ok(Some(Box::new(film::Particles { fx, w, h })))
+        }
+    }
 }

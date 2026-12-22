@@ -43,6 +43,13 @@ pub(super) fn inputs(o: &Opt, layers: &[Layer]) -> Vec<iocheck::File> {
         one(&mut v, &format!("--layers の層 {} の region", l.name), &l.region);
         one(&mut v, &format!("--layers の層 {} の holes", l.name), &l.holes);
         one(&mut v, &format!("--layers の層 {} の input", l.name), &l.input);
+        // 層の演出の範囲（層の動画のときだけ使う。GDR-ANIM-058）
+        if o.movie.is_some() {
+            one(&mut v, &format!("--layers の層 {} の effect-region", l.name), &l.film.region);
+            for f in l.film.sway.iter().flat_map(|g| &g.region).chain(l.film.motion.iter().flat_map(|g| &g.region)) {
+                v.push(File::new(format!("--layers の層 {} の effect-{} の region", l.name, l.film.effect.as_deref().unwrap_or("")), f));
+            }
+        }
     }
     let sound = |f: &str| f != audio::SYNTH && f != audio::NONE;
     for f in o.se.iter().flatten().flatten().filter(|f| sound(&f.path)) {

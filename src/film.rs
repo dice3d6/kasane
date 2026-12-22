@@ -18,6 +18,43 @@ pub trait Act: Sync {
     }
 }
 
+/// 層の絵を動かす演出（sway・motion）: 時刻と強さから層の絵を描く関数
+pub struct Moves<P: Fn(f64, f64) -> Vec<f64> + Sync>(pub P);
+
+impl<P: Fn(f64, f64) -> Vec<f64> + Sync> Act for Moves<P> {
+    fn picture(&self, t: f64, k: f64) -> Option<Vec<f64>> {
+        Some((self.0)(t, k))
+    }
+}
+
+/// 粒や光（散る・降る・光る族）: w×h の画面に黒い地と白い地で描き、2 枚の差で透明を求める（GDR-ANIM-021）。強さは不透明度に掛ける
+pub struct Particles {
+    pub fx: Box<dyn crate::effect::Fx>,
+    pub w: usize,
+    pub h: usize,
+}
+
+impl Act for Particles {
+    fn overlay(&self, t: f64, k: f64) -> Option<(Vec<f64>, Vec<f64>)> {
+        let n = self.w * self.h;
+        let mut black = vec![0u8; n * 3];
+        let mut white = vec![255u8; n * 3];
+        self.fx.draw(&mut black, t);
+        self.fx.draw(&mut white, t);
+        let m = crate::effect::matte(&black, &white);
+        let mut col = vec![0.0; n * 3];
+        let mut a = vec![0.0; n];
+        for i in 0..n {
+            let al = m[i * 4 + 3] as f64 / 255.0 * k;
+            a[i] = al;
+            for q in 0..3 {
+                col[i * 3 + q] = m[i * 4 + q] as f64 * al;
+            }
+        }
+        Some((col, a))
+    }
+}
+
 /// 演出と、その始まりのコマ・強さを上げるコマの数
 pub struct Fx<'a> {
     pub act: Box<dyn Act + 'a>,

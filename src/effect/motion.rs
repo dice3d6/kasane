@@ -470,18 +470,18 @@ impl Motion {
     }
 
     /// 時刻 t の図形 1 つ
-    fn place(&self, s: &Sh, t: f64) -> Out {
+    fn place(&self, s: &Sh, t: f64, k: f64) -> Out {
         let g = &self.groups[s.g];
         let n = self.cycles[s.g];
         let c = seed_of(&s.s);
         let wave = (TAU * cyc(n, t, self.total) + s.ph).sin();
-        let amp = self.amount * s.wt;
+        let amp = self.amount * s.wt * k;
         let l = self.wf;
         match g.mv {
-            Spin => self.rotate(&s.s, g, s.sg * (TAU * cyc(s.ni, t, self.total) + s.ph), (c.x, c.y)),
+            Spin => self.rotate(&s.s, g, k * s.sg * (TAU * cyc(s.ni, t, self.total) + s.ph), (c.x, c.y)),
             Swing => self.rotate(&s.s, g, s.sg * g.angle.to_radians() * amp * wave, (c.x, c.y)),
             Turn => {
-                let th = s.sg * TAU * cyc(n, t, self.total);
+                let th = k * s.sg * TAU * cyc(n, t, self.total);
                 let at = self.centers[s.g];
                 if g.keep {
                     // 向きを保つ: 中心の行き先だけ
@@ -514,15 +514,38 @@ impl Motion {
         }
     }
 
+    /// 地を、描き始めの絵（描く大きさ。下地の絵を含む）にする（層の動画。描き終えた絵と同じ絵から動き出す。GDR-ANIM-058）
+    pub fn on(mut self, start: &[f64]) -> Motion {
+        if start.len() == self.canvas.len() {
+            self.canvas = start.to_vec();
+        }
+        self
+    }
+
+    /// 回数を丸めない形にする（層の動画。ループでない流し方で、1 回の秒を長さによらず指定どおりに。GDR-ANIM-058）
+    pub fn unrounded(mut self) -> Motion {
+        let total = self.total;
+        self.cycles = self.groups.iter().map(|g| total / g.sec).collect();
+        for s in self.shapes.iter_mut().filter(|s| s.wt > 0.0) {
+            s.ni = self.cycles[s.g] * s.wt;
+        }
+        self
+    }
+
     /// 時刻 t の絵（描く大きさ）
     fn picture(&self, t: f64) -> Vec<f64> {
+        self.picture_k(t, 1.0)
+    }
+
+    /// 時刻 t・強さ k（動きの幅の倍率。spin・turn は角度に掛ける。0〜1）の絵
+    pub fn picture_k(&self, t: f64, k: f64) -> Vec<f64> {
         let mut cur = self.canvas.clone();
         for s in &self.shapes {
             if s.wt <= 0.0 {
                 self.t.apply_alpha(&mut cur, &s.s, self.alpha);
                 continue;
             }
-            match self.place(s, t) {
+            match self.place(s, t, k) {
                 Out::Shape(x) => self.t.apply_alpha(&mut cur, &x, self.alpha),
                 Out::Edges(ed, col) => self.t.apply_edges_alpha(&mut cur, &ed, col, self.alpha),
             }
@@ -563,7 +586,7 @@ impl Motion {
                     c[2],
                     self.total / self.cycles[i],
                     self.total,
-                    self.cycles[i]
+                    super::times(self.cycles[i])
                 )
             })
             .collect()
@@ -668,6 +691,17 @@ mod tests {
             };
             assert!(fr(0) == fr(n), "ループ {spec}");
             assert!(fr(0) != fr(n / 3 + 1) || fr(0) != fr(n / 7 + 1), "動く {spec}");
+        }
+        // 層の動画（GDR-ANIM-058）: 回数を丸めず、強さ 0 は動かさずに描いた絵
+        for spec in ["d8665e:sec=0.7", "d8665e:move=turn:sec=3", "d8665e:move=pulse"] {
+            let m = Motion::new(&t, &shapes, [30.0; 3], scr, vec![parse_group(spec).unwrap()], None, &[None], &o).unrounded();
+            assert!((m.cycles[0] - o.frames().1 / m.groups[0].sec).abs() < 1e-12, "{spec}");
+            let mut still = m.canvas.clone();
+            for s in &shapes {
+                m.t.apply_alpha(&mut still, s, m.alpha);
+            }
+            assert_eq!(m.picture_k(1.3, 0.0), still, "{spec}");
+            assert!(m.picture_k(1.3, 1.0) != still, "{spec}");
         }
         // なだらかな縁: tol 10 では明るい赤は重み 1 未満で、spin の回数は図形ごとに丸める
         let m = Motion::new(&t, &shapes, [30.0; 3], scr, vec![parse_group("d8665e:tol=10:soft=60:sec=1").unwrap()], None, &[None], &o);

@@ -85,6 +85,8 @@ pub struct Sway {
     /// 突風の回数（ループの長さの中。試作の 12 秒で 2 回・5 回を秒あたりに）と、長さの基準の 1280 に対する倍率
     gusts: (f64, f64),
     u: f64,
+    /// 回数を丸めない（層の動画。ループでない。GDR-ANIM-058）
+    free: bool,
 }
 
 impl Sway {
@@ -117,11 +119,33 @@ impl Sway {
         let cycles = groups.iter().map(|g| (8.0 * g.speed * total / 12.0).round().max(1.0)).collect();
         let th = o.wind.to_radians();
         let gusts = ((2.0 * total / 12.0).round().max(1.0), (5.0 * total / 12.0).round().max(1.0));
-        Sway { alpha: t.params.alpha, t, shapes: out, canvas, scr, groups, cycles, counts, picks, total, a0: 0.009 * wf, kx: TAU / (0.55 * wf), dir: (th.cos(), -th.sin()), amount: o.amount, gusts, u: wf / 1280.0 }
+        Sway { alpha: t.params.alpha, t, shapes: out, canvas, scr, groups, cycles, counts, picks, total, a0: 0.009 * wf, kx: TAU / (0.55 * wf), dir: (th.cos(), -th.sin()), amount: o.amount, gusts, u: wf / 1280.0, free: false }
+    }
+
+    /// 地を、描き始めの絵（描く大きさ。下地の絵を含む）にする（層の動画。描き終えた絵と同じ絵から動き出す。GDR-ANIM-058）
+    pub fn on(mut self, start: &[f64]) -> Sway {
+        if start.len() == self.canvas.len() {
+            self.canvas = start.to_vec();
+        }
+        self
+    }
+
+    /// 回数を丸めない形にする（層の動画。ループでない流し方で、1 回の秒を長さによらず指定どおりに。GDR-ANIM-058）
+    pub fn unrounded(mut self) -> Sway {
+        let total = self.total;
+        self.cycles = self.groups.iter().map(|g| 8.0 * g.speed * total / 12.0).collect();
+        self.gusts = (2.0 * total / 12.0, 5.0 * total / 12.0);
+        self.free = true;
+        self
     }
 
     /// 時刻 t の絵（描く大きさ）
     fn picture(&self, t: f64) -> Vec<f64> {
+        self.picture_k(t, 1.0)
+    }
+
+    /// 時刻 t・強さ k（動きの幅の倍率。0〜1）の絵
+    pub fn picture_k(&self, t: f64, k: f64) -> Vec<f64> {
         let tau = TAU / self.total;
         // 風の強さ（全体で共通）: 試作の 12 秒で 2 回・5 回の突風を秒あたりにして整数回に丸める
         let gust = 0.45 + 0.35 * (0.5 + 0.5 * (tau * self.gusts.0 * t - 1.2).sin()).powi(2) + 0.2 * (0.5 + 0.5 * (tau * self.gusts.1 * t).sin());
@@ -136,12 +160,12 @@ impl Sway {
             let gr = &self.groups[s.g];
             let cyc = self.cycles[s.g];
             let c = seed_of(&s.s);
-            let amp = gr.amp * self.amount;
+            let amp = gr.amp * self.amount * k;
             // 風の波が風上から渡る（近くの図形は一緒に動くので、形を保ったまま揺れる）
             let along = -(c.x * f.0 + c.y * f.1);
             let ph = tau * cyc * t + self.kx * along + 0.004 / self.u * (c.x * n.0 + c.y * n.1);
             let g = gust * s.amp * self.a0 * amp * s.wt;
-            let flutter = (cyc * 1.6).round().max(1.0);
+            let flutter = if self.free { cyc * 1.6 } else { (cyc * 1.6).round().max(1.0) };
             // 試作の dx（左が負）を風に沿う向きの長さに、dy を横切る向きの長さにする
             let dxp = -0.8 * g + g * (0.75 * ph.sin() + 0.25 * (2.0 * ph + s.ph).sin()) + 0.15 * self.a0 * amp * s.wt * (tau * flutter * t + s.ph).sin() * s.j;
             let dyp = 0.3 * g * (ph + 1.3).sin().abs() - 0.1 * g;
@@ -168,7 +192,7 @@ impl Sway {
         self.groups
             .iter()
             .enumerate()
-            .map(|(i, g)| format!("組 {}: 色 {}・そよぐ図形 {}・近くの図形 {}・強さ {}・速さ {}（{:.1} 秒で {} 回）", i + 1, g.cols.len(), self.counts[i][0], self.counts[i][1], g.amp, g.speed, self.total, self.cycles[i]))
+            .map(|(i, g)| format!("組 {}: 色 {}・そよぐ図形 {}・近くの図形 {}・強さ {}・速さ {}（{:.1} 秒で {} 回）", i + 1, g.cols.len(), self.counts[i][0], self.counts[i][1], g.amp, g.speed, self.total, super::times(self.cycles[i])))
             .collect()
     }
 }
@@ -227,5 +251,25 @@ mod tests {
             assert_eq!(sl.counts[0][0], 2);
             assert!(fr(0) != fr(n / 3));
         }
+    }
+
+    /// 層の動画（GDR-ANIM-058）: 回数を丸めず、強さ 0 は動かさずに描いた絵（地は描き始めの絵）
+    #[test]
+    fn unrounded_and_still_at_zero() {
+        let (w, h) = (120, 80);
+        let t = Target { w, h, px: Vec::new(), mask: vec![true; w * h], params: Params::default(), palette: Vec::new(), digit: None };
+        let red = [216.0, 102.0, 94.0];
+        let shapes: Vec<Shape> = (0..6).map(|i| sh(20.0 + i as f64 * 15.0, 40.0, 2.0, red)).collect();
+        let scr = Screen::new(w, h, None);
+        let o = Opts { len: 7.3, ..Opts::default() };
+        let start: Vec<f64> = (0..w * h * 3).map(|i| (i % 251) as f64).collect();
+        let sw = Sway::new(&t, &shapes, [30.0; 3], scr, vec![Group::of(vec![red])], None, &[None], &o).unrounded().on(&start);
+        assert!((sw.cycles[0] - 8.0 * 7.3 / 12.0).abs() < 1e-12);
+        let mut still = start.clone();
+        for s in &shapes {
+            t.apply_alpha(&mut still, s, t.params.alpha);
+        }
+        assert_eq!(sw.picture_k(2.0, 0.0), still);
+        assert!(sw.picture_k(2.0, 1.0) != still);
     }
 }
