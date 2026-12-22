@@ -282,20 +282,26 @@ pub(super) fn run_toss(cm: &Common, work: &Work, mp4: &str, ly: &Layer) -> Resul
     let mut sc = toss::Scene::new(v, &sizes, c, cfg, o.aspect);
     let view = sc.view(o.aspect);
     let (times, cut) = sc.times(&view);
+    let shown = sc.shown(&times);
     for (k, &size) in sizes.iter().enumerate() {
         let Some(mut c) = sc.timing(&times, k).and_then(|tm| clip(k, size, tm)) else { continue };
-        let n = sc.load(&times, k, size, &mut c).map_err(|e| bad(k, e))?;
+        let n = sc.load(&times, &shown, k, size, &mut c).map_err(|e| bad(k, e))?;
         say!("{} 枚目の動画: {n} コマの色を決めました（{:.1} 秒）", k + 1, started.elapsed().as_secs_f64());
+    }
+    // 着地したら見せる元の絵を、画面に映る大きさで読む（GDR-ANIM-062）
+    for (k, p) in paths.iter().enumerate().filter(|_| shown.iter().any(|&u| u > 0.0)) {
+        let (_, _, w, h) = sc.frame_of(&view, k);
+        sc.reals[k] = Some(match sc.timing(&times, k).and_then(|tm| clip(k, (w, h), tm)) {
+            Some(c) => toss::Real::movie(c),
+            None => toss::Real::Photo(raster::cover(&bmp::Image { opaque: None, ..bmp::load(p)? }, w, h).into_iter().map(|v| v.round().clamp(0.0, 255.0) as u8).collect()),
+        });
     }
     // 36864 は H.264 の Level 5.1 の、1 コマのマクロブロックの上限（GDR-ANIM-061）
     if view.w.div_ceil(16) * view.h.div_ceil(16) > 36864 {
         say!("画面が {}×{} と大きいので、再生できない機器があります（--toss-long を小さくするか、--aspect 16:9 などで細長くすると避けられます）", view.w, view.h);
     }
-    if o.toss_set.is_given("long") {
-        say!("絵は {:.2} 倍で描きます（--toss-long。1 枚目の絵は {:.0}×{:.0}）", view.k, sizes[0].0 as f64 * view.k, sizes[0].1 as f64 * view.k);
-    } else if view.k < 1.0 {
-        say!("画面が大きくなりすぎるので、動画は {:.2} 倍に縮めます（1 枚目の絵は {:.0}×{:.0}）", view.k, sizes[0].0 as f64 * view.k, sizes[0].1 as f64 * view.k);
-    }
+    let (_, _, pw, ph) = sc.frame_of(&view, 0);
+    say!("1 枚目の絵は {pw}×{ph} で映ります（画面の大きさは --toss-long で変えられます）");
     if cut {
         say!("--toss-arc が小さいので、破片が画面に残ったまま始まります（止まった絵から始めるなら --toss-start rest）");
     }
@@ -311,7 +317,7 @@ pub(super) fn run_toss(cm: &Common, work: &Work, mp4: &str, ly: &Layer) -> Resul
         }
     }
     let sound = (o.toss_set.str("video-audio") == "on").then(|| Box::new(|n| toss_audio(&voices, n)) as movie::AudioFn);
-    toss::write(&sc, &view, &times, &frame_cfg(o), movie::open_with_audio(mp4, sound)).map_err(|e| format!("投げる動画: {e}"))?;
+    toss::write(&sc, &view, &times, &shown, &frame_cfg(o), movie::open_with_audio(mp4, sound)).map_err(|e| format!("投げる動画: {e}"))?;
     say!("→ {mp4}（投げる動画。{:.1} 秒。{:.1} 秒かかりました）", times.len() as f64 / 30.0, started.elapsed().as_secs_f64());
     Ok(())
 }

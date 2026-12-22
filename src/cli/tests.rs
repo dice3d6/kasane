@@ -1138,7 +1138,7 @@ fn toss_args() {
     };
     let k = "--toss c.mp4 --toss-to d.png,e.png";
     let o = args(&format!("a.png b.svg {k}")).unwrap();
-    assert_eq!((o.shapes, show(&o).unwrap().0, o.alpha, o.kinds.label()), (12000, "--toss", 0.94, "rect".into()));
+    assert_eq!((o.shapes, show(&o).unwrap().0, o.alpha, o.kinds.label()), (60000, "--toss", 0.94, "rect".into()));
     let o = args(&format!("a.png b.svg {k} --shape ellipse -a 0.8 -n 500 --aspect 16:9 --seed 3 --toss-dir left,up")).unwrap();
     assert_eq!((o.shapes, o.alpha, o.kinds.label()), (500, 0.8, "ellipse".into()));
     err("--toss c.mp4", "--toss-to 絵");

@@ -11,13 +11,14 @@ use crate::rng::hash01;
 use crate::share::{self, Piece, Side, Tones};
 use std::collections::HashMap;
 use std::f64::consts::PI;
-use std::sync::Arc;
+use std::ops::Range;
+use std::sync::{Arc, Mutex};
 
 /// オプションの頭の名前
 pub const PREFIX: &str = "--toss-";
 
 /// `-n` が無いときの破片の数
-pub const DEFAULT_SHAPES: usize = 12000;
+pub const DEFAULT_SHAPES: usize = 60000;
 
 /// `-a` が無いときの不透明度（薄いと下の破片の、別の絵のための色がにじむ）
 pub const DEFAULT_ALPHA: f64 = 0.94;
@@ -28,8 +29,9 @@ pub const MAX_PICS: usize = 12;
 /// 動画のコマ毎秒（`movie` の出口と同じ）
 const FPS: f64 = 30.0;
 
-/// 画面の長いほうの上限（画素）
-const MAX_LONG: f64 = 1920.0;
+/// 画面の既定の上限（長い辺と、画素の数。4K。GDR-ANIM-063）
+const MAX_LONG: f64 = 3840.0;
+const MAX_AREA: f64 = 3840.0 * 2160.0;
 
 /// 1 枚目より前にさかのぼる長さの上限（飛行の長さの倍数）
 const BACK_MAX: f64 = 3.0;
@@ -70,7 +72,8 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "flip", ty: Ty::Num(0.0, 9.0, 3.0), help: "1 回の飛行で裏返る半回転の数の上限（破片ごとに乱数。each・two は奇数だけなので 1 以上）" },
     Spec { name: "flip-spread", ty: Ty::Num(0.0, 0.9, 0.7), help: "破片ごとの、裏返る時刻のばらつき（0 で全部が同時に真横を向く）" },
     Spec { name: "mix", ty: Ty::Num(0.0, 1.0, 0.25), help: "破片どうしの行き先の入り混じり（絵の長い辺の倍数。0 で絵の形のまま動く）" },
-    Spec { name: "size", ty: Ty::Num(0.3, 3.0, 1.0), help: "破片の大きさの倍率" },
+    Spec { name: "size", ty: Ty::Num(0.3, 3.0, 1.3), help: "破片の大きさの倍率（小さいと、破片の間に穴が見える）" },
+    Spec { name: "clear", ty: Ty::Num(0.0, 3.0, 0.3), help: "着地した破片が元の絵・動画に溶けて澄む長さと、飛び立つ前に破片へ戻る長さ（秒。0 で破片のまま）" },
     Spec { name: "blur", ty: Ty::Num(1.0, 16.0, 6.0), help: "速い所で 1 コマを分けて描く数（1 でぶれなし）" },
     Spec { name: "video-start", ty: Ty::Nums(0.0, 3600.0, "0"), help: "動画の絵を、動画のどの秒から使うか（絵の順に、入力から。絵の所の値は使わない。足りなければ最後の値）" },
     Spec { name: "video-from", ty: Ty::Words(&["land", "fly"], "land"), help: "絵の順に、動画が動き出す時（land 全部の破片が着いてから・fly その絵へ飛び立ってから）" },
@@ -81,7 +84,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "video-audio-fade-in", ty: Ty::NumsAuto(0.0, 10.0, "auto"), help: "絵の順に、音のフェードインの長さ（秒。0 でなし。auto は 0.2・飛んでいる間に鳴り始めるなら着地まで。足りなければ最後の値。--toss-video-audio on と）" },
     Spec { name: "video-audio-fade-out", ty: Ty::NumsAuto(0.0, 10.0, "auto"), help: "絵の順に、音のフェードアウトの長さ（秒。音が終わる時に 0 になる。0 でなし。auto は飛び立ってから音が終わるまで・短くても 0.5・最後の絵は 1。足りなければ最後の値。--toss-video-audio on と）" },
     Spec { name: "video-audio-curve", ty: Ty::Choice(&["sine", "linear"], "sine"), help: "音のフェードの曲線（sine 入れ替わる間の力が等しい・linear 振幅がまっすぐ。--toss-video-audio on と）" },
-    Spec { name: "long", ty: Ty::NumOr(240.0, 3840.0, "絵の大きさのまま。1920 を超えたら縮める"), help: "動画の画面の長い辺（画素。整数。3840 で 4K。小さい絵も大きく描く。破片の数 -n も増やすと細かくなる）" },
+    Spec { name: "long", ty: Ty::NumOr(240.0, 3840.0, "4K。3840 で、画素の数が 3840×2160 まで"), help: "動画の画面の長い辺（画素。整数。小さい絵も大きく描く。小さくすると速い）" },
     Spec { name: "back", ty: Ty::Color("121214"), help: "まわりの色" },
 ];
 
@@ -172,6 +175,8 @@ pub struct Cfg {
     pub mix: f64,
     pub size: f64,
     pub blur: usize,
+    /// 元の絵に溶ける長さ（秒。GDR-ANIM-062）
+    pub clear: f64,
     /// 画面の長い辺（--toss-long。None は絵の大きさのまま、MAX_LONG まで）
     pub long: Option<f64>,
     pub back: [f64; 3],
@@ -246,7 +251,7 @@ impl Cfg {
         }
         let f = |k: &str| ((s.num(k) * FPS).round() as usize).max(1);
         let (holds, movies) = (vec![f("hold"); to.len() + 1], vec![None; to.len() + 1]);
-        Ok(Cfg { to, steps, at, room: (rx, ry), side, rest, fly: f("sec"), holds, movies, spread: s.num("spread"), arc: s.num("arc"), gap: s.num("gap"), slow: s.num("slow"), slow_sec: s.num("slow-sec"), spin: s.num("spin") as u32, flip: s.num("flip") as u32, flip_spread: s.num("flip-spread"), mix: s.num("mix"), size: s.num("size"), blur: s.num("blur") as usize, long: s.is_given("long").then(|| s.num("long")), back: s.color("back") })
+        Ok(Cfg { to, steps, at, room: (rx, ry), side, rest, fly: f("sec"), holds, movies, spread: s.num("spread"), arc: s.num("arc"), gap: s.num("gap"), slow: s.num("slow"), slow_sec: s.num("slow-sec"), spin: s.num("spin") as u32, flip: s.num("flip") as u32, flip_spread: s.num("flip-spread"), mix: s.num("mix"), size: s.num("size"), blur: s.num("blur") as usize, clear: s.num("clear"), long: s.is_given("long").then(|| s.num("long")), back: s.color("back") })
     }
 
     /// 1 枚目を通り過ぎる飛行の、時刻 t の 1 コマで進む秒（1 枚目の前後でゆっくり）
@@ -344,11 +349,49 @@ struct Reel {
     of: Vec<u32>,
 }
 
+/// 元の絵（画面に映る大きさの RGB。GDR-ANIM-062）
+pub enum Real {
+    Photo(Vec<u8>),
+    /// 動画と、いま描いている組のコマ（出力のコマの番号ごと）
+    Movie(Mutex<(Clip, HashMap<usize, Arc<Vec<u8>>>)>),
+}
+
+impl Real {
+    pub fn movie(c: Clip) -> Real {
+        Real::Movie(Mutex::new((c, HashMap::new())))
+    }
+
+    /// 出力のコマ f の絵を use_ に渡す。動画は、並べて描く組のコマ group のうち入り用なもの（need）を時刻の順に読んで置く。
+    /// 錠は 1 つで、番を待たせないので、読めないときも誤りで戻る（待ち続けない）
+    fn with(&self, f: usize, group: Range<usize>, need: impl Fn(usize) -> bool, use_: impl FnOnce(&[u8])) -> Result<(), String> {
+        match self {
+            Real::Photo(p) => use_(p),
+            Real::Movie(m) => {
+                let mut m = m.lock().unwrap();
+                let (clip, have) = &mut *m;
+                if !have.contains_key(&f) {
+                    have.retain(|j, _| group.contains(j));
+                    for j in group.filter(|&j| need(j)) {
+                        have.insert(j, clip.at(j as f64 / FPS)?.1);
+                    }
+                }
+                let p = have[&f].clone();
+                drop(m);
+                use_(&p);
+            }
+        }
+        Ok(())
+    }
+}
+
 /// 場面: 破片と、絵ごとの場所
 pub struct Scene {
     v: Vec<Piece>,
     /// 絵ごとの、動画の色（絵は None）
     reels: Vec<Option<Reel>>,
+    /// 絵ごとの、元の絵（溶けないなら None）
+    pub reals: Vec<Option<Real>>,
+    sizes: Vec<(usize, usize)>,
     c: share::Cfg,
     cfg: Cfg,
     /// 絵の左上（まわりの間を含む画面の左上から）
@@ -372,7 +415,7 @@ pub struct View {
 impl Scene {
     /// sizes は絵の大きさ（評価の画素）。aspect は画面の比（表示位置を指定したとき、その比まで広げた中に置く）
     pub fn new(v: Vec<Piece>, sizes: &[(usize, usize)], c: share::Cfg, cfg: Cfg, aspect: Option<(usize, usize)>) -> Scene {
-        let reels = sizes.iter().map(|_| None).collect();
+        let (reels, reals, own) = (sizes.iter().map(|_| None).collect(), sizes.iter().map(|_| None).collect(), sizes.to_vec());
         let most = |f: fn(&(usize, usize)) -> usize| sizes.iter().map(f).max().unwrap_or(1) as f64;
         let gap = cfg.gap * most(|s| s.0.max(s.1));
         let (cw, ch) = (most(|s| s.0) + gap, most(|s| s.1) + gap);
@@ -384,7 +427,7 @@ impl Scene {
             }
             // 0 なら左か上の端・1 なら右か下の端に付く（間の半分だけ空ける）
             let at = p.iter().zip(sizes).map(|(p, s)| (gap / 2.0 + p.0 * (w - gap - s.0 as f64), gap / 2.0 + p.1 * (h - gap - s.1 as f64))).collect();
-            return Scene { v, reels, c, cfg, at, cell_h: ch, w, h };
+            return Scene { v, reels, reals, sizes: own, c, cfg, at, cell_h: ch, w, h };
         }
         let mut cells = vec![(0i32, 0i32)];
         for d in &cfg.steps {
@@ -394,7 +437,7 @@ impl Scene {
         let ends = |f: fn(&(i32, i32)) -> i32| (cells.iter().map(f).min().unwrap(), cells.iter().map(f).max().unwrap());
         let ((x0, x1), (y0, y1)) = (ends(|c| c.0), ends(|c| c.1));
         let at = cells.iter().zip(sizes).map(|(c, s)| (((c.0 - x0) as f64 + 0.5) * cw - s.0 as f64 / 2.0, ((c.1 - y0) as f64 + 0.5) * ch - s.1 as f64 / 2.0)).collect();
-        Scene { v, reels, c, cfg, at, cell_h: ch, w: (x1 - x0 + 1) as f64 * cw, h: (y1 - y0 + 1) as f64 * ch }
+        Scene { v, reels, reals, sizes: own, c, cfg, at, cell_h: ch, w: (x1 - x0 + 1) as f64 * cw, h: (y1 - y0 + 1) as f64 * ch }
     }
 
     /// 絵 k の動画が動き出す、出力の時刻（秒）
@@ -438,14 +481,63 @@ impl Scene {
         Some(Voice { start: m.start, lap, looped: m.looped, begin: tm.begin, end, fade: (fi.min(len), fo.min(len)), volume: vol[k.min(vol.len() - 1)], sine: s.str("video-audio-curve") == "sine" })
     }
 
-    /// 絵 k（w×h）の、見える間のコマの色を全部解いて持つ。同じコマは 1 回だけ解く
-    pub fn load(&mut self, times: &[At], k: usize, (w, h): (usize, usize), clip: &mut Clip) -> Result<usize, String> {
+    /// 出力のコマごとの、元の絵の混ざる割合（0 破片だけ・1 元の絵だけ。GDR-ANIM-062）。
+    /// 止まっている間の始めと終わりのコマは破片だけ。出力の頭と終わりは澄んだまま
+    pub fn shown(&self, times: &[At]) -> Vec<f64> {
+        let n = self.cfg.clear * FPS;
+        let mut o = vec![0.0; times.len()];
+        let mut a = 0;
+        while a < times.len() && n > 0.0 {
+            let b = (a..times.len()).find(|&j| times[j] != times[a]).unwrap_or(times.len());
+            if matches!(times[a], At::Still(_)) {
+                for (j, o) in o.iter_mut().enumerate().take(b).skip(a) {
+                    let up = if a == 0 { 1.0 } else { (j - a) as f64 / n };
+                    let down = if b == times.len() { 1.0 } else { (b - 1 - j) as f64 / n };
+                    let u = up.min(down).min(1.0);
+                    *o = u * u * (3.0 - 2.0 * u);
+                }
+            }
+            a = b;
+        }
+        o
+    }
+
+    /// 絵 k の、画面での場所と大きさ（画素）
+    pub fn frame_of(&self, v: &View, k: usize) -> (i64, i64, usize, usize) {
+        let ((x, y), (w, h)) = (self.at[k], self.sizes[k]);
+        let len = |a: usize| ((a as f64 * v.k).round() as usize).max(1);
+        ((x * v.k + v.ox).round() as i64, (y * v.k + v.oy).round() as i64, len(w), len(h))
+    }
+
+    /// 元の絵 px（frame_of の大きさ）だけの画面
+    fn real(&self, v: &View, k: usize, px: &[u8], out: &mut Vec<u8>) {
+        let back = self.cfg.back.map(|c| c.round() as u8);
+        out.clear();
+        (0..v.w * v.h).for_each(|_| out.extend_from_slice(&back));
+        let (x, y, w, h) = self.frame_of(v, k);
+        // 画素に丸めた分だけ、画面の外に出ることがある
+        let (a, b) = ((-x).max(0) as usize, (v.w as i64 - x).clamp(0, w as i64) as usize);
+        for j in 0..h {
+            let q = y + j as i64;
+            if (0..v.h as i64).contains(&q) && a < b {
+                let to = (q as usize * v.w + (x + a as i64) as usize) * 3;
+                out[to..to + (b - a) * 3].copy_from_slice(&px[(j * w + a) * 3..(j * w + b) * 3]);
+            }
+        }
+    }
+
+    /// 絵 k（w×h）の、見える間のコマの色を全部解いて持つ。同じコマは 1 回だけ解き、元の絵だけのコマ（shown が 1）は解かない
+    pub fn load(&mut self, times: &[At], shown: &[f64], k: usize, (w, h): (usize, usize), clip: &mut Clip) -> Result<usize, String> {
         let end = times.iter().rposition(|a| matches!(a, At::Still(j) | At::Fly(j, ..) if *j == k)).map_or(0, |e| e + 1);
         let tn = Tones::new(&self.v, k, w, h, &self.c);
         let mut r = Reel::default();
         let mut seen: HashMap<u64, u32> = HashMap::new();
         let mut wait: Vec<Arc<Vec<u8>>> = Vec::new();
-        for f in 0..end {
+        for (f, &u) in shown.iter().enumerate().take(end) {
+            if u == 1.0 {
+                r.of.push(seen.len().saturating_sub(1) as u32);
+                continue;
+            }
             let (t, px) = clip.at(f as f64 / FPS)?;
             let n = seen.len() as u32;
             let i = *seen.entry(t.to_bits()).or_insert(n);
@@ -453,11 +545,12 @@ impl Scene {
             if i == n {
                 wait.push(px);
             }
-            if wait.len() == self.c.threads.max(1) || f + 1 == end {
+            if wait.len() == self.c.threads.max(1) {
                 r.tones.extend(share::over(&wait, self.c.threads, |px| tn.solve(px)));
                 wait.clear();
             }
         }
+        r.tones.extend(share::over(&wait, self.c.threads, |px| tn.solve(px)));
         let n = r.tones.len();
         self.reels[k] = Some(r);
         Ok(n)
@@ -471,20 +564,17 @@ impl Scene {
         }
     }
 
-    /// 画面の大きさ。長いほうが上限を超えたら、場面ごと縮める。--toss-long なら、超えないいちばん大きい所まで縮めるか広げる（GDR-ANIM-061）
+    /// 画面の大きさ。--toss-long（なければ 4K。画素の数でも縛る）を超えないいちばん大きい所まで、場面ごと縮めるか広げる（GDR-ANIM-063）
     pub fn view(&self, aspect: Option<(usize, usize)>) -> View {
         let scr = |k: f64| Screen::new(((self.w * k).round() as usize).max(1), ((self.h * k).round() as usize).max(1), aspect);
         // 倍率は丸める前の長さで決める（丸めた後の長さで決めると、16:9 が 1920×1078 のような半端な大きさになる）
         let r = aspect.map(|(a, b)| a as f64 / b as f64);
         let (w, h) = r.map_or((self.w, self.h), |r| (self.w.max(self.h * r), self.h.max(self.w / r)));
-        let max = self.cfg.long.unwrap_or(MAX_LONG);
-        let mut k = max / w.max(h);
-        if self.cfg.long.is_none() {
-            k = k.min(1.0);
-        }
+        let (max, area) = self.cfg.long.map_or((MAX_LONG, MAX_AREA), |l| (l, f64::INFINITY));
+        let mut k = (max / w.max(h)).min((area / (w * h)).sqrt());
         let mut s = scr(k);
         // 切り上げで上限を超えることがある
-        while s.fw.max(s.fh) as f64 > max {
+        while s.fw.max(s.fh) as f64 > max || (s.fw * s.fh) as f64 > area {
             k *= 0.9998;
             s = scr(k);
         }
@@ -653,7 +743,7 @@ impl Scene {
 }
 
 /// 動画を書く
-pub fn write<S: Sink>(sc: &Scene, v: &View, times: &[At], fc: &FrameCfg, open: impl Open<S>) -> Result<S::Out, String> {
+pub fn write<S: Sink>(sc: &Scene, v: &View, times: &[At], shown: &[f64], fc: &FrameCfg, open: impl Open<S>) -> Result<S::Out, String> {
     let t = share::canvas(v.w, v.h, sc.c.alpha);
     let bytes = |cur: &[f64]| movie::frame(cur, v.w, v.h).0;
     // 絵の止まっているコマは 1 回描いて写す（動画の絵はコマごとに描く）
@@ -668,21 +758,34 @@ pub fn write<S: Sink>(sc: &Scene, v: &View, times: &[At], fc: &FrameCfg, open: i
         }));
     }
     let mut mov = open(v.w, v.h, times.len()).map_err(|e| e.to_string())?;
-    let per = (v.w * v.h * 51) as u64;
+    let per = (v.w * v.h * 54) as u64;
     let buf = || vec![0.0; v.w * v.h * 3];
     let mut works: Vec<(Vec<f64>, Vec<f64>, Vec<u8>)> = (0..movie::frame_workers(fc, per, times.len()).0).map(|_| (buf(), buf(), Vec::new())).collect();
+    // 並べて描く組の大きさ（push_frames は働き手の数ずつ、頭から順に組にする）
+    let team = works.len();
     movie::push_frames(
         &mut mov,
         times.len(),
         &mut works,
         |(cur, sum, out), f| {
+            let real = |k: usize, out: &mut Vec<u8>| {
+                let g = f - f % team;
+                let need = |j: usize| times[j] == times[f] && shown[j] > 0.0;
+                sc.reals[k].as_ref().ok_or("元の絵がありません")?.with(f, g..(g + team).min(times.len()), need, |px| sc.real(v, k, px, out))
+            };
             match times[f] {
+                At::Still(k) if shown[f] == 1.0 => real(k, out)?,
                 At::Still(k) if sc.reels[k].is_some() => *out = bytes(&sc.still(&t, v, k, f)),
                 At::Still(k) => out.clone_from(&stills[k]),
                 At::Fly(g, at, d) => {
                     sc.flying(&t, v, cur, sum, (g, at, d), f);
                     *out = bytes(cur);
                 }
+            }
+            if let (At::Still(k), true) = (times[f], shown[f] > 0.0 && shown[f] < 1.0) {
+                let mut r = Vec::new();
+                real(k, &mut r)?;
+                out.iter_mut().zip(&r).for_each(|(a, &b)| *a = (*a as f64 + (b as f64 - *a as f64) * shown[f]).round() as u8);
             }
             Ok(())
         },
@@ -785,7 +888,8 @@ mod tests {
         for side in ["each", "two", "one"] {
             for d in DIRS {
                 let sc = scene(&format!("--toss-dir {d} --toss-side {side} --toss-gap 0"), 200, &[pic(48, 48, 0), pic(48, 48, 1), pic(48, 48, 2)]);
-                let v = sc.view(None);
+                // 画素ごとに比べるので、等倍の画面で
+                let v = View { k: 1.0, w: sc.w as usize, h: sc.h as usize, ox: 0.0, oy: 0.0 };
                 let t = share::canvas(v.w, v.h, sc.c.alpha);
                 for k in 0..3 {
                     let cur = sc.still(&t, &v, k, 0);
@@ -926,16 +1030,15 @@ mod tests {
     fn screen_fits() {
         let sc = scene("--toss-dir right", 5, &[pic(60, 50, 0), pic(60, 50, 1), pic(60, 50, 2)]);
         let v = sc.view(None);
-        assert_eq!((v.k, v.w % 8, v.h % 2), (1.0, 0, 0));
-        assert!(v.w as f64 >= sc.w && v.h as f64 >= sc.h);
-        let v = sc.view(Some((9, 16)));
-        assert!((v.w as f64 / v.h as f64 - 9.0 / 16.0).abs() < 0.05 && v.w as f64 >= sc.w);
+        // 小さい場面も 4K に広げる（縦に長くない比なら、長い辺がちょうど）
+        assert_eq!((v.w, v.h % 2), (3840, 0));
+        assert!(v.k > 10.0);
         // 大きい場面は縮めて収める
         let big = Scene { w: 9000.0, h: 700.0, ..sc };
-        assert_eq!([(16, 9), (9, 16), (1, 1)].map(|a| big.view(Some(a))).map(|v| (v.w, v.h)), [(1920, 1080), (1080, 1920), (1920, 1920)]);
+        assert_eq!([(16, 9), (9, 16), (1, 1)].map(|a| big.view(Some(a))).map(|v| (v.w, v.h)), [(3840, 2160), (2160, 3840), (2880, 2880)]);
         for a in [None, Some((16, 9)), Some((1, 1)), Some((9, 16))] {
             let v = big.view(a);
-            assert!(v.k < 0.25 && v.w <= 1920 && v.h <= 1920 && v.ox >= -1.0 && v.oy >= -1.0, "{v:?}");
+            assert!(v.k < 0.5 && v.w.max(v.h) <= 3840 && v.w * v.h <= 3840 * 2160 && v.ox >= -1.0 && v.oy >= -1.0, "{v:?}");
         }
     }
 
@@ -943,10 +1046,10 @@ mod tests {
     fn writes_the_same_for_any_threads() {
         let pics: Vec<Pic> = (0..12).map(|k| pic(16 + k, 24, k % 3)).collect();
         let get = |threads: usize, n: usize| {
-            let sc = scene("--toss-dir right,down,left,up,hop --toss-sec 0.3 --toss-hold 0 --toss-spin 0 --toss-arc 0.3", n, &pics);
+            let sc = scene("--toss-dir right,down,left,up,hop --toss-sec 0.3 --toss-hold 0 --toss-spin 0 --toss-arc 0.3 --toss-long 240 --toss-clear 0", n, &pics);
             let v = sc.view(None);
             let ts = sc.times(&v).0;
-            write(&sc, &v, &ts, &FrameCfg { threads, memory: 1 << 30 }, |w, h, n| movie::MovWriter::new(Vec::new(), w, h, n)).unwrap()
+            write(&sc, &v, &ts, &sc.shown(&ts), &FrameCfg { threads, memory: 1 << 30 }, |w, h, n| movie::MovWriter::new(Vec::new(), w, h, n)).unwrap()
         };
         assert_eq!(get(1, 30), get(5, 30));
         assert!(!get(3, 1).is_empty());
@@ -1029,7 +1132,7 @@ mod tests {
                     let g = crate::effect::video::Geom { rw: w, rh: h, rot: 0, w, h };
                     let dur = durs[k].unwrap();
                     let mut clip = Clip::new(Box::new(Fake(fps, dur, w * h, 0.0)), g, dur, tm);
-                    let n = sc.load(&ts, k, (w, h), &mut clip).unwrap();
+                    let n = sc.load(&ts, &vec![0.0; ts.len()], k, (w, h), &mut clip).unwrap();
                     assert!(n as f64 <= (dur - start) * fps + 1.0);
                     let r = sc.reels[k].as_ref().unwrap();
                     // 見えるのは、この絵から飛び立つ飛行の終わりまで
@@ -1078,10 +1181,105 @@ mod tests {
         }
         let v = view("--toss-long 3840", Some((16, 9)));
         assert_eq!((v.w, v.h), (3840, 2160));
-        assert!(view("", None).k == 1.0 && view("--toss-long 240", None).k < view("--toss-long 3840", None).k);
+        assert_eq!((view("", Some((1, 1))).w, view("--toss-long 3840", Some((1, 1))).w), (2880, 3840));
+        assert!(view("--toss-long 240", None).k < view("", None).k);
         for s in ["239", "3841", "1000.5"] {
             assert!(cfg(&format!("--toss-to a,b --toss-long {s}")).is_err(), "{s}");
         }
+    }
+
+    /// 着地したら元の絵に澄む割合（GDR-ANIM-062）
+    #[test]
+    fn shows_the_real_picture() {
+        let run = |opt: &str| {
+            let sc = scene(opt, 10, &three());
+            let ts = sc.times(&sc.view(None)).0;
+            let u = sc.shown(&ts);
+            (ts, u)
+        };
+        for start in ["fly", "rest"] {
+            let (ts, u) = run(&format!("--toss-hold 1 --toss-start {start}"));
+            for k in 0..3 {
+                let on: Vec<f64> = (0..ts.len()).filter(|&j| ts[j] == At::Still(k)).map(|j| u[j]).collect();
+                if k == 0 && start == "fly" {
+                    assert!(on.is_empty());
+                    continue;
+                }
+                assert_eq!((on.len(), on[15]), (30, 1.0));
+                // 始めから止まった絵の頭と、最後の絵の終わりは澄んだまま
+                assert_eq!((on[0], on[29]), (if k == 0 { 1.0 } else { 0.0 }, if k == 2 { 1.0 } else { 0.0 }));
+                assert!(k == 0 || on[..10].windows(2).all(|w| w[0] < w[1]));
+            }
+            assert!(ts.iter().zip(&u).all(|(t, u)| matches!(t, At::Still(_)) || *u == 0.0));
+        }
+        // 短い止まりでは、澄みきる前に戻る。0 なら破片のまま
+        let (ts, u) = run("--toss-hold 0.3 --toss-clear 0.5");
+        let top = (0..ts.len()).filter(|&j| ts[j] == At::Still(1)).map(|j| u[j]).fold(0.0, f64::max);
+        assert!(top > 0.0 && top < 0.5);
+        assert!(run("--toss-clear 0").1.iter().all(|u| *u == 0.0));
+    }
+
+    /// 澄んだコマは元の絵そのもの。働き手の数で変わらず、読めない動画は誤りで戻る
+    #[test]
+    fn writes_the_real_picture() {
+        struct Keep(Vec<Vec<u8>>);
+        impl Sink for Keep {
+            type Out = Vec<Vec<u8>>;
+            fn push(&mut self, rgb: &[u8]) -> std::io::Result<()> {
+                self.0.push(rgb.to_vec());
+                Ok(())
+            }
+            fn finish(self) -> std::io::Result<Self::Out> {
+                Ok(self.0)
+            }
+        }
+        struct Broken(Fake, usize);
+        impl crate::effect::video::Source for Broken {
+            fn open(&mut self, start: f64) -> Result<(), String> {
+                self.0.open(start)
+            }
+            fn next(&mut self) -> Result<Option<(f64, Vec<u8>)>, String> {
+                self.1 = self.1.checked_sub(1).ok_or("壊れたコマ")?;
+                self.0.next()
+            }
+        }
+        let run = |threads: usize, good: usize| {
+            let opt = "--toss-long 240 --toss-sec 0.3 --toss-hold 1.5 --toss-start rest --toss-video-end stop,loop";
+            let mut sc = scene(opt, 30, &three());
+            let durs = [None, Some(1.0), None];
+            sc.cfg = movies(&format!("--toss-to x,x {opt}"), &durs).unwrap().0;
+            let v = sc.view(None);
+            let ts = sc.times(&v).0;
+            let u = sc.shown(&ts);
+            let tm = sc.timing(&ts, 1).unwrap();
+            let clip = |w: usize, h: usize, good: usize| Clip::new(Box::new(Broken(Fake(30.0, 1.0, w * h, 0.0), good)), crate::effect::video::Geom { rw: w, rh: h, rot: 0, w, h }, 1.0, tm);
+            let (w, h) = sc.sizes[1];
+            // 元の絵だけのコマの色は解かない
+            let n = sc.load(&ts, &u, 1, (w, h), &mut clip(w, h, 999)).unwrap();
+            assert!(n > 0 && n <= u.iter().zip(&ts).filter(|(u, t)| **u < 1.0 && matches!(t, At::Still(1) | At::Fly(1, ..))).count() + 1, "{n}");
+            for k in 0..3 {
+                let (_, _, w, h) = sc.frame_of(&v, k);
+                sc.reals[k] = Some(if k == 1 { Real::movie(clip(w, h, good)) } else { Real::Photo(vec![200 + k as u8; w * h * 3]) });
+            }
+            let out = write(&sc, &v, &ts, &u, &FrameCfg { threads, memory: 1 << 30 }, |_, _, _| Ok(Keep(Vec::new())));
+            (sc, v, ts, u, tm, out)
+        };
+        let (sc, v, ts, u, tm, out) = run(1, 999);
+        let out = out.unwrap();
+        for f in (0..ts.len()).filter(|&f| u[f] == 1.0) {
+            let At::Still(k) = ts[f] else { panic!() };
+            let (x, y, w, h) = sc.frame_of(&v, k);
+            let at = |x: i64, y: i64| out[f][(y as usize * v.w + x as usize) * 3];
+            let want = if k == 1 { ((tm.clip_time(f as f64 / FPS, 1.0) * 30.0 + 1e-4).floor().min(29.0) / 30.0 * 20.0).round() as u8 } else { 200 + k as u8 };
+            let (x1, y1) = (x + w as i64 - 1, y + h as i64 - 1);
+            assert_eq!([at(x.max(0), y.max(0)), at(x1.min(v.w as i64 - 1), y1.min(v.h as i64 - 1)), at((x + x1) / 2, (y + y1) / 2)], [want; 3], "コマ {f}");
+            // 場所は破片の絵と合う
+            assert!((x as f64 - (sc.at[k].0 * v.k + v.ox)).abs() <= 0.5 && (w as f64 - sc.sizes[k].0 as f64 * v.k).abs() <= 0.5);
+        }
+        for threads in [3, 7] {
+            assert!(run(threads, 999).5.unwrap() == out, "{threads}");
+        }
+        assert!(run(4, 12).5.unwrap_err().contains("壊れたコマ"));
     }
 
     /// 音の始まり・終わり・フェード（GDR-IO-029）
