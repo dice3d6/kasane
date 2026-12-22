@@ -374,7 +374,7 @@ kasane in.png out.svg --style mosaic -n 2000 --parts parts.mp4 --parts-texts qui
 
 Writes a video on a portrait (720×1280) screen with the picture at the top and the parts box at the bottom. The drawn shapes are sorted by size into 5 boxes (extra large, large, medium, small, tiny), and they are carried one by one from the largest box to the picture to complete it (about 75 seconds without avalanches). At the end the shapes burst apart and the original photo appears.
 
-You can also add quiz captions, avalanches, stimulating effects, music and sound effects, streaming UIs (`--parts-ui`), and a staging script (`--parts-script`).
+You can also add quiz captions, avalanches, stimulating effects, music and sound effects, streaming UIs (`--parts-ui`), and a staging script (`--parts-script`). In avalanches and the streaming UI, you can choose the order in which parts fly from 19 patterns, such as a spiral, rings from points, and random, and add start points and ordered areas (`--parts-order-*`).
 
 The full description and option list are in [docs/parts.en.md](docs/parts.en.md).
 
