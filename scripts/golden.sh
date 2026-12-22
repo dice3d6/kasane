@@ -11,7 +11,8 @@ k=${GOLDEN_BIN:-$root/target/release/kasane}
 img=$root/examples/in_00.jpg
 # 動画を入力にする組の入力（見本のページには載せていない。前後比べのために残す）
 mov=$root/examples/in_00/effect_aurora.mp4
-work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+# 作業の場所は OS の一時領域。圧縮しない動画で十数 GB を使うので、空きが足りないときは GOLDEN_TMP で変える（USB のディスクだととても遅い）
+work=$(mktemp -d "${GOLDEN_TMP:-${TMPDIR:-/tmp}}/golden_work.XXXXXX"); trap 'rm -rf "$work"' EXIT
 out=$work/out; mkdir -p "$out"
 sums=$work/sums.txt; : > "$sums"
 lrc=$work/l.lrc
@@ -197,6 +198,8 @@ case_ toss_rest "$img" a.svg "${to[@]}" --toss-to "$work/flip.png,$img" --toss-s
 case_ toss_video "$mov" a.svg "${to[@]}" --toss-to "$img,$mov" --toss-video-start 0,0,1 --toss-video-from land,land,fly
 case_ toss_video_j1 "$mov" a.svg "${to[@]}" --toss-to "$img,$mov" --toss-video-start 0,0,1 --toss-video-from land,land,fly -j 1
 case_ toss_video_loop "$img" a.svg -q draft -n 900 -s 120 --toss t.mp4 --toss-sec 0.5 --toss-to "$mov" --toss-start rest --toss-video-end loop --toss-video-max 1.5
+case_ toss_long "$img" a.svg "${to[@]}" --toss-to "$work/flip.png" --toss-long 640
+case_ toss_audio_off "$mov" a.svg "${to[@]}" --toss-to "$img" --toss-video-audio none
 case_ toss_at "$img" a.svg "${to[@]}" --toss-to "$work/flip.png,$img" --toss-at 0,0/100,100/50,50 --toss-screen 2,1 --aspect 16:9 --toss-back 203040
 # 息をする静止画（GDR-ANIM-054）: 既定の作り・全部を替える・色を絵から選ぶ・範囲・画面の比・-j
 br=(-q draft -n 400 -s 160 --breathe b.mp4 --breathe-count 3 --breathe-len 1)
@@ -282,6 +285,10 @@ done <<'EOF'
 --toss t.mp4 --toss-to x.png --toss-video-end loop
 --toss t.mp4 --toss-to x.mp4 --toss-side two
 --toss t.mp4 --toss-to x.mp4 --toss-hold 2 --toss-video-max 9
+--toss t.mp4 --toss-to x.mp4 --toss-video-volume 0.5
+--toss t.mp4 --toss-to x.mp4 --toss-video-audio on --toss-video-audio-fade-in 1,2,3
+--toss t.mp4 --toss-to x.png --toss-video-audio on
+--toss t.mp4 --toss-to x.png --toss-long 5000
 --orbit o.mp4
 --orbit o.mp4 --orbit-to x.png --region r.txt
 --orbit o.mp4 --orbit-to x.png --orbit-camera 1

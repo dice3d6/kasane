@@ -196,7 +196,37 @@ pub(super) fn toss_movies(o: &Opt) -> Result<TossMovies, String> {
     let mut cfg = toss::Cfg::from(&o.toss_set)?;
     let infos: Vec<_> = toss_paths(o, &cfg).map(|p| if effect::video::is_video(p) { platform::video_info(p).map(Some) } else { Ok(None) }).collect::<Result<_, _>>()?;
     let cuts = cfg.set_movies(&o.toss_set, &infos.iter().map(|i| i.as_ref().map(|i| i.dur)).collect::<Vec<_>>())?;
+    if o.toss_set.str("video-audio") == "on" {
+        // 読めない音は、破片を作る前に知らせる
+        let mut any = false;
+        for (k, p) in toss_paths(o, &cfg).enumerate() {
+            let (Some(i), Some(m)) = (&infos[k], &cfg.movies[k]) else { continue };
+            if i.audio {
+                platform::audio_read(p, m.start, 0.05, TOSS_AUDIO.rate, TOSS_AUDIO.ch)?;
+                any = true;
+            }
+        }
+        if !any {
+            return Err("--toss-video-audio on ですが、音のある動画の絵がありません".into());
+        }
+    }
     Ok((cfg, infos, cuts))
+}
+
+/// 投げる動画の音の形式（野火の動画の層の音と同じ。GDR-IO-029）
+const TOSS_AUDIO: audio::Fmt = audio::Fmt { rate: 48000, ch: 2 };
+
+/// 投げる動画の音（GDR-IO-029）: 絵ごとの音を絵の時計どおりに置いて足し、最後に 1 度だけ抑える
+fn toss_audio(voices: &[(&str, toss::Voice)], frames: usize) -> Result<(audio::Fmt, usize, Vec<f32>), String> {
+    let f = TOSS_AUDIO;
+    let total = frames * f.rate as usize / 30;
+    let mut mix = vec![0f32; total * f.ch];
+    for (path, v) in voices {
+        let src = platform::audio_read(path, v.start, v.lap.min(v.end - v.begin), f.rate, f.ch)?;
+        audio::mix_into(&mut mix, &audio::clock_track(&src, f, v.begin, v.lap, v.looped, total, |t| v.gain(t)));
+    }
+    audio::limit(&mut mix, f, audio::Limiter::Lookahead { limit: 0.9, look: 0.005, release: 0.2 });
+    Ok((f, 192_000, mix))
 }
 
 /// 投げる動画（GDR-ANIM-059）: 絵を全部読み、1 組の破片を作り、SVG（入力の絵）と動画を書く
@@ -257,14 +287,31 @@ pub(super) fn run_toss(cm: &Common, work: &Work, mp4: &str, ly: &Layer) -> Resul
         let n = sc.load(&times, k, size, &mut c).map_err(|e| bad(k, e))?;
         say!("{} 枚目の動画: {n} コマの色を決めました（{:.1} 秒）", k + 1, started.elapsed().as_secs_f64());
     }
-    if view.k < 1.0 {
+    // 36864 は H.264 の Level 5.1 の、1 コマのマクロブロックの上限（GDR-ANIM-061）
+    if view.w.div_ceil(16) * view.h.div_ceil(16) > 36864 {
+        say!("画面が {}×{} と大きいので、再生できない機器があります（--toss-long を小さくするか、--aspect 16:9 などで細長くすると避けられます）", view.w, view.h);
+    }
+    if o.toss_set.is_given("long") {
+        say!("絵は {:.2} 倍で描きます（--toss-long。1 枚目の絵は {:.0}×{:.0}）", view.k, sizes[0].0 as f64 * view.k, sizes[0].1 as f64 * view.k);
+    } else if view.k < 1.0 {
         say!("画面が大きくなりすぎるので、動画は {:.2} 倍に縮めます（1 枚目の絵は {:.0}×{:.0}）", view.k, sizes[0].0 as f64 * view.k, sizes[0].1 as f64 * view.k);
     }
     if cut {
         say!("--toss-arc が小さいので、破片が画面に残ったまま始まります（止まった絵から始めるなら --toss-start rest）");
     }
     say!("投げる動画を書きます（{}×{}・{} コマ）", view.w, view.h, times.len());
-    toss::write(&sc, &view, &times, &frame_cfg(o), movie::open(mp4)).map_err(|e| format!("投げる動画: {e}"))?;
+    let mut voices = Vec::new();
+    if o.toss_set.str("video-audio") == "on" {
+        for (k, info) in infos.iter().enumerate() {
+            match info {
+                Some(i) if !i.audio => say!("{} 枚目の動画には音がありません（その間は無音です）", k + 1),
+                Some(_) => voices.extend(sc.voice(&times, k, &o.toss_set).filter(|v| v.volume > 0.0).map(|v| (paths[k].as_str(), v))),
+                None => {}
+            }
+        }
+    }
+    let sound = (o.toss_set.str("video-audio") == "on").then(|| Box::new(|n| toss_audio(&voices, n)) as movie::AudioFn);
+    toss::write(&sc, &view, &times, &frame_cfg(o), movie::open_with_audio(mp4, sound)).map_err(|e| format!("投げる動画: {e}"))?;
     say!("→ {mp4}（投げる動画。{:.1} 秒。{:.1} 秒かかりました）", times.len() as f64 / 30.0, started.elapsed().as_secs_f64());
     Ok(())
 }

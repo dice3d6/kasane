@@ -647,6 +647,36 @@ pub fn music_track(src: &[f32], f: Fmt, m: &Music, total: usize) -> (Vec<f32>, b
     (out, short)
 }
 
+/// くり返しの継ぎ目の両側を絞る長さ（秒。ぶつ切りの雑音だけを防ぐ。耳には切れ目に聞こえない短さ）
+const JOINT: f64 = 0.01;
+
+/// 絵の時計どおりに音を置く（GDR-IO-029）。src は使い始めからの音、begin は鳴り始める時刻（秒）、lap は 1 周の長さ（秒。絵の動画と同じ）、
+/// gain は出力の時刻（秒）での大きさ。場所は標本ごとに時刻から引くので、くり返しても絵とずれない。src が 1 周より短ければ残りは無音
+pub fn clock_track(src: &[f32], f: Fmt, begin: f64, lap: f64, looped: bool, total: usize, gain: impl Fn(f64) -> f64) -> Vec<f32> {
+    let (ch, rate) = (f.ch, f.rate as f64);
+    let mut out = vec![0f32; total * ch];
+    let edge = JOINT.min(lap / 4.0);
+    for (k, o) in out.chunks_exact_mut(ch).enumerate().skip((begin * rate).round() as usize) {
+        let t = k as f64 / rate;
+        let local = (t - begin).max(0.0);
+        if !looped && local >= lap {
+            break;
+        }
+        let pos = if looped { local % lap } else { local };
+        let mut g = gain(t);
+        if looped {
+            // 1 周目の頭は継ぎ目ではない
+            let near = if local < lap { lap - pos } else { pos.min(lap - pos) };
+            g *= (near / edge).min(1.0);
+        }
+        let i = (pos * rate).round() as usize * ch;
+        if let Some(s) = src.get(i..i + ch) {
+            o.iter_mut().zip(s).for_each(|(o, s)| *o = (*s as f64 * g) as f32);
+        }
+    }
+    out
+}
+
 /// 音の列を足す（長さは dst に合わせる）
 pub fn mix_into(dst: &mut [f32], src: &[f32]) {
     for (d, s) in dst.iter_mut().zip(src) {
@@ -935,5 +965,30 @@ mod tests {
         let mut d = vec![1.0f32; 3];
         mix_into(&mut d, &[0.5, 0.5]);
         assert_eq!(d, vec![1.5, 1.5, 1.0]);
+    }
+
+    #[test]
+    fn clock_track_follows_the_picture() {
+        // 1 周 0.7003 秒（標本に割り切れない）を 10 周しても、場所は 1 標本以内
+        let ramp: Vec<f32> = (0..700).map(|i| i as f32).collect();
+        let v = clock_track(&ramp, F, 0.5, 0.7003, true, 8000, |_| 1.0);
+        assert!(v[..500].iter().all(|x| *x == 0.0));
+        for k in 500..8000 {
+            let pos = (k as f64 / 1000.0 - 0.5) % 0.7003;
+            if pos > 0.011 && pos < 0.689 {
+                assert!((v[k] as f64 - pos * 1000.0).abs() <= 1.0, "{k}");
+            }
+        }
+        // 継ぎ目は 0 まで絞り、1 周目の頭は絞らない
+        let one = vec![1f32; 700];
+        let v = clock_track(&one, F, 0.0, 0.7, true, 2000, |_| 1.0);
+        assert!(v[0] == 1.0 && v[699] < 0.11 && v[700] < 0.01 && v[705] < 0.6 && v[1000] == 1.0);
+        // 音が 1 周より短ければ残りは無音・長ければ切る。くり返さなければ尽きた後は無音
+        let v = clock_track(&one[..300], F, 0.0, 0.7, true, 1400, |_| 1.0);
+        assert!(v[299] == 1.0 && v[300..700].iter().all(|x| *x == 0.0) && v[800] == 1.0);
+        let v = clock_track(&one, F, 0.1, 0.5, false, 1400, |t| t);
+        assert!(v[99] == 0.0 && (v[400] - 0.4).abs() < 1e-6 && v[601..].iter().all(|x| *x == 0.0));
+        // とても短い 1 周でも、絞りは 1 周の半分まで
+        assert_eq!(clock_track(&one, F, 0.0, 0.02, true, 40, |_| 1.0)[30], 1.0);
     }
 }

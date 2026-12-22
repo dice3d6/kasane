@@ -15,6 +15,8 @@ pub enum Ty {
     Nums(f64, f64, &'static str),
     /// 数をカンマで並べる（下限・上限）。既定は場合で決まる（説明の語）。付けなければ空（GDR-ANIM-032）
     NumsOr(f64, f64, &'static str),
+    /// 数か `auto` をカンマで並べる（下限・上限・既定。`auto` は場合で決まる）（GDR-IO-029）
+    NumsAuto(f64, f64, &'static str),
     /// 決まった語をカンマで並べる（語・既定）
     Words(&'static [&'static str], &'static str),
     /// 色 1 つ（rrggbb。既定）
@@ -87,6 +89,14 @@ fn parse(prefix: &str, s: &Spec, v: &str) -> Result<Val, String> {
             }
             Ok(Val::Str(v.to_string()))
         }
+        Ty::NumsAuto(lo, hi, _) => {
+            for x in v.split(',').map(str::trim).filter(|x| *x != "auto") {
+                if !x.parse::<f64>().is_ok_and(|n| n >= *lo && n <= *hi) {
+                    return Err(format!("{k} は {}〜{} か auto をカンマで並べます: {v}", fmt(*lo), fmt(*hi)));
+                }
+            }
+            Ok(Val::Str(v.to_string()))
+        }
         Ty::Words(ws, _) => {
             for x in v.split(',') {
                 if !ws.contains(&x.trim()) {
@@ -128,7 +138,7 @@ fn default(s: &Spec) -> Val {
         Ty::Num(_, _, d) => Val::Num(*d),
         Ty::NumOr(..) => Val::Num(f64::NAN),
         Ty::NumsOr(..) => Val::Str(String::new()),
-        Ty::Choice(_, d) | Ty::Text(d) | Ty::Nums(_, _, d) | Ty::Words(_, d) | Ty::ColorsAuto(d) => Val::Str(d.to_string()),
+        Ty::Choice(_, d) | Ty::Text(d) | Ty::Nums(_, _, d) | Ty::NumsAuto(_, _, d) | Ty::Words(_, d) | Ty::ColorsAuto(d) => Val::Str(d.to_string()),
         Ty::Color(d) => Val::Colors(vec![color(d).expect("表の既定の色")]),
         Ty::Colors(d) => Val::Colors(if d.is_empty() { Vec::new() } else { d.split(',').map(|w| color(w).expect("表の既定の色")).collect() }),
         Ty::List(_, d) => Val::List(d.split(',').map(|x| x.to_string()).collect()),
@@ -247,6 +257,11 @@ impl Set {
         v.split(',').map(|x| x.trim().parse().unwrap_or_else(|_| panic!("{name} は数の並びではありません: {v}"))).collect()
     }
 
+    /// 数か `auto` の並び（`NumsAuto`。`auto` は None）
+    pub fn nums_auto(&self, name: &str) -> Vec<Option<f64>> {
+        self.str(name).split(',').map(|x| x.trim().parse().ok()).collect()
+    }
+
     /// 色か `auto` の並び（`ColorsAuto`。`auto` は None）
     pub fn colors_auto(&self, name: &str) -> Vec<Option<[f64; 3]>> {
         self.str(name).split(',').map(color).collect()
@@ -285,6 +300,7 @@ impl Set {
                     Ty::Choice(ws, d) => (ws.join("|"), d.to_string()),
                     Ty::Text(d) => ("文字".into(), format!("「{d}」")),
                     Ty::Nums(lo, hi, d) | Ty::NumsOr(lo, hi, d) => (format!("{}〜{},…", fmt(*lo), fmt(*hi)), d.to_string()),
+                    Ty::NumsAuto(lo, hi, d) => (format!("{}〜{}|auto,…", fmt(*lo), fmt(*hi)), d.to_string()),
                     Ty::Words(ws, d) => (format!("{},…", ws.join("|")), d.to_string()),
                     Ty::Color(d) => ("rrggbb".into(), d.to_string()),
                     Ty::Colors(d) => ("rrggbb,…".into(), if d.is_empty() { "種類の色".into() } else { d.to_string() }),

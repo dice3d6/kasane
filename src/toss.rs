@@ -1,6 +1,7 @@
 //! 投げる動画 `--toss`（GDR-ANIM-059）: 1 組の破片（`share`）が、重力と一定の回転だけで絵から絵へ飛び、着地するたびに次の絵になる。
 //! 長さの単位は評価の画素で、y は下向き。画面に収まらないときは描くときだけ縮める。
 
+use crate::audio::rise;
 use crate::effect::video::{Clip, Timing};
 use crate::fit::{Shape, Target};
 use crate::geom::{Ellipse, Geom};
@@ -75,6 +76,12 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "video-from", ty: Ty::Words(&["land", "fly"], "land"), help: "絵の順に、動画が動き出す時（land 全部の破片が着いてから・fly その絵へ飛び立ってから）" },
     Spec { name: "video-end", ty: Ty::Words(&["stop", "loop"], "stop"), help: "絵の順に、動画が尽きたときの見せ方（stop 最後のコマで止める・loop 使い始めへ戻る）" },
     Spec { name: "video-max", ty: Ty::Num(1.2, 60.0, 8.0), help: "--toss-hold を付けないとき、動画の絵で止まる長さの上限（秒）" },
+    Spec { name: "video-audio", ty: Ty::Choice(&["none", "on"], "none"), help: "動画の絵の音を入れるか（on 絵と同じ時計で鳴り、飛んでいる間に次の絵の音へ移る）" },
+    Spec { name: "video-volume", ty: Ty::Nums(0.0, 2.0, "1"), help: "絵の順に、動画の音の大きさ（0 でその絵だけ消す。足りなければ最後の値。--toss-video-audio on と）" },
+    Spec { name: "video-audio-fade-in", ty: Ty::NumsAuto(0.0, 10.0, "auto"), help: "絵の順に、音のフェードインの長さ（秒。0 でなし。auto は 0.2・飛んでいる間に鳴り始めるなら着地まで。足りなければ最後の値。--toss-video-audio on と）" },
+    Spec { name: "video-audio-fade-out", ty: Ty::NumsAuto(0.0, 10.0, "auto"), help: "絵の順に、音のフェードアウトの長さ（秒。音が終わる時に 0 になる。0 でなし。auto は飛び立ってから音が終わるまで・短くても 0.5・最後の絵は 1。足りなければ最後の値。--toss-video-audio on と）" },
+    Spec { name: "video-audio-curve", ty: Ty::Choice(&["sine", "linear"], "sine"), help: "音のフェードの曲線（sine 入れ替わる間の力が等しい・linear 振幅がまっすぐ。--toss-video-audio on と）" },
+    Spec { name: "long", ty: Ty::NumOr(240.0, 3840.0, "絵の大きさのまま。1920 を超えたら縮める"), help: "動画の画面の長い辺（画素。整数。3840 で 4K。小さい絵も大きく描く。破片の数 -n も増やすと細かくなる）" },
     Spec { name: "back", ty: Ty::Color("121214"), help: "まわりの色" },
 ];
 
@@ -92,6 +99,40 @@ fn step(w: &str) -> Option<(i32, i32)> {
         "hop" => (0, 0),
         _ => return None,
     })
+}
+
+/// 音のオプション（`--toss-video-audio` と一緒に使う）
+const AUDIO: [&str; 4] = ["video-volume", "video-audio-fade-in", "video-audio-fade-out", "video-audio-curve"];
+
+/// おまかせのフェード（秒）: 着地して鳴り始める音の入り・終わりの短いほうの限り・最後の絵の終わり
+const FADE_IN: f64 = 0.2;
+const FADE_OUT_MIN: f64 = 0.5;
+const FADE_OUT_LAST: f64 = 1.0;
+
+/// 絵 1 枚の音の鳴らし方（GDR-IO-029。秒。時刻は出力の頭から）
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Voice {
+    /// 動画のどこから使うか・1 周の長さ・くり返すか
+    pub start: f64,
+    pub lap: f64,
+    pub looped: bool,
+    /// 鳴り始める時と終わる時・フェードの長さ
+    pub begin: f64,
+    pub end: f64,
+    pub fade: (f64, f64),
+    pub volume: f64,
+    pub sine: bool,
+}
+
+impl Voice {
+    /// 出力の時刻 t での大きさ
+    pub fn gain(&self, t: f64) -> f64 {
+        if t < self.begin || t >= self.end {
+            return 0.0;
+        }
+        let g = |d: f64, len: f64| if len > 0.0 { rise(d / len, self.sine) } else { 1.0 };
+        self.volume * g(t - self.begin, self.fade.0) * g(self.end - t, self.fade.1)
+    }
 }
 
 /// 動画の絵の使い方（GDR-ANIM-060）
@@ -131,6 +172,8 @@ pub struct Cfg {
     pub mix: f64,
     pub size: f64,
     pub blur: usize,
+    /// 画面の長い辺（--toss-long。None は絵の大きさのまま、MAX_LONG まで）
+    pub long: Option<f64>,
     pub back: [f64; 3],
 }
 
@@ -184,8 +227,8 @@ impl Cfg {
         let [rx, ry] = s.nums("screen")[..] else {
             return Err(format!("--toss-screen は「横,縦」の 2 つの数です（例 2,1）: {}", s.str("screen")));
         };
-        for k in ["spin", "flip", "blur"] {
-            if s.num(k).fract() != 0.0 {
+        for k in ["spin", "flip", "blur", "long"] {
+            if s.is_given(k) && s.num(k).fract() != 0.0 {
                 return Err(format!("{PREFIX}{k} は整数です: {}", s.num(k)));
             }
         }
@@ -203,7 +246,7 @@ impl Cfg {
         }
         let f = |k: &str| ((s.num(k) * FPS).round() as usize).max(1);
         let (holds, movies) = (vec![f("hold"); to.len() + 1], vec![None; to.len() + 1]);
-        Ok(Cfg { to, steps, at, room: (rx, ry), side, rest, fly: f("sec"), holds, movies, spread: s.num("spread"), arc: s.num("arc"), gap: s.num("gap"), slow: s.num("slow"), slow_sec: s.num("slow-sec"), spin: s.num("spin") as u32, flip: s.num("flip") as u32, flip_spread: s.num("flip-spread"), mix: s.num("mix"), size: s.num("size"), blur: s.num("blur") as usize, back: s.color("back") })
+        Ok(Cfg { to, steps, at, room: (rx, ry), side, rest, fly: f("sec"), holds, movies, spread: s.num("spread"), arc: s.num("arc"), gap: s.num("gap"), slow: s.num("slow"), slow_sec: s.num("slow-sec"), spin: s.num("spin") as u32, flip: s.num("flip") as u32, flip_spread: s.num("flip-spread"), mix: s.num("mix"), size: s.num("size"), blur: s.num("blur") as usize, long: s.is_given("long").then(|| s.num("long")), back: s.color("back") })
     }
 
     /// 1 枚目を通り過ぎる飛行の、時刻 t の 1 コマで進む秒（1 枚目の前後でゆっくり）
@@ -226,7 +269,7 @@ impl Cfg {
     /// 動画の絵の検査（ファイルは開かない）。movie は、絵の番号ごとの、動画か
     pub fn check_movies(&self, s: &Set, movie: &[bool]) -> Result<(), String> {
         if !movie.contains(&true) {
-            return match ["video-start", "video-from", "video-end", "video-max"].iter().find(|k| s.is_given(k)) {
+            return match ["video-start", "video-from", "video-end", "video-max", "video-audio"].iter().chain(&AUDIO).find(|k| s.is_given(k)) {
                 Some(k) => Err(format!("{PREFIX}{k} は動画の絵（入力か --toss-to の .mp4・.mov・.m4v）と一緒に使います")),
                 None => Ok(()),
             };
@@ -234,7 +277,11 @@ impl Cfg {
         if self.side != Side::Each {
             return Err(format!("--toss-side {} は動画の絵と一緒に使えません（ほかの絵と色を分け合うと、コマごとに色を替えられません）", s.str("side")));
         }
-        for (k, n) in [("video-start", s.nums("video-start").len()), ("video-from", s.words("video-from").len()), ("video-end", s.words("video-end").len())] {
+        if s.str("video-audio") == "none" && let Some(k) = AUDIO.iter().find(|k| s.is_given(k)) {
+            return Err(format!("{PREFIX}{k} は --toss-video-audio on と一緒に使います"));
+        }
+        let fades = |k| (k, s.nums_auto(k).len());
+        for (k, n) in [("video-volume", s.nums("video-volume").len()), fades("video-audio-fade-in"), fades("video-audio-fade-out"), ("video-start", s.nums("video-start").len()), ("video-from", s.words("video-from").len()), ("video-end", s.words("video-end").len())] {
             if n > movie.len() {
                 return Err(format!("{PREFIX}{k} の数（{n}）が、絵の数（入力を入れて {} 枚）より多くあります", movie.len()));
             }
@@ -366,6 +413,31 @@ impl Scene {
         self.cfg.movies[k].as_ref().map(|m| Timing { start: m.start, begin: self.begin(times, k, m), looped: m.looped })
     }
 
+    /// 動画の絵 k の音の鳴らし方（絵は None。GDR-IO-029）。鳴る間が無ければ None
+    pub fn voice(&self, times: &[At], k: usize, s: &Set) -> Option<Voice> {
+        let m = self.cfg.movies[k].as_ref()?;
+        let tm = self.timing(times, k)?;
+        let sec = |i: usize| i as f64 / FPS;
+        let first = |f: &dyn Fn(&At) -> bool| times.iter().position(f).map(sec);
+        let all = sec(times.len());
+        // 1 枚目を通り過ぎるときは、1 枚目ちょうどの時が、絵がそろう時で、崩れ始める時
+        let pass = (k == 0 && !self.cfg.rest).then(|| first(&|a| matches!(a, At::Fly(0, t, _) if *t >= 0.0))).flatten();
+        let ready = pass.or_else(|| first(&|a| *a == At::Still(k))).unwrap_or(0.0);
+        let leave = pass.or_else(|| first(&|a| matches!(a, At::Fly(g, ..) if *g == k)));
+        let lap = m.dur - m.start;
+        let next = first(&|a| *a == At::Still(k + 1)).unwrap_or(all);
+        let end = if m.looped { next } else { next.min(tm.begin + lap) };
+        let len = end - tm.begin;
+        if len <= 0.0 {
+            return None;
+        }
+        let at = |v: Vec<Option<f64>>| v[k.min(v.len() - 1)];
+        let fi = at(s.nums_auto("video-audio-fade-in")).unwrap_or(if tm.begin < ready { ready - tm.begin } else { FADE_IN });
+        let fo = at(s.nums_auto("video-audio-fade-out")).unwrap_or(leave.map_or(FADE_OUT_LAST, |l| (end - l).max(FADE_OUT_MIN)));
+        let vol = s.nums("video-volume");
+        Some(Voice { start: m.start, lap, looped: m.looped, begin: tm.begin, end, fade: (fi.min(len), fo.min(len)), volume: vol[k.min(vol.len() - 1)], sine: s.str("video-audio-curve") == "sine" })
+    }
+
     /// 絵 k（w×h）の、見える間のコマの色を全部解いて持つ。同じコマは 1 回だけ解く
     pub fn load(&mut self, times: &[At], k: usize, (w, h): (usize, usize), clip: &mut Clip) -> Result<usize, String> {
         let end = times.iter().rposition(|a| matches!(a, At::Still(j) | At::Fly(j, ..) if *j == k)).map_or(0, |e| e + 1);
@@ -399,16 +471,20 @@ impl Scene {
         }
     }
 
-    /// 画面の大きさ。長いほうが上限を超えたら、場面ごと縮める
+    /// 画面の大きさ。長いほうが上限を超えたら、場面ごと縮める。--toss-long なら、超えないいちばん大きい所まで縮めるか広げる（GDR-ANIM-061）
     pub fn view(&self, aspect: Option<(usize, usize)>) -> View {
         let scr = |k: f64| Screen::new(((self.w * k).round() as usize).max(1), ((self.h * k).round() as usize).max(1), aspect);
         // 倍率は丸める前の長さで決める（丸めた後の長さで決めると、16:9 が 1920×1078 のような半端な大きさになる）
         let r = aspect.map(|(a, b)| a as f64 / b as f64);
         let (w, h) = r.map_or((self.w, self.h), |r| (self.w.max(self.h * r), self.h.max(self.w / r)));
-        let mut k = (MAX_LONG / w.max(h)).min(1.0);
+        let max = self.cfg.long.unwrap_or(MAX_LONG);
+        let mut k = max / w.max(h);
+        if self.cfg.long.is_none() {
+            k = k.min(1.0);
+        }
         let mut s = scr(k);
         // 切り上げで上限を超えることがある
-        while s.fw.max(s.fh) as f64 > MAX_LONG {
+        while s.fw.max(s.fh) as f64 > max {
             k *= 0.9998;
             s = scr(k);
         }
@@ -974,5 +1050,104 @@ mod tests {
                 assert_eq!(sc.tone(3, 2, 0), sc.tone(3, 2, ts.len()));
             }
         }
+    }
+
+    /// 画面の長い辺を決める（GDR-ANIM-061）
+    #[test]
+    fn long_side() {
+        let pics = three();
+        let view = |s: &str, a| {
+            let mut sc = scene("", 20, &pics);
+            sc.cfg.long = cfg(&format!("--toss-to a,b {s}")).unwrap().long;
+            let v = sc.view(a);
+            // 場面は画面の中にあり（画素に丸める分だけはみ出しうる）、余白は比の分と、そろえる分だけ
+            assert!(v.ox > -0.5 && v.oy > -0.5);
+            assert!(a.is_some() || (v.ox < 8.0 && v.oy < 8.0));
+            assert_eq!((v.w % 8, v.h % 2), (0, 0));
+            v
+        };
+        for a in [None, Some((16, 9)), Some((9, 16)), Some((1, 1))] {
+            for l in [240, 640, 1000, 1920, 2001, 3840] {
+                let v = view(&format!("--toss-long {l}"), a);
+                let m = v.w.max(v.h);
+                assert!(m <= l && m + 8 > l, "{a:?} {l}: {}×{}", v.w, v.h);
+                if l % 8 == 0 {
+                    assert!(m + 2 >= l, "{a:?} {l}: {}×{}", v.w, v.h);
+                }
+            }
+        }
+        let v = view("--toss-long 3840", Some((16, 9)));
+        assert_eq!((v.w, v.h), (3840, 2160));
+        assert!(view("", None).k == 1.0 && view("--toss-long 240", None).k < view("--toss-long 3840", None).k);
+        for s in ["239", "3841", "1000.5"] {
+            assert!(cfg(&format!("--toss-to a,b --toss-long {s}")).is_err(), "{s}");
+        }
+    }
+
+    /// 音の始まり・終わり・フェード（GDR-IO-029）
+    #[test]
+    fn movie_voices() {
+        let run = |opt: &str, durs: [Option<f64>; 3]| {
+            let mut sc = scene(opt, 30, &three());
+            sc.cfg = movies(&format!("--toss-to x,x {opt}"), &durs).unwrap().0;
+            let mut d = defaults();
+            let mut it = opt.split_whitespace().map(String::from);
+            while let Some(a) = it.next() {
+                assert!(d.take(&a, &mut it).unwrap());
+            }
+            let ts = sc.times(&sc.view(None)).0;
+            let vs: Vec<_> = (0..3).map(|k| sc.voice(&ts, k, &d)).collect();
+            (ts, vs)
+        };
+        let on = "--toss-video-audio on";
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-6, "{a} {b}");
+        let at = |ts: &[At], a: At| ts.iter().position(|x| *x == a).unwrap() as f64 / FPS;
+        // 既定の並び: 着地で始まり、尽きる時に終わる。尽きる時と飛び立つ時が前後に半コマずれても、フェードは 0.5 秒のまま
+        for d in [2.99, 3.0, 3.01] {
+            let (ts, v) = run(on, [None, Some(d), Some(3.0)]);
+            let (a, b) = (v[1].unwrap(), v[2].unwrap());
+            assert!(v[0].is_none());
+            near(a.begin, at(&ts, At::Still(1)));
+            near(a.end, a.begin + d);
+            assert_eq!(a.fade, (0.2, 0.5));
+            near(b.end, ts.len() as f64 / FPS);
+            assert_eq!(b.fade, (0.2, 1.0));
+            assert!(a.gain(a.begin - 0.01) == 0.0 && a.gain(a.begin + 1.0) == 1.0 && a.gain(a.end) == 0.0 && a.gain(a.end - 0.01) < 0.05);
+        }
+        // 途中で飛び立ち、次が飛びながら鳴るなら、同じ間に入れ替わる（2 乗の和が 1）。1 枚目を通り過ぎるときも
+        let long = [Some(30.0); 3];
+        for start in ["fly", "rest"] {
+            let (ts, v) = run(&format!("{on} --toss-hold 1 --toss-start {start} --toss-video-from fly"), long);
+            let v: Vec<Voice> = v.into_iter().map(Option::unwrap).collect();
+            near(v[0].begin, 0.0);
+            for k in 0..2 {
+                near(v[k].end, at(&ts, At::Still(k + 1)));
+                near(v[k].end - v[k].fade.1, v[k + 1].begin);
+                near(v[k + 1].begin + v[k + 1].fade.0, v[k].end);
+                let t = v[k + 1].begin + 0.4;
+                near(v[k].gain(t).powi(2) + v[k + 1].gain(t).powi(2), 1.0);
+            }
+            if start == "fly" {
+                near(v[0].fade.0, v[1].begin);
+            } else {
+                near(v[0].fade.0, 0.2);
+            }
+        }
+        // 秒の指定・0・足りない値・鳴る長さより長い値・音量・まっすぐ
+        let (_, v) = run(&format!("{on} --toss-start rest --toss-video-audio-fade-in 0,auto,10 --toss-video-audio-fade-out 1.5 --toss-video-volume 1,0.5 --toss-video-audio-curve linear"), [Some(3.0); 3]);
+        let v: Vec<Voice> = v.into_iter().map(Option::unwrap).collect();
+        assert_eq!(v.iter().map(|v| v.volume).collect::<Vec<_>>(), [1.0, 0.5, 0.5]);
+        assert_eq!((v[0].fade, v[1].fade), ((0.0, 1.5), (0.2, 1.5)));
+        near(v[2].fade.0, 3.0);
+        assert_eq!(v[0].gain(0.0), 1.0);
+        near(v[1].gain(v[1].end - 0.75), 0.25);
+        // くり返す動画は、尽きても次の絵に着くまで鳴る
+        let (ts, v) = run(&format!("{on} --toss-hold 5 --toss-video-end loop"), [None, Some(2.0), None]);
+        near(v[1].unwrap().end, at(&ts, At::Still(2)));
+        let err = |s: &str, d: &[Option<f64>], k: &str| assert!(movies(&format!("--toss-to a,b {s}"), d).unwrap_err().contains(k), "{s}");
+        err("--toss-video-volume 1", &long, "--toss-video-audio on と");
+        err("--toss-video-audio on", &[None; 3], "動画の絵（");
+        err("--toss-video-audio on --toss-video-audio-fade-in 1,1,1,1", &long, "より多く");
+        err("--toss-video-audio on --toss-video-audio-fade-out 1,x", &long, "auto をカンマ");
     }
 }

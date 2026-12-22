@@ -620,7 +620,7 @@ fn option_conflicts() {
             let v = match &x.ty {
                 opts::Ty::Num(_, _, d) => d.to_string(),
                 opts::Ty::NumOr(..) | opts::Ty::NumsOr(..) => unreachable!(),
-                opts::Ty::Choice(_, d) | opts::Ty::Text(d) | opts::Ty::Color(d) | opts::Ty::Colors(d) | opts::Ty::List(_, d) | opts::Ty::Nums(_, _, d) | opts::Ty::Words(_, d) | opts::Ty::ColorsAuto(d) => d.replace(' ', "\u{1}"),
+                opts::Ty::Choice(_, d) | opts::Ty::Text(d) | opts::Ty::Color(d) | opts::Ty::Colors(d) | opts::Ty::List(_, d) | opts::Ty::Nums(_, _, d) | opts::Ty::NumsAuto(_, _, d) | opts::Ty::Words(_, d) | opts::Ty::ColorsAuto(d) => d.replace(' ', "\u{1}"),
             };
             format!(" {}{} {v}", hype::PREFIX, x.name)
         })
