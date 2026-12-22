@@ -155,9 +155,9 @@ case_ order_rank "$img" a.svg "${bx[@]}" --parts-avalanche --parts-order-pattern
 case_ order_rev "$img" a.svg "${bx[@]}" --parts-reverse --parts-order-pattern petal --parts-order-at 60%,40%
 case_ order_rank_j1 "$img" a.svg "${bx[@]}" --parts-avalanche --parts-order-pattern random,tiles,scan --parts-order-spacing rank --parts-order-seed 3 --parts-avalanche-len 5 --parts-avalanche-next 0.2 --parts-avalanche-jitter 0 -j 1
 st=(--style mosaic -n 300 -s 200 --parts p.mp4 --parts-ui stream --parts-stream-build 2 --parts-stream-hold 0 --parts-stream-fade 0 --parts-stream-end 0 --parts-stream-lead 0.2)
-case_ order_stream "$img" a.svg "${st[@]}" --parts-order-pattern ring --parts-order-at 30%,40%+70%,60%
-case_ order_stream_area "$img" a.svg "${st[@]}" --parts-order-area 0,0,200,200:sweep --parts-order-group none --parts-order-pattern wave
-case_ order_stream_j3 "$img" a.svg "${st[@]}" --parts-order-pattern ring --parts-order-at 30%,40%+70%,60% -j 3
+case_ order_stream "$img" a.svg "${st[@]}" --parts-order-pattern ring --parts-order-at 30%,40%+70%,60% --parts-order-group size
+case_ order_stream_area "$img" a.svg "${st[@]}" --parts-order-area 0,0,200,200:sweep --parts-order-pattern wave
+case_ order_stream_j3 "$img" a.svg "${st[@]}" --parts-order-pattern ring --parts-order-at 30%,40%+70%,60% --parts-order-group size -j 3
 # コマを並列に描く（GDR-PERF-003 の段 0）: -j を変えても同じ出力か。数字の列のメーター・印・止め・流し／下地と紙吹雪／ほかの UI・カメラ・アニメ
 case_ par_mark_j1 "$img" a.svg "${c[@]}" "${b[@]}" --parts-hype-meter-digits-mark 20-25 --parts-hype-meter-digits-mark-step 0.1 --parts-hype-meter-digits-mark-hold 0.5 --parts-hype-meter-digits-mark-scroll 0.05 --parts-hype-meter-digits-mark-color 00ff00 -j 1
 case_ par_mark_j3 "$img" a.svg "${c[@]}" "${b[@]}" --parts-hype-meter-digits-mark 20-25 --parts-hype-meter-digits-mark-step 0.1 --parts-hype-meter-digits-mark-hold 0.5 --parts-hype-meter-digits-mark-scroll 0.05 --parts-hype-meter-digits-mark-color 00ff00 -j 3
@@ -257,6 +257,7 @@ done <<'EOF'
 -n 300 --parts p.mp4 --parts-avalanche --parts-order-at 1,2+3,4 --parts-order-at-mode seq --parts-order-area 0,0,5,5
 -n 300 --parts p.mp4 --parts-avalanche --parts-order-area 5000,5000,6000,6000
 --shape digit --digit-order pi -n 300 --parts p.mp4 --parts-ui stream --parts-order-pattern ring
+-n 300 --parts p.mp4 --parts-ui stream --parts-order-pattern ring,spiral
 --song s.mp4
 --song s.mp4 --song-music /dev/null
 --song s.mp4 --song-music "$work/song.wav" --song-start 5

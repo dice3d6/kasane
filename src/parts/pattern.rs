@@ -34,7 +34,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "seed", ty: Ty::Num(0.0, 1e15, 0.0), help: "tiles・cloud・random の種（全体の --seed と別。整数に丸める）" },
     Spec { name: "stretch", ty: Ty::Choice(&["auto", "on", "off"], "auto"), help: "組ごとに順の値を 0〜1 に引き伸ばす（auto は組が 1 つで diag のとき off・ほかは on）" },
     Spec { name: "spacing", ty: Ty::Choice(&["pos", "rank"], "pos"), help: "雪崩の間の取り方（pos 順の値のまま・rank 飛び立つ数を時間で一定に。雪崩だけ）" },
-    Spec { name: "group", ty: Ty::Choice(&["size", "none"], "size"), help: "ストリーム UI で、大きさの段ごとに並べる（size）か、全部を 1 つで並べる（none）（ストリーム UI だけ）" },
+    Spec { name: "group", ty: Ty::Choice(&["none", "size"], "none"), help: "ストリーム UI で、全部を 1 つの順で並べる（none）か、大きさの段ごとに並べる（size。段ごとの型はこのときだけ）（ストリーム UI だけ）" },
 ];
 
 pub fn defaults() -> Set {
@@ -394,6 +394,9 @@ pub fn check(s: &Set, av: &Set, stream: bool, avalanche: bool) -> Result<(), Str
         if l > MAX_TIERS {
             return Err(format!("{PREFIX}{n} は段ごとに {MAX_TIERS} つまで（中・小・極小・超極小）です（今は {l} 個）"));
         }
+        if stream && l > 1 && s.str("group") != "size" {
+            return Err(format!("{PREFIX}{n} を段ごとにカンマで分けるのは、ストリーム UI では {PREFIX}group size のときだけです（既定の none は全部を 1 つの順で並べる）"));
+        }
     }
     let at = parse_at(s.str("at"))?;
     let zones = parse_area(s.str("area"))?;
@@ -713,7 +716,7 @@ pub fn av_values(shapes: &[Shape], w: usize, h: usize, cfg: Option<&OrderCfg>) -
     }
 }
 
-/// ストリーム UI の列の順（列の k 番目の図形の番号）。(大きさの段, 順の値, 番号) の小さい順（group none なら (順の値, 番号)）
+/// ストリーム UI の列の順（列の k 番目の図形の番号）。既定の group none は (順の値, 番号)、group size は (大きさの段, 順の値, 番号) の小さい順
 pub fn stream_order(shapes: &[Shape], w: usize, h: usize, cfg: &OrderCfg) -> Vec<usize> {
     let grp: Vec<usize> = if cfg.group { groups(shapes, w, h) } else { vec![0; shapes.len()] };
     let tier = |g: usize| Some(if !cfg.group || g <= 2 { 0 } else { g - 2 });
@@ -886,16 +889,17 @@ mod tests {
 
     #[test]
     fn stream_order_keeps_sizes() {
-        // ストリーム UI: 大きさの段の順を保ち、段の中で型の順。group none は全部をまとめて
+        // ストリーム UI: group size は大きさの段の順を保ち、段の中で型の順。既定の none は全部をまとめて
         let mut s: Vec<Shape> = (0..20).map(|k| sh(5.0 + 5.0 * k as f64, 50.0, 1.0, [0.0; 3])).collect();
         s.insert(0, sh(90.0, 50.0, 20.0, [0.0; 3]));
-        let c = cfg(&[("pattern", "line"), ("dir", "180")]);
+        let c = cfg(&[("pattern", "line"), ("dir", "180"), ("group", "size")]);
         let o = stream_order(&s, 100, 100, &c);
         assert_eq!(o[0], 0);
         assert!(o[1..].windows(2).all(|w| s[w[0]].e.center().0 > s[w[1]].e.center().0));
-        let c = cfg(&[("pattern", "line"), ("dir", "0"), ("group", "none")]);
+        let c = cfg(&[("pattern", "line"), ("dir", "0")]);
         let o = stream_order(&s, 100, 100, &c);
         assert_eq!(o[0], 1);
+        assert_eq!(o, stream_order(&s, 100, 100, &cfg(&[("pattern", "line"), ("dir", "0"), ("group", "none")])));
         // place は置いた順のまま（group none）
         let o = stream_order(&s, 100, 100, &cfg(&[("pattern", "place"), ("group", "none")]));
         assert_eq!(o, (0..21).collect::<Vec<_>>());
@@ -915,7 +919,10 @@ mod tests {
             assert!(e.contains(part), "{e}");
         };
         assert!(ck(&[("pattern", "spiral"), ("turns", "4"), ("at", "1,2+3%,4%")], false, true).is_ok());
-        assert!(ck(&[("pattern", "ring,spiral,random,diag")], true, false).is_ok());
+        assert!(ck(&[("pattern", "ring,spiral,random,diag"), ("group", "size")], true, false).is_ok());
+        assert!(ck(&[("pattern", "ring,spiral,random,diag")], false, true).is_ok());
+        err(&[("pattern", "ring,spiral")], true, false, "group size");
+        err(&[("invert", "off,on")], true, false, "group size");
         err(&[("pattern", "ring")], false, false, "一緒に使います");
         err(&[("turns", "4")], false, true, "spiral");
         assert!(ck(&[("area", "0,0,10,10:spiral"), ("turns", "4")], false, true).is_ok());
