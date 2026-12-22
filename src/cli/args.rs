@@ -276,7 +276,11 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
             }
         }
         match a.as_str() {
-            "-h" | "--help" => return Err(String::new()),
+            "-h" | "--help" => {
+                // すぐ次の語が話題（無いか `-` で始まれば案内）。その後ろは読まない（GDR-CLI-012）
+                let topic = it.next().filter(|w| !w.starts_with('-')).unwrap_or_default();
+                return Err(format!("{HELP_ASKED}{topic}"));
+            }
             "-V" | "--version" => return Err(VERSION_ASKED.into()),
             "-n" | "--shapes" => {
                 o.shapes = num(&a, it.next())?;

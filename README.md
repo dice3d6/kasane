@@ -78,7 +78,7 @@ macOS（Apple Silicon）で、取ってきてから 1 枚描くまでの流れ�
 
 5. **どこからでも呼べるようにする**（好みで）: `cargo install --path .` で `kasane` の名前で呼べます。
 
-この先は、見本のページ [examples/index.html](examples/index.html)（作風・動画と、それぞれのコマンド）と、`kasane -h`（オプションの一覧）を見てください。自分の写真なら `examples/in_00.jpg` を差し替えます。作ったものを公開するときは、[公開する前に確かめる権利](#公開する前に確かめる権利)（元の絵・フォント・曲など）を見てください。
+この先は、見本のページ [examples/index.html](examples/index.html)（作風・動画と、それぞれのコマンド）と、`kasane -h`（作りたいものとオプションの案内）を見てください。自分の写真なら `examples/in_00.jpg` を差し替えます。作ったものを公開するときは、[公開する前に確かめる権利](#公開する前に確かめる権利)（元の絵・フォント・曲など）を見てください。
 
 ## 動作環境
 
@@ -138,7 +138,7 @@ kasane in.jpg out.svg --shape triangle
 
 入力の長い辺が 800 を超えるときは、800 に縮めて評価します（`-s` で変えられます）。SVG は元の絵の大きさで表示されます。作り直しに要る設定（版・入力のファイル名・オプション）を SVG の `<metadata>` に書きます。
 
-主なオプションです。動画・部品箱・エフェクト・数字の図形のオプションは各節に、全部の一覧は `kasane -h` にあります。
+主なオプションです。動画・部品箱・エフェクト・数字の図形のオプションは各節に、`kasane -h` は短い案内、`kasane -h toss` のように話題の名前を付けるとその機能のオプションの全部、`kasane -h all` は全部の一覧です。
 
 | オプション | 意味 | 既定 |
 |---|---|---|
@@ -266,7 +266,7 @@ out.svg
 - `--movie` を付けても SVG は変わりません
 - **透明付き:** `--movie out.mov` で、描く所の外（入力の透明な所・`--region` の外・`--aspect` の余白）が透明な ProRes 4444 を書きます。編集ソフトで別の絵や動画と重ねられます（straight の透明。重ね方は通常）。`--movie-paper` と、絵・動画の `--ground` とは一緒に使えません
 - **地の出し方:** `--movie-base flat`（1 枚の既定。地が最初から覆う）・`fade`（図形の当たった所から見え、地は時刻に比例して濃くなる。白い紙や透明から絵が現れる）
-- **長さ:** 描く長さ `--movie-paint 秒`（1 枚の既定 10）・止める長さ `--movie-hold 秒`（既定 1）・序盤をゆっくり見せる指数 `--movie-pow`（既定 3）・描く所の外の色 `--movie-paper rrggbb`（`.mp4` だけ）。値は `kasane -h` の「制作の過程の動画」
+- **長さ:** 描く長さ `--movie-paint 秒`（1 枚の既定 10）・止める長さ `--movie-hold 秒`（既定 1）・序盤をゆっくり見せる指数 `--movie-pow`（既定 3）・描く所の外の色 `--movie-paper rrggbb`（`.mp4` だけ）。値は `kasane -h movie`
 
 ### 層を順に描く動画（`--layers` と `--movie`）
 
@@ -314,7 +314,7 @@ kasane a.jpg out.svg --orbit out.mp4 --orbit-to b.jpg --orbit-piece needle      
 
 - **真裏の絵:** 入力の縦横比に真ん中で切り抜き、同じ設定で描きます。図形の種類と数は `--orbit-to-shape`・`--orbit-to-n` で替えられます
 - **SVG:** 入力の絵を書きます。図形は半透明なので、先に描いた真裏の絵の透けを下地にして入力の絵を描き、正面で裏の絵が見えないようにします。その下地も SVG に入ります。真裏では、入力の絵の透けは打ち消していません
-- **動き:** 止まる長さ `--orbit-hold`・半周の長さ `--orbit-turn`・1 周か真裏で終わるか `--orbit-way loop|once`・向き `--orbit-dir right|left`・見下ろす角度 `--orbit-pitch`・奥行き `--orbit-depth`・カメラの距離 `--orbit-camera`。ほかの値は `kasane -h` の終わりにあります
+- **動き:** 止まる長さ `--orbit-hold`・半周の長さ `--orbit-turn`・1 周か真裏で終わるか `--orbit-way loop|once`・向き `--orbit-dir right|left`・見下ろす角度 `--orbit-pitch`・奥行き `--orbit-depth`・カメラの距離 `--orbit-camera`。ほかの値は `kasane -h orbit`
 - **部品の形:** `--orbit-piece shard|needle|diamond` で、横を向く間だけ、図形が破片（ふぞろいな三角）・針（両端のとがった細い形）・ひし形に変わります。正面と真裏の絵と SVG は変わりません（付けなければ元の形のまま）。とがり具合 `--orbit-piece-sharp`（大きいほど細く鋭い）・大きさ `--orbit-piece-size`・長さの上限 `--orbit-piece-max`・破片のふぞろいさ `--orbit-piece-rough`・変わる角度 `--orbit-piece-change`。図形の数が少ないほど（`-n`・`-q low`）、1 つ 1 つの形がよく見えます
 - **まわり:** 色は `--orbit-back`。`--aspect` を付けると、余白はぼかした絵ではなくこの色になり、絵の縁からはみ出した図形も見えます
 - 図形の数の既定は 15000（`-n`・作風の数があればそちら）。`--region`・`--holes`・`--ground` とは一緒に使えません。入力の透明は見ません
@@ -340,7 +340,7 @@ kasane a.mp4 out.svg --toss out.mp4 --toss-to b.mp4,c.jpg --toss-dir right,left 
 - **向き:** `--toss-dir` に `down`・`up`・`right`・`left`・`hop`（その場で跳ねる）を、飛行ごとにカンマで。足りなければ最後の語をくり返します。付けなければ、最初が `down`、その後は `hop` です
 - **表示位置:** `--toss-dir` の代わりに `--toss-at 横,縦/横,縦/…` で、入力の絵から順に場所を決めます。画面の % で、`0,0` が左上・`100,100` が右下です。端でも絵は切れません。画面の広さは `--toss-screen 2,2`（いちばん大きい絵の横に何枚ぶん・縦に何枚ぶん）で、小さくすると絵が大きく映ります
 - **破片の色:** 既定（`--toss-side each`）では絵ごとに色を持ち、次の絵の色は破片が裏返って出ます。`two` は表と裏の 2 色だけ、`one` は 1 色のまま最後まで変わりません。色を分け合うほど絵は粗くなります。`one` は色の近い絵どうしに向きます
-- **動き:** 飛行の長さ `--toss-sec`・止まる長さ `--toss-hold`・弧の高さ `--toss-arc`・飛び立つ時刻と着く時刻のばらつき `--toss-spread`（0 で全部が同時）・回転 `--toss-spin`・裏返り `--toss-flip`・入り混じり `--toss-mix`。止まった絵から始めるなら `--toss-start rest`。ほかの値は `kasane -h` の終わりにあります
+- **動き:** 飛行の長さ `--toss-sec`・止まる長さ `--toss-hold`・弧の高さ `--toss-arc`・飛び立つ時刻と着く時刻のばらつき `--toss-spread`（0 で全部が同時）・回転 `--toss-spin`・裏返り `--toss-flip`・入り混じり `--toss-mix`。止まった絵から始めるなら `--toss-start rest`。ほかの値は `kasane -h toss`
 - **SVG:** 入力の絵を、動画と同じ破片で描いたものです。破片を使い回すので、ふつうに描いた SVG より粗くなります
 - 図形は `rect` か `ellipse` のどちらか 1 つです。探索を使わないので、`--style`・`--colors`・`--palette`・`-k`・`--batch`・`--pow` とは一緒に使えません。`--region`・`--holes`・`--ground` も使えません。`--aspect` の余白は `--toss-back` の色です
 - 画面の長いほうが 1920 画素を超えるときは、縮めて収めます。2 枚・8 秒の動画で 10 秒ほど（10 スレッド）
@@ -356,7 +356,7 @@ kasane in.jpg out.svg --song out.mp4 --song-music 曲.mp3 --song-start 45 --song
 
 - **終わりの絵は SVG と同じ:** 後から現れた図形も、元の重ねる順の中に入ります
 - **図形と音の組:** 低・中・高の境は `--song-split`（Hz）、大きい順にどこまでを低い音・中くらいの音に当てるかは `--song-share`（%）。`--song-curve` を大きくすると、後半に多く現れます
-- **見え方:** 現れた瞬間の大きさ `--song-pop`・濃さ `--song-pop-alpha`・ふくらみ `--song-pulse`（0 でなし）。ほかの値は `kasane -h` の終わりにあります
+- **見え方:** 現れた瞬間の大きさ `--song-pop`・濃さ `--song-pop-alpha`・ふくらみ `--song-pulse`（0 でなし）。ほかの値は `kasane -h song`
 - **音の少ない曲:** 立ち上がりがほとんど無い高さの図形は、曲全体の音に合わせます。無音や鳴り続けるだけの音なら、時間に一様に置きます。どちらも知らせます
 - **長さ:** 使えるのは 600 秒まで。曲の後に、完成した絵を無音で見せます（`--song-tail`。既定 1 秒）
 - 図形の数の既定は 10000（`-n`・作風の数があればそちら）。`--region`・`--holes`・`--ground`・`--aspect` も使えます。18 秒の曲で 10 秒ほど、3 分の曲で 25 秒ほどで書けます（10 スレッド）

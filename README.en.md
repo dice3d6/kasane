@@ -78,7 +78,7 @@ The steps on macOS (Apple Silicon) from getting the code to drawing your first p
 
 5. **Make it callable from anywhere** (optional): `cargo install --path .` lets you call it as `kasane`.
 
-From here, see the samples page [examples/index.html](examples/index.html) (styles and videos with their commands) and `kasane -h` (the list of options). For your own photo, replace `examples/in_00.jpg`. Before publishing what you make, see [Rights to check before publishing](#rights-to-check-before-publishing) (source images, fonts, music, and so on).
+From here, see the samples page [examples/index.html](examples/index.html) (styles and videos with their commands) and `kasane -h` (a guide to what you can make and the options). For your own photo, replace `examples/in_00.jpg`. Before publishing what you make, see [Rights to check before publishing](#rights-to-check-before-publishing) (source images, fonts, music, and so on).
 
 ## Requirements
 
@@ -138,7 +138,7 @@ Files to read and files to write are checked before drawing. The output must be 
 
 When the long side of the input exceeds 800, it is shrunk to 800 for evaluation (change this with `-s`). The SVG is displayed at the original picture's size. The settings needed to recreate it (version, input file name, options) are written into the SVG's `<metadata>`.
 
-These are the main options. The options for videos, the parts box, effects, and digit shapes are in their own sections, and the full list is in `kasane -h`.
+These are the main options. The options for videos, the parts box, effects, and digit shapes are in their own sections, and `kasane -h` prints a short guide, `kasane -h toss` (with a topic name) prints every option of that feature, and `kasane -h all` prints the full list.
 
 | Option | Meaning | Default |
 |---|---|---|
@@ -266,7 +266,7 @@ With `--movie out.mp4`, the process of shapes layering into a picture is written
 - Adding `--movie` does not change the SVG
 - **With transparency:** `--movie out.mov` writes ProRes 4444 in which everything outside the drawn area (transparent parts of the input, outside `--region`, the `--aspect` margins) is transparent. You can layer it with other pictures or videos in an editing app (straight alpha; normal blending). It cannot be used with `--movie-paper` or with an image or video `--ground`
 - **How the ground appears:** `--movie-base flat` (the default for a single picture; the ground covers everything from the start) or `fade` (the picture appears where shapes have landed, and the ground grows denser in proportion to time, so the picture emerges from white paper or from transparency)
-- **Lengths:** painting length `--movie-paint SECONDS` (default 10 for a single picture), hold length `--movie-hold SECONDS` (default 1), the exponent that slows the early part `--movie-pow` (default 3), and the color outside the drawn area `--movie-paper rrggbb` (`.mp4` only). See "Video of the drawing process" in `kasane -h` for the values
+- **Lengths:** painting length `--movie-paint SECONDS` (default 10 for a single picture), hold length `--movie-hold SECONDS` (default 1), the exponent that slows the early part `--movie-pow` (default 3), and the color outside the drawn area `--movie-paper rrggbb` (`.mp4` only). See `kasane -h movie` for the values
 
 ### A video that paints the layers in order (`--layers` with `--movie`)
 
@@ -314,7 +314,7 @@ Lines up the shapes of two pictures in depth, in the order they were stacked and
 
 - **Picture behind:** It is center-cropped to the input's aspect ratio and drawn with the same settings. The shape kind and count can be changed with `--orbit-to-shape` and `--orbit-to-n`
 - **SVG:** The input picture is written. The shapes are semi-transparent, so the picture behind is drawn first and its show-through is used as the ground for drawing the input picture; that way the picture behind is not visible from the front. That ground is included in the SVG. From behind, the show-through of the input picture is not cancelled
-- **Motion:** Length of the stops `--orbit-hold`, length of a half turn `--orbit-turn`, a full turn or ending behind `--orbit-way loop|once`, direction `--orbit-dir right|left`, angle of looking down `--orbit-pitch`, depth `--orbit-depth`, camera distance `--orbit-camera`. The other values are at the end of `kasane -h`
+- **Motion:** Length of the stops `--orbit-hold`, length of a half turn `--orbit-turn`, a full turn or ending behind `--orbit-way loop|once`, direction `--orbit-dir right|left`, angle of looking down `--orbit-pitch`, depth `--orbit-depth`, camera distance `--orbit-camera`. For the other values, see `kasane -h orbit`
 - **Shape of the pieces:** With `--orbit-piece shard|needle|diamond`, the shapes turn into shards (irregular triangles), needles (thin, pointed at both ends), or diamonds only while the view is sideways. The front and back pictures and the SVG do not change (without the option, the shapes stay as they are). Sharpness `--orbit-piece-sharp` (larger is thinner and sharper), size `--orbit-piece-size`, length limit `--orbit-piece-max`, irregularity of shards `--orbit-piece-rough`, angles of the change `--orbit-piece-change`. The fewer the shapes (`-n`, `-q low`), the easier each one is to see
 - **Surroundings:** The color is `--orbit-back`. With `--aspect`, the margins are filled with this color instead of a blurred picture, and shapes that stick out of the edges of the picture are visible there
 - The default number of shapes is 15000 (`-n` or the style's number is used if present). Cannot be used with `--region`, `--holes`, or `--ground`. Transparency in the input is ignored
@@ -340,7 +340,7 @@ One set of fragments (60000 rectangles by default) flies in from outside the scr
 - **Direction:** `--toss-dir` takes `down`, `up`, `right`, `left`, or `hop` (bounce in place) for each flight, separated by commas. If there are fewer than the flights, the last word repeats. Without it, the first flight is `down` and the rest are `hop`
 - **Position:** instead of `--toss-dir`, `--toss-at x,y/x,y/…` sets the place of each picture, starting with the input. The values are percentages of the screen: `0,0` is the top left and `100,100` the bottom right. Pictures are never cut off, even at the edges. The size of the screen is `--toss-screen 2,2` (how many of the largest picture fit across and down); smaller values show the pictures larger
 - **Fragment colors:** by default (`--toss-side each`) the fragments hold a color for each picture, and the next picture's color appears as a fragment flips over. `two` uses only a front and a back color, and `one` keeps a single color to the end. The more the pictures share colors, the coarser they get; `one` suits pictures with similar colors
-- **Motion:** flight length `--toss-sec`, length of the stops `--toss-hold`, arc height `--toss-arc`, spread of the launch and landing times `--toss-spread` (0 for all at once), rotation `--toss-spin`, flipping `--toss-flip`, and mixing `--toss-mix`. To start from a still picture, use `--toss-start rest`. The other values are at the end of `kasane -h`
+- **Motion:** flight length `--toss-sec`, length of the stops `--toss-hold`, arc height `--toss-arc`, spread of the launch and landing times `--toss-spread` (0 for all at once), rotation `--toss-spin`, flipping `--toss-flip`, and mixing `--toss-mix`. To start from a still picture, use `--toss-start rest`. For the other values, see `kasane -h toss`
 - **SVG:** the input picture drawn with the same fragments as the video. Because the fragments are shared, it is coarser than an ordinary SVG
 - The shape is either `rect` or `ellipse`. No search is used, so `--style`, `--colors`, `--palette`, `-k`, `--batch`, and `--pow` cannot be combined with it, nor can `--region`, `--holes`, and `--ground`. The margins of `--aspect` are the `--toss-back` color
 - When the longer side of the screen exceeds 1920 pixels, it is shrunk to fit. An 8-second video of two pictures takes about 10 seconds (10 threads)
@@ -356,7 +356,7 @@ Writes a video with music in which shapes appear at the onsets of the sound and 
 
 - **The last picture is the same as the SVG:** Shapes that appear later also go into their original place in the stacking order
 - **Matching shapes and sounds:** `--song-split` (Hz) sets the borders between low, middle, and high; `--song-share` (%) sets how far down in size order the shapes go to the low and middle sounds. A larger `--song-curve` makes more of them appear in the second half
-- **Look:** Size at the moment of appearing `--song-pop`, density `--song-pop-alpha`, swelling `--song-pulse` (0 for none). The other values are at the end of `kasane -h`
+- **Look:** Size at the moment of appearing `--song-pop`, density `--song-pop-alpha`, swelling `--song-pulse` (0 for none). For the other values, see `kasane -h song`
 - **Songs with little sound:** Shapes whose range has almost no onsets follow the sound of the whole song. For silence or a sound that just keeps ringing, shapes are spread evenly over time. You are told in both cases
 - **Length:** Up to 600 seconds can be used. After the song, the finished picture is shown in silence (`--song-tail`, 1 second by default)
 - The default number of shapes is 10000 (`-n` or the style's number is used if present). `--region`, `--holes`, `--ground`, and `--aspect` can also be used. An 18-second song takes about 10 seconds, and a 3-minute song about 25 seconds (10 threads)

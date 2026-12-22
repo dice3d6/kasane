@@ -103,22 +103,47 @@ pub fn inside(ps: &[Poly], x: f64, y: f64) -> bool {
     })
 }
 
-/// 穴を半径 r 画素だけ広げる（輪郭の外に残る線の色を引き伸ばさないため）
+/// 穴を半径 r 画素だけ広げる（輪郭の外に残る線の色を引き伸ばさないため）。時間は r に依らず画素の数に比例する:
+/// 行の中でいちばん近い穴までの横の距離 g を求め、列ごとに上下 √(r² − g²) の区間を足し合わせる
 pub fn dilate(m: &[bool], w: usize, h: usize, r: i64) -> Vec<bool> {
-    if r <= 0 {
+    if r <= 0 || !m.contains(&true) {
         return m.to_vec();
     }
-    (0..w * h)
-        .map(|i| {
-            let (x, y) = ((i % w) as i64, (i / w) as i64);
-            (-r..=r).any(|dy| {
-                (-r..=r).any(|dx| {
-                    let (xx, yy) = (x + dx, y + dy);
-                    dx * dx + dy * dy <= r * r && xx >= 0 && yy >= 0 && xx < w as i64 && yy < h as i64 && m[yy as usize * w + xx as usize]
-                })
-            })
-        })
-        .collect()
+    // これより遠い画素は絵の中に無い（桁違いの値で 2 乗があふれないようにも）
+    let r = r.min((w + h) as i64);
+    let far = (w + h) as i64 + 1;
+    let mut g = vec![far; w * h];
+    for (row, src) in g.chunks_mut(w).zip(m.chunks(w)) {
+        let mut d = far;
+        for (v, &hole) in row.iter_mut().zip(src) {
+            d = if hole { 0 } else { (d + 1).min(far) };
+            *v = d;
+        }
+        let mut d = far;
+        for v in row.iter_mut().rev() {
+            d = (*v).min(d + 1);
+            *v = d;
+        }
+    }
+    let mut out = vec![false; w * h];
+    let mut diff = vec![0i32; h + 1];
+    for x in 0..w {
+        diff.fill(0);
+        for y in 0..h {
+            let d = g[y * w + x];
+            if d <= r {
+                let s = (r * r - d * d).isqrt() as usize;
+                diff[y.saturating_sub(s)] += 1;
+                diff[(y + s + 1).min(h)] -= 1;
+            }
+        }
+        let mut c = 0;
+        for y in 0..h {
+            c += diff[y];
+            out[y * w + x] = c > 0;
+        }
+    }
+    out
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -296,6 +321,26 @@ pub fn fill_holes(tgt: &mut [f64], hole: &[bool], region: &[bool], w: usize, h: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 穴を広げる計算が、円の中を総当たりで見るのと同じ（穴の無い行・絵より大きい半径・細い絵も）
+    #[test]
+    fn dilate_equals_brute_force() {
+        let brute = |m: &[bool], w: usize, h: usize, r: i64| -> Vec<bool> {
+            let hole = |x: i64, y: i64| (0..w * h).any(|j| m[j] && ((j % w) as i64 - x).pow(2) + ((j / w) as i64 - y).pow(2) <= r * r);
+            (0..w * h).map(|i| if r <= 0 { m[i] } else { hole((i % w) as i64, (i / w) as i64) }).collect()
+        };
+        for (w, h) in [(1, 1), (1, 7), (7, 1), (2, 2), (5, 8), (13, 9), (19, 14)] {
+            let mid = h / 2;
+            let mut masks: Vec<Vec<bool>> = vec![vec![false; w * h], vec![true; w * h], (0..w * h).map(|i| i / w == mid).collect(), (0..w * h).map(|i| i / w != mid).collect()];
+            masks.extend([0, w - 1, (h - 1) * w, w * h - 1, mid * w + w / 2].map(|c| (0..w * h).map(|i| i == c).collect::<Vec<bool>>()));
+            masks.extend((0..8).map(|k| (0..w * h).map(|i| crate::rng::hash01(k, i as u64, 0) < 0.06 * (k + 1) as f64).collect::<Vec<bool>>()));
+            for m in &masks {
+                for r in (-1..=(w + h + 2) as i64).chain([1000, i64::MAX]) {
+                    assert_eq!(dilate(m, w, h, r), brute(m, w, h, r.min(100_000)), "{w}x{h} r={r}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn inside_square() {

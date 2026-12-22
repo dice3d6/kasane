@@ -171,7 +171,7 @@ fn usage_lists_every_option() {
     }
     let sets = sets!(hype_set music_set audio_set cue_set synth_set fanfare_set drumroll_set whoosh_set finale_set se_set jingle_set fire_set hole_set
         video_set grain_set breathe_set movie_set song_set orbit_set toss_set digit_set stream_set order_set av_set shot_set ground_set);
-    // 表の一覧は read_args の腕と同じ（表を足したら、ここと usage() にも足す）
+    // 表の一覧は read_args の腕と同じ（表を足したら、ここと usage.rs にも足す）
     let read: Vec<&str> = include_str!("args.rs").lines().filter_map(|l| l.trim().strip_prefix("s if o.")?.split_once(".take(").map(|x| x.0)).collect();
     assert_eq!(read, sets.map(|s| s.0), "read_args の表の腕と、このテストの一覧が違います");
     // 見出し: 字下げの浅い行の、説明（空白 2 つ）の前の `--名前`
@@ -187,7 +187,19 @@ fn usage_lists_every_option() {
     let hidden = |n: &str| n.starts_with(parts::shot::PREFIX) || effect::hole::MOVE_KEYS.iter().any(|k| n == format!("--effect-hole-{k}")) || n == "--parts-burst";
     let names = HAND.iter().chain(&["--args", "--digit-read"]).map(|s| s.to_string()).chain(sets.iter().flat_map(|s| s.1.names()));
     let miss: Vec<String> = names.filter(|n| !hidden(n) && !heads.contains(&n.as_str())).collect();
-    assert!(miss.is_empty(), "使い方（USAGE か usage()）に見出しがありません: {}", miss.join("・"));
+    let twice: Vec<&str> = heads.iter().filter(|h| heads.iter().filter(|x| x == h).count() > 1).copied().collect();
+    assert!(twice.is_empty(), "2 つの話題に出ています: {twice:?}");
+    // 文の中で指す話題と、案内に出る名前が実在する
+    for w in u.split("-h ").skip(1).map(|r| r.split(|c: char| !(c.is_ascii_lowercase() || c == '-')).next().unwrap()).filter(|w| !w.is_empty() && *w != "all") {
+        assert!(TOPICS.iter().any(|t| t.name == w), "無い話題を指しています: -h {w}");
+    }
+    let g = guide();
+    for w in g.split_whitespace().filter(|w| w.starts_with("--")) {
+        assert!(heads.contains(&w), "案内に無いオプションがあります: {w}");
+    }
+    let wide = |l: &str| l.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum::<usize>();
+    assert!(g.lines().count() <= 45 && g.lines().all(|l| wide(l) <= 100), "案内は 45 行・幅 100 桁まで（GDR-CLI-012）: {} 行・{:?} 桁", g.lines().count(), g.lines().map(wide).max());
+    assert!(miss.is_empty(), "使い方（src/cli/usage.rs）に見出しがありません: {}", miss.join("・"));
 }
 
 /// 親が無くて効かない指定は知らせる。親があれば知らせない・既定と同じ値でも知らせる（GDR-CLI-010）
@@ -235,6 +247,17 @@ fn error_is_one_line() {
     assert!(code == 2 && !e.contains('\n'), "{e}");
     let (code, u) = run("-h");
     assert!(code == 0 && u.starts_with("使い方: kasane"), "{u}");
+    // 話題（GDR-CLI-012）: すぐ次の語だけを見る・知らない話題も終了コード 0・-h より前の誤りは今のまま
+    for t in TOPICS {
+        let (code, b) = run(&format!("-h {}", t.name));
+        assert!(code == 0 && b.starts_with(&format!("■ {}（", t.name)) && u.contains(&format!("\n  {} ", t.name)), "{b}");
+    }
+    assert_eq!(run("--help all"), (0, usage()));
+    assert_eq!(run("a.png b.svg -h --nai toss"), (0, u.clone()));
+    assert_eq!(run("-h toss --nai").1, run("-h toss").1);
+    let (code, b) = run("-h tos");
+    assert!(code == 0 && b.contains("toss") && b.lines().count() == 2, "{b}");
+    assert_eq!(run("--nai -h").0, 2);
 }
 
 /// 読むファイル・書き出すファイルの確かめ（GDR-CLI-007）: 名前だけで分かるものは引数を読んだ最後、ファイルシステムに聞くものは描く前
