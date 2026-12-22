@@ -1123,14 +1123,7 @@ pub(super) fn settle_parts(o: &mut Opt) -> Result<(), String> {
             return Err("--quiz は 1 枚で描くときだけ使えます（--layers と一緒には使えません）".into());
         }
     }
-    if let Some(m) = &o.movie {
-        if !m.to_ascii_lowercase().ends_with(".mp4") {
-            return Err(format!("--movie は .mp4 のファイルです: {m}"));
-        }
-        if o.layers.is_some() {
-            return Err("--movie は 1 枚で描くときだけ使えます（--layers と一緒には使えません）".into());
-        }
-    }
+    check_movie(o)?;
     Ok(())
 }
 
@@ -1230,4 +1223,43 @@ pub(super) fn check_outputs(o: &Opt) -> Result<(), String> {
     }
     iocheck::names(&inputs(o, &[]), &outputs(o, &[]))?;
     Ok(())
+}
+
+/// 制作の過程の動画（GDR-IO-003・GDR-IO-028）: 拡張子・`--movie-*`・一緒に使えないもの
+pub(super) fn check_movie(o: &Opt) -> Result<(), String> {
+    let ms = &o.movie_set;
+    let Some(m) = &o.movie else {
+        return match ms.given() {
+            Some(g) => Err(format!("{g} は --movie と一緒に使います")),
+            None => Ok(()),
+        };
+    };
+    let alpha = movie_alpha(m);
+    if !alpha && !m.to_ascii_lowercase().ends_with(".mp4") {
+        return Err(format!("--movie は .mp4 か、透明付きの .mov のファイルです: {m}"));
+    }
+    if o.layers.is_some() {
+        return Err("--movie は 1 枚で描くときだけ使えます（--layers と一緒には使えません）".into());
+    }
+    if let Some(k) = crate::replay::LAYERED_KEYS.iter().find(|k| ms.is_given(k)) {
+        return Err(format!("--movie-{k} は層の動画（--layers と --movie）と一緒に使います"));
+    }
+    let paper = ms.str("paper");
+    if paper != "auto" && opts::color(paper).is_none() {
+        return Err(format!("--movie-paper は auto か rrggbb（16 進 6 桁）です: {paper}"));
+    }
+    if alpha {
+        if ms.is_given("paper") {
+            return Err("--movie-paper は .mp4 のときだけ使います（.mov では描く所の外は透明です）".into());
+        }
+        if ground::parse(&o.ground).is_pic() {
+            return Err("透明付きの --movie（.mov）は、画像・動画の下地（--ground）と一緒に使えません（下地は透明になりません。色の下地は使えます）".into());
+        }
+    }
+    Ok(())
+}
+
+/// `--movie` が透明付き（`.mov`）か
+pub(super) fn movie_alpha(m: &str) -> bool {
+    m.to_ascii_lowercase().ends_with(".mov")
 }

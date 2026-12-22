@@ -107,8 +107,10 @@ pub const MIN_R: f64 = 0.5;
 pub const MIN_H: f64 = 0.5;
 
 /// 置いた数と、重なりで捨てた数
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stats {
+    /// ラウンドごとの最後の番号（当てた順。描き終えた後に図形を当て直してコマを作る。GDR-IO-028）
+    pub rounds: Vec<usize>,
     pub placed: usize,
     pub discarded: usize,
     /// 止めどころ（GDR-FIT-010）で止めたときの、最後の番号

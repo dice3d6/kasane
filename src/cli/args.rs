@@ -161,6 +161,7 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
         grain_set: grain::defaults(),
         breathe: None,
         breathe_set: breathe::defaults(),
+        movie_set: crate::replay::defaults(),
         orbit: None,
         orbit_set: orbit::defaults(),
         song: None,
@@ -513,6 +514,7 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
             s if o.video_set.take(s, &mut it)? => {}
             s if o.grain_set.take(s, &mut it)? => {}
             s if o.breathe_set.take(s, &mut it)? => {}
+            s if o.movie_set.take(s, &mut it)? => {}
             s if o.song_set.take(s, &mut it)? => {}
             s if o.orbit_set.take(s, &mut it)? => {}
             s if o.digit_set.take(s, &mut it)? => {}

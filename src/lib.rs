@@ -46,6 +46,7 @@ mod platform;
 mod prep;
 mod quiz;
 mod raster;
+mod replay;
 mod rng;
 mod scenario;
 mod silhouette;
@@ -88,6 +89,7 @@ mod arch {
         ("dgrid", 1),
         // 2 演出
         ("movie", 2),
+        ("replay", 2),
         ("audio", 2),
         ("synth", 2),
         ("effect", 2),

@@ -358,6 +358,7 @@ impl Target {
             for (i, p) in placed.iter().enumerate() {
                 step(n0 + i, p.as_ref(), cur)?;
             }
+            st.rounds.push(n0 + len - 1);
             n0 += len;
             if sched.is_some() && text {
                 // 文の字のラウンドは、置いても置けなくても次の字へ（置けなかった字は落とす。レビュー A-3）

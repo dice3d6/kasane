@@ -49,25 +49,7 @@ impl Xf {
 
 /// 層の絵と範囲から、合成の材料を作る。重み = 範囲を 1 画素ぶんぼかしたもの × 範囲（範囲の外は 0）
 pub fn prepare(cur: &[f64], mask: &[bool], w: usize, h: usize, depth: f64) -> LayerImg {
-    let mut wt = vec![0.0; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            if !mask[y * w + x] {
-                continue;
-            }
-            let (mut s, mut n) = (0.0, 0.0);
-            for dy in -1i64..=1 {
-                for dx in -1i64..=1 {
-                    let (xx, yy) = (x as i64 + dx, y as i64 + dy);
-                    if xx >= 0 && yy >= 0 && (xx as usize) < w && (yy as usize) < h {
-                        s += if mask[yy as usize * w + xx as usize] { 1.0 } else { 0.0 };
-                        n += 1.0;
-                    }
-                }
-            }
-            wt[y * w + x] = s / n;
-        }
-    }
+    let wt = weights(mask, w, h);
     let pc = (0..w * h * 3).map(|i| cur[i] * wt[i / 3]).collect();
     let mut bbox = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
     for (i, _) in mask.iter().enumerate().filter(|(_, m)| **m) {
@@ -87,6 +69,30 @@ pub fn prepare(cur: &[f64], mask: &[bool], w: usize, h: usize, depth: f64) -> La
     }
     let neck = (if n > 0.0 { sx / n } else { (bbox[0] + bbox[2]) / 2.0 }, bbox[3]);
     LayerImg { pc, wt, depth, bbox, neck }
+}
+
+/// 範囲の縁の重み: 範囲を 3×3 でぼかしたもの × 範囲（範囲の外は 0。層の合成・透明付きの動画の縁。GDR-IO-007・028）
+pub fn weights(mask: &[bool], w: usize, h: usize) -> Vec<f64> {
+    let mut wt = vec![0.0; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            if !mask[y * w + x] {
+                continue;
+            }
+            let (mut s, mut n) = (0.0, 0.0);
+            for dy in -1i64..=1 {
+                for dx in -1i64..=1 {
+                    let (xx, yy) = (x as i64 + dx, y as i64 + dy);
+                    if xx >= 0 && yy >= 0 && (xx as usize) < w && (yy as usize) < h {
+                        s += if mask[yy as usize * w + xx as usize] { 1.0 } else { 0.0 };
+                        n += 1.0;
+                    }
+                }
+            }
+            wt[y * w + x] = s / n;
+        }
+    }
+    wt
 }
 
 /// 時刻 f（0〜FRAMES−1）の、depth 1 あたりの横のずらし（絵の幅に対する割合）と、全体の倍率

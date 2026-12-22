@@ -1178,3 +1178,25 @@ fn reseed_keeps_the_first_shapes() {
         assert_ne!(shapes(&run(s, 0, 1).1.shapes)[0], a[0], "{s}");
     }
 }
+
+/// 制作の過程の動画の拡張子と `--movie-*`（GDR-IO-028）
+#[test]
+fn movie_mov_and_values() {
+    let err = |s: &str, want: &str| {
+        let e = args(s).unwrap_err();
+        assert!(e.contains(want), "{s}: {e}");
+    };
+    assert!(args("a.png b.svg --movie m.mov").is_ok());
+    assert!(args("a.png b.svg --movie m.MOV --movie-base fade --movie-paint 4 --movie-hold 0 --movie-pow 1").is_ok());
+    assert!(args("a.png b.svg --movie m.mp4 --movie-paper 336699").is_ok());
+    assert!(args("a.png b.svg --movie m.mov --ground 336699").is_ok());
+    err("a.png b.svg --movie m.avi", ".mp4 か、透明付きの .mov");
+    err("a.png b.svg --movie-pow 2", "--movie-pow は --movie と一緒に");
+    err("a.png b.svg --movie m.mp4 --movie-gap 1", "--movie-gap は層の動画");
+    err("a.png b.svg --movie m.mp4 --movie-effect-start end", "--movie-effect-start は層の動画");
+    err("a.png b.svg --movie m.mp4 --movie-paper zz", "auto か rrggbb");
+    err("a.png b.svg --movie m.mov --movie-paper ffffff", ".mp4 のときだけ");
+    err("a.png b.svg --movie m.mov --ground c.png", "画像・動画の下地");
+    err("a.png b.svg --movie m.mp4 --movie-paint 0.5", "--movie-paint は 1〜120");
+    err("a.png b.svg --movie m.mp4 --movie-base soft", "--movie-base は auto・flat・fade");
+}

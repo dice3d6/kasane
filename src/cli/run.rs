@@ -271,7 +271,16 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
         }
         if let (Some(res), Some(mp4)) = (&d.movie, &o.movie) {
             res.clone()?;
-            say!("→ {mp4}（制作の過程の動画）");
+            let cfg = movie_single(o);
+            if cfg.alpha {
+                let scr = movie::Screen::new(work.w, work.h, o.aspect);
+                say!("→ {mp4}（制作の過程の動画。透明・ProRes 4444。{}。絵は左上 ({}, {}) に {}×{}・{}×{}）", base_name(cfg.base), scr.ox, scr.oy, scr.w, scr.h, scr.fw, scr.fh);
+                if work.opaque.is_none() && o.region.is_none() && o.aspect.is_none() {
+                    say!("  入力に透明な所も範囲もないので、描く所は全部が不透明です");
+                }
+            } else {
+                say!("→ {mp4}（制作の過程の動画{}）", if cfg.base == replay::Base::Fade { "。地は fade" } else { "" });
+            }
         }
         if let (Some(res), Some(mp4)) = (&d.quiz, &o.quiz) {
             res.clone()?;
@@ -483,11 +492,8 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
     let every = o.every.unwrap_or(ly.n).max(1);
     // 動画の画面（GDR-IO-006）
     let screen = movie::Screen::new(w, h, o.aspect);
-    // 動画: コマは Swift の層で MP4 に書く（GDR-IO-003・GDR-IO-013）
-    let mut mv = match &o.movie {
-        None => None,
-        Some(mp4) => Some(movie::Movie::start(movie::open(mp4), &cur, screen, ly.n).map_err(|e| format!("動画: {e}"))?),
-    };
+    // 動画: 置いた図形・番号・ラウンドの境目を残し、描き終えた後に当て直してコマを作る（GDR-IO-003・GDR-IO-028）
+    let mut rec = o.movie.as_ref().map(|_| replay::Rec::default());
     // クイズ: 文字の絵を先に作り（失敗を早く知る）、置いた図形の並びを持つ（GDR-IO-005）
     let quiz_texts = match &o.quiz {
         None => None,
@@ -542,9 +548,9 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
         fit::Stats::default()
     } else {
         let gid = cm.digit.as_ref().map_or("kd", |dg| dg.glyphs.id());
-        t.run(&mut cur, &plan, |n, best, now| {
-        if let Some(m) = mv.as_mut() {
-            m.step(n, now).map_err(|e| format!("動画: {e}"))?;
+        t.run(&mut cur, &plan, |n, best, _| {
+        if let (Some(r), Some(b)) = (rec.as_mut(), best) {
+            r.shapes.push((n, *b));
         }
         if let Some(b) = best
             && (quiz_texts.is_some() || o.morph.is_some() || o.parts.is_some() || o.effect.is_some() || x.keep)
@@ -588,9 +594,6 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
         if st.text_after_stop > 0 {
             say!("止めた後に、残りの文の字 {} 字を置きました", st.text_after_stop);
         }
-        if let Some(m) = mv.as_mut() {
-            m.step(ly.n, &cur).map_err(|e| format!("動画: {e}"))?;
-        }
     }
     if o.morph.is_some() {
         d.placed = placed.clone();
@@ -602,9 +605,15 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
     if o.camera.is_some() || o.anim.is_some() || x.keep {
         d.canvas = Some((cur.clone(), t.mask.clone()));
     }
-    if let Some(m) = mv {
-        let res = m.finish().map_err(|e| format!("動画: {e}"));
-        d.movie = Some(res);
+    if let (Some(mut r), Some(path)) = (rec, &o.movie) {
+        r.rounds = st.rounds.clone();
+        let cfg = movie_single(o);
+        let res = if cfg.alpha {
+            replay::write_single(&t, &base, &r, ly.n, &cfg, &screen, movie::open_alpha(path))
+        } else {
+            replay::write_single(&t, &base, &r, ly.n, &cfg, &screen, movie::open(path))
+        };
+        d.movie = Some(res.map_err(|e| format!("動画: {e}")));
     }
     if let (Some(texts), Some(mp4)) = (&quiz_texts, &o.quiz) {
         // 透明のある絵: 透明な所は写真の代わりに描き終えた絵の色にする（切り替えで色が飛ばない。GDR-IO-008）
@@ -752,4 +761,21 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
 /// 文の字の高さの半分の下限（`--digit-order-text-min`。付けなければ `--digit-min`。0.1 単位に切り上げる。GDR-FIT-026）
 pub(super) fn text_min(ds: &opts::Set) -> f64 {
     (ds.num(if ds.is_given("order-text-min") { "order-text-min" } else { "min" }) * 10.0).ceil() / 10.0
+}
+
+/// 1 枚の制作の過程の動画の書き方（`--movie-*`。GDR-IO-028）
+fn movie_single(o: &Opt) -> replay::Single {
+    let ms = &o.movie_set;
+    let or = |k: &str, d: f64| if ms.is_given(k) { ms.num(k) } else { d };
+    let base = if ms.str("base") == "fade" { replay::Base::Fade } else { replay::Base::Flat };
+    let paper = opts::color(ms.str("paper"));
+    replay::Single { pace: replay::Pace::new(or("paint", 10.0), or("hold", 1.0), ms.num("pow")), base, paper, alpha: o.movie.as_deref().is_some_and(check::movie_alpha) }
+}
+
+/// 地の出し方の名前（知らせに出す）
+fn base_name(b: replay::Base) -> &'static str {
+    match b {
+        replay::Base::Flat => "地は flat",
+        replay::Base::Fade => "地は fade",
+    }
 }

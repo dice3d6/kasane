@@ -1,14 +1,7 @@
-//! 制作の過程の動画（GDR-IO-003）と、動画の出口（GDR-IO-013）。コマは Swift の層で H.264 の MP4 に書く
+//! 動画の出口（GDR-IO-013・016）と画面（GDR-IO-006）。制作の過程の動画のコマは `replay` が作る（GDR-IO-003・028）。コマは Swift の層で H.264 の MP4 に書く
 //! （確かめ用に `KASANE_RAW_MOV=1` なら圧縮しない QuickTime）。描き終えた後に再生するもの（描きながら見せない）。
 
 use std::io::Write;
-
-/// コマの数（コマ 0〜FRAMES）。30 コマ毎秒で 10 秒
-pub const FRAMES: usize = 300;
-/// 最後に完成の絵を止めるコマの数
-pub const HOLD: usize = 30;
-/// コマを取る時点の指数（序盤ほど細かく取る）
-pub const POW: f64 = 3.0;
 
 /// コマ k の時点: 探索の番号が ⌈N·(k/F)^p⌉ 以上になった最初のラウンドの終わり（コマ 0 は 0 = 図形を置く前）
 pub fn thresholds(n: usize, frames: usize, p: f64) -> Vec<usize> {
@@ -438,49 +431,6 @@ impl Screen {
     }
 }
 
-/// 制作の過程の動画を作る途中の状態
-pub struct Movie<S: Sink> {
-    mov: S,
-    thr: Vec<usize>,
-    next: usize,
-    last: Vec<u8>,
-    scr: Screen,
-}
-
-impl<S: Sink> Movie<S> {
-    /// cur0 は図形を置く前の絵（コマ 0）
-    pub fn start(open: impl Open<S>, cur0: &[f64], scr: Screen, n: usize) -> std::io::Result<Self> {
-        let f0 = scr.render(cur0);
-        let mut mov = open(scr.fw, scr.fh, FRAMES + 1 + HOLD)?;
-        mov.push(&f0)?;
-        Ok(Movie { mov, thr: thresholds(n, FRAMES, POW), next: 1, last: f0, scr })
-    }
-
-    /// 探索の番号 n まで済んだ（cur はラウンドの終わりの絵）。届いたコマをすべて書く（同じ絵をくり返す）
-    pub fn step(&mut self, n: usize, cur: &[f64]) -> std::io::Result<()> {
-        if self.next <= FRAMES && n >= self.thr[self.next] {
-            self.last = self.scr.render(cur);
-            while self.next <= FRAMES && n >= self.thr[self.next] {
-                self.mov.push(&self.last)?;
-                self.next += 1;
-            }
-        }
-        Ok(())
-    }
-
-    /// 残りのコマ（届かなかったもの）と、完成の絵を止めるコマを書いて閉じる
-    pub fn finish(mut self) -> std::io::Result<S::Out> {
-        while self.next <= FRAMES {
-            self.mov.push(&self.last)?;
-            self.next += 1;
-        }
-        for _ in 0..HOLD {
-            self.mov.push(&self.last)?;
-        }
-        self.mov.finish()
-    }
-}
-
 /// 一時ファイル。範囲を抜けたら（成功でも失敗でも）消す
 pub struct TempFile(pub std::path::PathBuf);
 
@@ -612,32 +562,6 @@ mod tests {
         let out = m.finish().unwrap();
         assert_eq!(&out[28..32], &[4, 1, 2, 3]);
         assert!(out.windows(2).any(|w| w == [0, 32]));
-    }
-
-    #[test]
-    fn movie_writes_every_frame() {
-        // 8×2 の絵、図形 10 個・ラウンド 4 個ずつ。コマは 331 で、どれも 8×2×3 バイト
-        let (w, h, n) = (8, 2, 10);
-        let c0 = vec![0.0; w * h * 3];
-        let mut m = Movie::start(mem, &c0, Screen::new(w, h, None), n).unwrap();
-        for r in [4, 8, 10] {
-            let cur = vec![r as f64; w * h * 3];
-            for i in r - 3.min(r)..=r {
-                m.step(i.max(1), &cur).unwrap();
-            }
-        }
-        let out = m.finish().unwrap();
-        let frame_bytes = w * h * 3;
-        let total = FRAMES + 1 + HOLD;
-        // ftyp（20）+ mdat の頭（8）+ コマ + moov
-        let mdat = u32::from_be_bytes(out[20..24].try_into().unwrap()) as usize;
-        assert_eq!(&out[24..28], b"mdat");
-        assert_eq!(mdat, 8 + total * frame_bytes);
-        assert_eq!(&out[28 + mdat - 8 + 4..28 + mdat - 8 + 8], b"moov");
-        // コマ 0 は下地、最後は完成の絵（10）
-        assert_eq!(&out[28..28 + frame_bytes], &vec![0u8; frame_bytes][..]);
-        let last = 28 + (total - 1) * frame_bytes;
-        assert_eq!(&out[last..last + frame_bytes], &vec![10u8; frame_bytes][..]);
     }
 
     #[test]
