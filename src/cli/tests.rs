@@ -162,6 +162,69 @@ fn hand_names_match_arms() {
     }
 }
 
+/// 読み取りが受け付けるオプションは、どれも使い方に行の頭の見出しとして出る（説明の中に名前が出るだけでは足りない）
+#[test]
+fn usage_lists_every_option() {
+    let o = args("a.png b.svg").unwrap();
+    macro_rules! sets {
+        ($($f:ident)*) => { [$((stringify!($f), &o.$f)),*] };
+    }
+    let sets = sets!(hype_set music_set audio_set cue_set synth_set fanfare_set drumroll_set whoosh_set finale_set se_set jingle_set fire_set hole_set
+        video_set grain_set breathe_set movie_set song_set orbit_set toss_set digit_set stream_set order_set av_set shot_set ground_set);
+    // 表の一覧は read_args の腕と同じ（表を足したら、ここと usage() にも足す）
+    let read: Vec<&str> = include_str!("args.rs").lines().filter_map(|l| l.trim().strip_prefix("s if o.")?.split_once(".take(").map(|x| x.0)).collect();
+    assert_eq!(read, sets.map(|s| s.0), "read_args の表の腕と、このテストの一覧が違います");
+    // 見出し: 字下げの浅い行の、説明（空白 2 つ）の前の `--名前`
+    let u = usage();
+    let heads: Vec<&str> = u
+        .lines()
+        .filter(|l| l.len() - l.trim_start().len() <= 6)
+        .flat_map(|l| l.trim_start().split("  ").next().unwrap().split_whitespace())
+        .map(|w| w.trim_end_matches(','))
+        .filter(|w| w.starts_with("--"))
+        .collect();
+    // 使い方から隠した機能（撃ち込む UI・blackhole-move）。--parts-burst は対の --no-parts-burst の行の説明にある
+    let hidden = |n: &str| n.starts_with(parts::shot::PREFIX) || effect::hole::MOVE_KEYS.iter().any(|k| n == format!("--effect-hole-{k}")) || n == "--parts-burst";
+    let names = HAND.iter().chain(&["--args", "--digit-read"]).map(|s| s.to_string()).chain(sets.iter().flat_map(|s| s.1.names()));
+    let miss: Vec<String> = names.filter(|n| !hidden(n) && !heads.contains(&n.as_str())).collect();
+    assert!(miss.is_empty(), "使い方（USAGE か usage()）に見出しがありません: {}", miss.join("・"));
+}
+
+/// 親が無くて効かない指定は知らせる。親があれば知らせない・既定と同じ値でも知らせる（GDR-CLI-010）
+#[test]
+fn unused_options_are_told() {
+    let un = |s: &str| unused(&args(&format!("a.png b.svg {s}")).unwrap(), &[]);
+    let told = |s: &str, want: &str| assert_eq!(un(s).as_deref(), Some(format!("使わない指定: {want}").as_str()), "{s}");
+    told("--fill h", "--fill（--holes と一緒に使います）");
+    told("--grow 3 --fill v", "--fill・--grow（--holes と一緒に使います）");
+    told("--quiz-from shapes --preview-mode mouse", "--quiz-from（--quiz と一緒に使います）・--preview-mode（--preview と一緒に使います）");
+    told("--parts-pause 0.5", "--parts-pause（--parts と一緒に使います）");
+    for s in ["", "--holes h.txt --fill v --grow 5", "--quiz q.mp4 --quiz-from shapes", "-n 100 --parts p.mp4 --parts-pause 0.5", "--layers l.txt --preview p.html --preview-mode mouse"] {
+        assert_eq!(un(s), None, "{s}");
+    }
+    assert!(args("a.png b.svg --quiz-from lines").is_err() && args("a.png b.svg --preview-mode scroll").is_err() && args("a.png b.svg --parts-pause 1").is_err());
+    let ls = layers::parse("bg n=20 fill=v grow=5\nmid holes=h.txt fill=v\nfront n=3", std::path::Path::new("."), 10, 3.0).unwrap();
+    let o = args("a.png b.svg --layers l.txt").unwrap();
+    assert_eq!(unused(&o, &ls).as_deref(), Some("使わない指定: 層 bg の fill・grow（holes と一緒に使います）"));
+}
+
+/// 足した語は、前からの語と同じ値になり、使い方には足した語が出る（GDR-CLI-011）
+#[test]
+fn new_words_equal_old_words() {
+    let toss = |v: &str| args(&format!("a.mp4 b.svg --toss t.mp4 --toss-to c.png --toss-video-audio {v}")).unwrap().toss_set;
+    assert!(toss("off") == toss("none") && toss("off") != toss("on"));
+    let e = args("a.mp4 b.svg --toss t.mp4 --toss-to c.png --toss-video-audio off --toss-video-volume 1").unwrap_err();
+    assert!(e.contains("--toss-video-audio on と"), "{e}");
+    let end = |v: &str| {
+        let mut s = effect::video::defaults();
+        s.take("--effect-video-end", &mut [v.to_string()].into_iter()).map(|_| s)
+    };
+    assert!(end("stop, loop").unwrap() == end("hold,loop").unwrap());
+    assert!(end("off=none").is_err() && end("stop=hold").is_err() && end("rest").unwrap_err().contains("loop・stop を"));
+    let u = usage();
+    assert!(u.contains("--toss-video-audio off|on  ") && u.contains("（既定 off）") && u.contains("--effect-video-end loop|stop,…"));
+}
+
 /// 誤りは 1 行だけ・-h は終了コード 0 で使い方（GDR-CLI-008）
 #[test]
 fn error_is_one_line() {

@@ -7,12 +7,12 @@ pub(super) fn hides_last_text(o: &Opt) -> bool {
     o.parts_quiz && o.parts_texts.as_deref().is_some_and(|t| t != "quiz" && t.rsplit(',').next().is_some_and(|x| !x.trim().is_empty()))
 }
 
-/// 絵を評価の大きさに縮める（面積平均。計算は `raster::shrink`。GDR-DEV-015）
 /// 動画のコマを描く働き手の数の指定（--frame-threads・--frame-memory。GDR-PERF-003）
 pub(super) fn frame_cfg(o: &Opt) -> movie::FrameCfg {
     movie::FrameCfg { threads: o.frame_threads.unwrap_or(o.threads), memory: o.frame_memory }
 }
 
+/// 絵を評価の大きさに縮める（面積平均。計算は `raster::shrink`。GDR-DEV-015）
 pub(super) fn shrink(src: &bmp::Image, size: f64) -> Work {
     let (w, h, k, px, opaque) = raster::shrink(src, size);
     Work { ow: src.w, oh: src.h, w, h, k, px, opaque, orig: None, hi: None }
@@ -72,6 +72,9 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
                 say!("{at}図形の数 {} は精度の段階 {} で 0 枚になるので、1 枚で描きます", ly.n, lv.name);
             }
         }
+    }
+    if let Some(m) = unused(o, &ls) {
+        eprintln!("{m}");
     }
     check_audio(o)?;
     // 曲が描く絵の曲は、読めない・使う所が曲の外という誤りを描く前に出すため、先に読む（GDR-ANIM-053）

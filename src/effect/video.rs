@@ -15,7 +15,7 @@ pub const PREFIX: &str = "--effect-video-";
 pub const SPECS: &[Spec] = &[
     Spec { name: "start", ty: Ty::Nums(0.0, 3600.0, "0"), help: "層ごとの、動画のどの秒から使うか（層 0 が入力・層 k が k 番目の --effect-under）" },
     Spec { name: "from", ty: Ty::Words(&["start", "reveal"], "reveal"), help: "層ごとに、書き出しの頭から流すか（start）、層が見え始めてから流すか（reveal）" },
-    Spec { name: "end", ty: Ty::Words(&["loop", "hold"], "loop"), help: "層ごとに、動画が足りないとき繰り返すか（loop）、最後のコマで止めるか（hold）" },
+    Spec { name: "end", ty: Ty::Words(&["loop", "stop=hold"], "loop"), help: "層ごとに、動画が足りないとき繰り返すか（loop）、最後のコマで止めるか（stop。hold も同じ）" },
     Spec { name: "audio", ty: Ty::Text("none"), help: "入れる音（none・follow（燃え継ぐのに合わせて層から層へ移す）・層の番号 0〜8）" },
     Spec { name: "volume", ty: Ty::Nums(0.0, 2.0, "1"), help: "層ごとの音の大きさ" },
     Spec { name: "audio-fade-in", ty: Ty::Num(0.0, 10.0, 0.5), help: "音の頭のフェード（秒）" },

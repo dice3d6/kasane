@@ -34,6 +34,14 @@ pub struct Layer {
     pub line: String,
 }
 
+impl Layer {
+    /// 書いてあるのに効かないキー（`holes=` のない `fill=`・`grow=`。GDR-CLI-010）
+    pub fn unused(&self) -> Vec<&'static str> {
+        let has = |k: &str| self.line.split_whitespace().skip(1).any(|kv| kv.split_once('=').is_some_and(|x| x.0 == k));
+        ["fill", "grow"].into_iter().filter(|k| self.holes.is_none() && has(k)).collect()
+    }
+}
+
 /// 層の動画（`--layers` と `--movie`）での、この層の値（GDR-ANIM-058）。`--movie` がなくても読んで検査し、使わない
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Film {

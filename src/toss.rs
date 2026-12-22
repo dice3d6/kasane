@@ -76,7 +76,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "video-from", ty: Ty::Words(&["land", "fly"], "land"), help: "絵の順に、動画が動き出す時（land 全部の破片が着いてから・fly その絵へ飛び立ってから）" },
     Spec { name: "video-end", ty: Ty::Words(&["stop", "loop"], "stop"), help: "絵の順に、動画が尽きたときの見せ方（stop 最後のコマで止める・loop 使い始めへ戻る）" },
     Spec { name: "video-max", ty: Ty::Num(1.2, 60.0, 8.0), help: "--toss-hold を付けないとき、動画の絵で止まる長さの上限（秒）" },
-    Spec { name: "video-audio", ty: Ty::Choice(&["none", "on"], "none"), help: "動画の絵の音を入れるか（on 絵と同じ時計で鳴り、飛んでいる間に次の絵の音へ移る）" },
+    Spec { name: "video-audio", ty: Ty::Choice(&["off=none", "on"], "none"), help: "動画の絵の音を入れるか（off 入れない。none も同じ・on 絵と同じ時計で鳴り、飛んでいる間に次の絵の音へ移る）" },
     Spec { name: "video-volume", ty: Ty::Nums(0.0, 2.0, "1"), help: "絵の順に、動画の音の大きさ（0 でその絵だけ消す。足りなければ最後の値。--toss-video-audio on と）" },
     Spec { name: "video-audio-fade-in", ty: Ty::NumsAuto(0.0, 10.0, "auto"), help: "絵の順に、音のフェードインの長さ（秒。0 でなし。auto は 0.2・飛んでいる間に鳴り始めるなら着地まで。足りなければ最後の値。--toss-video-audio on と）" },
     Spec { name: "video-audio-fade-out", ty: Ty::NumsAuto(0.0, 10.0, "auto"), help: "絵の順に、音のフェードアウトの長さ（秒。音が終わる時に 0 になる。0 でなし。auto は飛び立ってから音が終わるまで・短くても 0.5・最後の絵は 1。足りなければ最後の値。--toss-video-audio on と）" },

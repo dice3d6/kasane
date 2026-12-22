@@ -1297,3 +1297,27 @@ pub(super) fn check_movie(o: &Opt) -> Result<(), String> {
 pub(super) fn movie_alpha(m: &str) -> bool {
     m.to_ascii_lowercase().ends_with(".mov")
 }
+
+/// 書いてあるのに、親のオプションが無くて効かない指定（知らせの 1 行。誤りにはしない。GDR-CLI-010）。
+/// 既定と違う値の `--quiz-from`・`--preview-mode`・`--parts-pause` は、ここへ来る前に誤りになる
+pub(super) fn unused(o: &Opt, ls: &[Layer]) -> Option<String> {
+    let mut v = Vec::new();
+    for (names, parent, on) in [
+        (&["--fill", "--grow"][..], "--holes", o.holes.is_some()),
+        (&["--quiz-from"], "--quiz", o.quiz.is_some()),
+        (&["--preview-mode"], "--preview", o.preview.is_some()),
+        (&["--parts-pause"], "--parts", o.parts.is_some()),
+    ] {
+        let w: Vec<&str> = names.iter().filter(|n| !on && o.written.contains(n)).copied().collect();
+        if !w.is_empty() {
+            v.push(format!("{}（{parent} と一緒に使います）", w.join("・")));
+        }
+    }
+    for l in ls {
+        let w = l.unused();
+        if !w.is_empty() {
+            v.push(format!("層 {} の {}（holes と一緒に使います）", l.name, w.join("・")));
+        }
+    }
+    (!v.is_empty()).then(|| format!("使わない指定: {}", v.join("・")))
+}

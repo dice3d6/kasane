@@ -85,20 +85,22 @@ pub(super) const LIMIT_STEPS: usize = 1000;
 /// 何回でも書けるオプション（書いた順に足されていく。GDR-CLI-009）
 pub(super) const REPEATABLE: &[&str] = &["--effect-under", "--effect-at", "--effect-sway", "--effect-motion", "--parts-finale-text", "--parts-script"];
 
+/// 手書きのオプションの長い名前
+pub(super) const HAND: &[&str] = &[
+    "--alpha", "--anim", "--answer", "--aspect", "--batch", "--breathe", "--camera", "--colors", "--draft", "--effect", "--effect-alpha", "--effect-amount", "--effect-at", "--effect-color",
+    "--effect-count", "--effect-dim", "--effect-len", "--effect-motion", "--effect-pick", "--effect-region", "--effect-slide", "--effect-sway", "--effect-type", "--effect-under", "--effect-wind", "--every", "--fill", "--frame-memory", "--frame-threads",
+    "--ground", "--grow", "--help", "--holes", "--layers", "--morph", "--movie", "--no-paper", "--no-parts-cues", "--orbit", "--palette", "--parts", "--parts-avalanche", "--parts-burst", "--parts-cues",
+    "--parts-finale-cta", "--parts-finale-text", "--parts-hype", "--parts-jingle", "--parts-jingle-extend", "--parts-music", "--parts-music-loop", "--parts-pause", "--parts-quiz",
+    "--parts-reverse", "--parts-script", "--parts-se", "--parts-texts", "--parts-ui", "--pow", "--preview", "--preview-mode", "--quality", "--quiz", "--quiz-color-len",
+    "--quiz-from", "--quiz-texts", "--region", "--searches", "--seed", "--shape", "--shapes", "--size", "--song", "--style", "--threads", "--title", "--to", "--toss", "--version", "--video",
+];
+
 /// 手書きのオプションの名前（短い別名・対の旗は 1 つの名前にそろえる）。表のオプション・位置の引数は None。
 /// `--draft` と `-q` は別の名前（`--draft -q draft` は GDR-CLI-001 のまま通る）
 pub(super) fn hand_name(a: &str) -> Option<&'static str> {
     const ALIAS: &[(&str, &str)] = &[
         ("-n", "--shapes"), ("-e", "--every"), ("-s", "--size"), ("-a", "--alpha"), ("-k", "--searches"), ("-q", "--quality"), ("-j", "--threads"), ("-h", "--help"), ("-V", "--version"),
         ("--no-parts-avalanche", "--parts-avalanche"), ("--no-parts-burst", "--parts-burst"),
-    ];
-    const HAND: &[&str] = &[
-        "--alpha", "--anim", "--answer", "--aspect", "--batch", "--breathe", "--camera", "--colors", "--draft", "--effect", "--effect-alpha", "--effect-amount", "--effect-at", "--effect-color",
-        "--effect-count", "--effect-dim", "--effect-len", "--effect-motion", "--effect-pick", "--effect-region", "--effect-slide", "--effect-sway", "--effect-type", "--effect-under", "--effect-wind", "--every", "--fill", "--frame-memory", "--frame-threads",
-        "--ground", "--grow", "--help", "--holes", "--layers", "--morph", "--movie", "--no-paper", "--no-parts-cues", "--orbit", "--palette", "--parts", "--parts-avalanche", "--parts-burst", "--parts-cues",
-        "--parts-finale-cta", "--parts-finale-text", "--parts-hype", "--parts-jingle", "--parts-jingle-extend", "--parts-music", "--parts-music-loop", "--parts-pause", "--parts-quiz",
-        "--parts-reverse", "--parts-script", "--parts-se", "--parts-texts", "--parts-ui", "--pow", "--preview", "--preview-mode", "--quality", "--quiz", "--quiz-color-len",
-        "--quiz-from", "--quiz-texts", "--region", "--searches", "--seed", "--shape", "--shapes", "--size", "--song", "--style", "--threads", "--title", "--to", "--toss", "--version", "--video",
     ];
     let a = ALIAS.iter().find(|(s, _)| *s == a).map_or(a, |(_, l)| l);
     HAND.iter().find(|&&h| h == a).copied()
@@ -109,7 +111,6 @@ pub(super) fn num<T: std::str::FromStr>(k: &str, v: Option<String>) -> Result<T,
     v.parse().map_err(|_| format!("{k} の値が読めません: {v}"))
 }
 
-/// 値の要るオプションの値（無いときの文は `num` と同じ）
 /// 記憶の大きさ（`512m`・`1g`・`800k`。単位は 1024 倍ずつ。単位なしはバイト）。1 MB〜1 TB（GDR-PERF-003）
 pub(super) fn memory_size(k: &str, v: &str) -> Result<u64, String> {
     let t = v.trim().to_ascii_lowercase();
@@ -133,6 +134,7 @@ pub(super) fn memory_size(k: &str, v: &str) -> Result<u64, String> {
     Ok(b as u64)
 }
 
+/// 値の要るオプションの値（無いときの文は `num` と同じ）
 pub(super) fn text(k: &str, v: Option<String>) -> Result<String, String> {
     v.ok_or(format!("{k} に値がありません"))
 }
@@ -258,6 +260,7 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
         preview: None,
         per_layer: false,
         args_files: Vec::new(),
+        written: Vec::new(),
     };
     let mut it = args;
     // 2 回書いたら誤り（手書きのオプション。表のオプションは表が見る。GDR-CLI-009）
@@ -537,6 +540,7 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
     if pos.len() != 2 {
         return Err("入力と出力を指定してください".into());
     }
+    o.written = seen.into_iter().map(|(n, _)| n).collect();
     o.output = pos.pop().unwrap();
     o.input = pos.pop().unwrap();
     Ok(o)

@@ -7,7 +7,7 @@ pub enum Ty {
     Num(f64, f64, f64),
     /// 数（下限・上限）。既定は場合で決まる（説明の語）。付けなければ値は NaN
     NumOr(f64, f64, &'static str),
-    /// 決まった語のどれか（語・既定）
+    /// 決まった語のどれか（語・既定）。`新しい語=前からの語` と書くと両方読み、値は前からの語になる（`Words` も。GDR-CLI-011）
     Choice(&'static [&'static str], &'static str),
     /// 文字（既定。空も書ける）
     Text(&'static str),
@@ -62,6 +62,26 @@ pub fn color(v: &str) -> Option<[f64; 3]> {
     Some([c(0), c(2), c(4)])
 }
 
+/// 表の語 1 つの、使い方に出す語と値にする語（`新しい語=前からの語`。`=` がなければ同じ）
+fn both(w: &'static str) -> (&'static str, &'static str) {
+    w.split_once('=').unwrap_or((w, w))
+}
+
+/// 書いた語を、値にする語へ寄せる
+fn word(ws: &[&'static str], v: &str) -> Option<&'static str> {
+    ws.iter().map(|w| both(w)).find(|(new, old)| v == *new || v == *old).map(|w| w.1)
+}
+
+/// 値にする語（表の既定）を、使い方に出す語に
+fn new_word(ws: &[&'static str], d: &str) -> String {
+    ws.iter().map(|w| both(w)).find(|w| w.1 == d).map_or(d, |w| w.0).to_string()
+}
+
+/// 使い方と誤りの文に並べる語
+fn shown(ws: &[&'static str], sep: &str) -> String {
+    ws.iter().map(|w| both(w).0).collect::<Vec<_>>().join(sep)
+}
+
 fn parse(prefix: &str, s: &Spec, v: &str) -> Result<Val, String> {
     let k = format!("{prefix}{}", s.name);
     match &s.ty {
@@ -72,13 +92,7 @@ fn parse(prefix: &str, s: &Spec, v: &str) -> Result<Val, String> {
             }
             Ok(Val::Num(x))
         }
-        Ty::Choice(ws, _) => {
-            if ws.contains(&v) {
-                Ok(Val::Str(v.to_string()))
-            } else {
-                Err(format!("{k} は {} です: {v}", ws.join("・")))
-            }
-        }
+        Ty::Choice(ws, _) => word(ws, v).map(|w| Val::Str(w.to_string())).ok_or_else(|| format!("{k} は {} です: {v}", shown(ws, "・"))),
         Ty::Text(_) => Ok(Val::Str(v.to_string())),
         Ty::Nums(lo, hi, _) | Ty::NumsOr(lo, hi, _) => {
             for x in v.split(',') {
@@ -98,12 +112,8 @@ fn parse(prefix: &str, s: &Spec, v: &str) -> Result<Val, String> {
             Ok(Val::Str(v.to_string()))
         }
         Ty::Words(ws, _) => {
-            for x in v.split(',') {
-                if !ws.contains(&x.trim()) {
-                    return Err(format!("{k} は {} をカンマで並べます: {v}", ws.join("・")));
-                }
-            }
-            Ok(Val::Str(v.to_string()))
+            let l: Option<Vec<&str>> = v.split(',').map(|x| word(ws, x.trim())).collect();
+            l.map(|l| Val::Str(l.join(","))).ok_or_else(|| format!("{k} は {} をカンマで並べます: {v}", shown(ws, "・")))
         }
         Ty::Color(_) => color(v).map(|c| Val::Colors(vec![c])).ok_or(format!("{k} の色は rrggbb（16 進 6 桁）です: {v}")),
         Ty::Colors(_) => {
@@ -208,6 +218,12 @@ impl Set {
         self.given[i] = false;
     }
 
+    /// 表の名前の全部（頭の名前を付けて）
+    #[cfg(test)]
+    pub fn names(&self) -> Vec<String> {
+        self.specs.iter().map(|s| format!("{}{}", self.prefix, s.name)).collect()
+    }
+
     /// どれかを指定したか（指定したオプションの名前）
     pub fn given(&self) -> Option<String> {
         self.given.iter().position(|&g| g).map(|i| format!("{}{}", self.prefix, self.specs[i].name))
@@ -297,11 +313,11 @@ impl Set {
                 let (val, def) = match &s.ty {
                     Ty::Num(lo, hi, d) => (format!("{}〜{}", fmt(*lo), fmt(*hi)), fmt(*d)),
                     Ty::NumOr(lo, hi, d) => (format!("{}〜{}", fmt(*lo), fmt(*hi)), d.to_string()),
-                    Ty::Choice(ws, d) => (ws.join("|"), d.to_string()),
+                    Ty::Choice(ws, d) => (shown(ws, "|"), new_word(ws, d)),
                     Ty::Text(d) => ("文字".into(), format!("「{d}」")),
                     Ty::Nums(lo, hi, d) | Ty::NumsOr(lo, hi, d) => (format!("{}〜{},…", fmt(*lo), fmt(*hi)), d.to_string()),
                     Ty::NumsAuto(lo, hi, d) => (format!("{}〜{}|auto,…", fmt(*lo), fmt(*hi)), d.to_string()),
-                    Ty::Words(ws, d) => (format!("{},…", ws.join("|")), d.to_string()),
+                    Ty::Words(ws, d) => (format!("{},…", shown(ws, "|")), new_word(ws, d)),
                     Ty::Color(d) => ("rrggbb".into(), d.to_string()),
                     Ty::Colors(d) => ("rrggbb,…".into(), if d.is_empty() { "種類の色".into() } else { d.to_string() }),
                     Ty::ColorsAuto(d) => ("rrggbb|auto,…".into(), d.to_string()),
