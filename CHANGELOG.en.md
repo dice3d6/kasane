@@ -6,6 +6,13 @@ This is a translation; the Japanese `CHANGELOG.md` is primary.
 
 Versions follow [SemVer](https://semver.org/). The yardstick for compatibility is what the usage (`kasane -h`, the README, and `docs/`) describes: breaking it raises the major number (2.0.0), adding to it raises the minor number (1.1.0), and fixes and speed-ups raise the patch number (1.0.1). The same version, the same environment, and the same settings give the same result (a new version may change the picture through fixes to the search; such changes are noted here).
 
+## 1.11.1 (2026-12-23)
+
+### Fixed
+
+- **Speed of the tossing video:** the screen is drawn in horizontal strips, so more threads can work at 4K (a 1.2-second video at the default 4K and 60000 fragments went from 23 to 5 seconds on a 10-core Mac). The video is unchanged
+- **Usage text:** `kasane -h` now gives the actual default number of fragments for `--toss`, 60000 (it said 12000)
+
 ## 1.11.0 (2026-12-22)
 
 ### Added
