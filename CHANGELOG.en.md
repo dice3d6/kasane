@@ -6,6 +6,12 @@ This is a translation; the Japanese `CHANGELOG.md` is primary.
 
 Versions follow [SemVer](https://semver.org/). The yardstick for compatibility is what the usage (`kasane -h`, the README, and `docs/`) describes: breaking it raises the major number (2.0.0), adding to it raises the minor number (1.1.0), and fixes and speed-ups raise the patch number (1.0.1). The same version, the same environment, and the same settings give the same result (a new version may change the picture through fixes to the search; such changes are noted here).
 
+## 1.8.0 (2026-12-22)
+
+### Added
+
+- **A tossing video:** one set of fragments flies under gravity alone and becomes the next picture each time it lands (`--toss out.mp4 --toss-to picture,picture…`, up to 12 pictures including the input). `--toss-dir` picks the direction of each flight (down, right, left, up, or a hop in place), `--toss-at` sets where each picture appears, and `--toss-side each|two|one` sets how the fragments hold their colors. The values are `--toss-*`
+
 ## 1.7.0 (2026-12-22)
 
 ### Added

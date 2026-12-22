@@ -188,6 +188,13 @@ v = [int(12000 * math.sin(math.tau * (60, 700, 3300)[i // 4000 % 3] * (i % 4000)
 d = struct.pack("<24000h", *v)
 open(sys.argv[1], "wb").write(b"RIFF" + struct.pack("<I", 36 + len(d)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 16000, 2, 16) + b"data" + struct.pack("<I", len(d)) + d)
 PY
+# 投げる動画（GDR-ANIM-059・GDR-FIT-029）: 既定（下へ）・右と左と色の持ち方・楕円と止まった絵から・表示位置と画面の比・-j
+to=(-q draft -n 900 -s 120 --toss t.mp4 --toss-sec 0.5 --toss-hold 0.1)
+case_ toss "$img" a.svg "${to[@]}" --toss-to "$work/flip.png"
+case_ toss_j1 "$img" a.svg "${to[@]}" --toss-to "$work/flip.png" -j 1
+case_ toss_way "$img" a.svg "${to[@]}" --toss-to "$work/flip.png,$img,$work/flip.png" --toss-dir right,left --toss-side two
+case_ toss_rest "$img" a.svg "${to[@]}" --toss-to "$work/flip.png,$img" --toss-start rest --toss-side one --toss-flip 2 --shape ellipse --toss-dir up
+case_ toss_at "$img" a.svg "${to[@]}" --toss-to "$work/flip.png,$img" --toss-at 0,0/100,100/50,50 --toss-screen 2,1 --aspect 16:9 --toss-back 203040
 # 息をする静止画（GDR-ANIM-054）: 既定の作り・全部を替える・色を絵から選ぶ・範囲・画面の比・-j
 br=(-q draft -n 400 -s 160 --breathe b.mp4 --breathe-count 3 --breathe-len 1)
 case_ breathe "$img" a.svg "${br[@]}"
@@ -260,6 +267,15 @@ done <<'EOF'
 --breathe b.mp4 --movie m.mp4
 --breathe b.mp4 --shape digit
 --breathe b.mp4 --breathe-count 2.5
+--toss t.mp4
+--toss t.mp4 --toss-to x.png --style brush
+--toss t.mp4 --toss-to x.png -k 3
+--toss t.mp4 --toss-to x.png --shape triangle
+--toss t.mp4 --toss-to x.png --toss-flip 1.5
+--toss t.mp4 --toss-to x.png --toss-dir right,left
+--toss t.mp4 --toss-to x.png --toss-at 0,0 --toss-dir left
+--toss t.mp4 --toss-to x.png, --toss-dir left
+--toss-arc 1
 --orbit o.mp4
 --orbit o.mp4 --orbit-to x.png --region r.txt
 --orbit o.mp4 --orbit-to x.png --orbit-camera 1
