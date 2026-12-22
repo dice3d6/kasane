@@ -42,6 +42,7 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
             palette: o.palette.clone(),
             mv: Default::default(),
             angle: 6.0,
+            film: Default::default(),
             line: String::new(),
         }],
         Some(f) => {
@@ -297,6 +298,9 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
         parts.push((d.depth, one));
     }
     say!("→ {}（層ごとの SVG は {}）", o.output, layer_name(&o.output, "名前"));
+    if let Some(path) = &o.movie {
+        write_film(o, &work, &drawn, path)?;
+    }
     if let Some(mp4) = &o.camera {
         // カメラの動画: 層を奥から手前へ重ね、奥行きで横に流れ、全体がゆっくり寄る（GDR-IO-007）
         let scr = movie::Screen::new(work.w, work.h, o.aspect);
@@ -487,7 +491,7 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
         d_ground = Some((ground::base64(&ground::bmp(&bytes, w, h)), meta.clone()));
     }
     let plan = Plan { shapes: ly.n, searches: cm.searches, threads: o.threads, seed: o.seed, max_r0: cm.size / 3.0, pow: o.pow, batch: cm.batch, reseed: x.reseed };
-    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, ground: None, clip, shapes: String::new(), count: 0, by_kind: [0; 4], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette, canvas: None, placed: Vec::new(), start: Vec::new() };
+    let mut d = Drawn { name: ly.name.clone(), depth: ly.depth, avg, ground: None, clip, shapes: String::new(), count: 0, by_kind: [0; 4], discarded: 0, rmse: 0.0, movie: None, quiz: None, palette: d_palette, canvas: None, placed: Vec::new(), start: Vec::new(), film: None };
     d.ground = d_ground;
     let every = o.every.unwrap_or(ly.n).max(1);
     // 動画の画面（GDR-IO-006）
@@ -605,7 +609,12 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
     if o.camera.is_some() || o.anim.is_some() || x.keep {
         d.canvas = Some((cur.clone(), t.mask.clone()));
     }
-    if let (Some(mut r), Some(path)) = (rec, &o.movie) {
+    if let (Some(r), Some(_)) = (rec.as_mut(), &o.layers) {
+        // 層の動画は全部の層を描き終えてから書く（GDR-ANIM-058）
+        r.rounds = st.rounds.clone();
+        let lite = Target { w, h, px: Vec::new(), mask: t.mask.clone(), params: t.params, palette: Vec::new(), digit: t.digit.clone() };
+        d.film = Some((lite, base.clone(), std::mem::take(r), ly.n));
+    } else if let (Some(mut r), Some(path)) = (rec, &o.movie) {
         r.rounds = st.rounds.clone();
         let cfg = movie_single(o);
         let res = if cfg.alpha {
@@ -778,4 +787,31 @@ fn base_name(b: replay::Base) -> &'static str {
         replay::Base::Flat => "地は flat",
         replay::Base::Fade => "地は fade",
     }
+}
+
+/// 層を奥から順に描く 1 本の動画を書く（GDR-ANIM-058）
+fn write_film(o: &Opt, work: &Work, drawn: &[(Layer, Drawn)], path: &str) -> Result<(), String> {
+    let ms = &o.movie_set;
+    let secs = |k: &str, d: f64| if ms.is_given(k) { ms.num(k) } else { d };
+    let frames_of = |sec: f64| (sec * replay::FPS).round() as usize;
+    let base = if ms.str("base") == "flat" { replay::Base::Flat } else { replay::Base::Fade };
+    let alpha = check::movie_alpha(path);
+    let cfg = film::Cfg { base, pow: ms.num("pow"), gap: frames_of(ms.num("gap")), hold: frames_of(secs("hold", 5.0)), paper: opts::color(ms.str("paper")).unwrap_or([255.0; 3]), alpha };
+    let mut layers = Vec::new();
+    for (ly, d) in drawn {
+        let (t, start, rec, n) = d.film.as_ref().expect("--movie のときは層ごとに材料を残す");
+        let paint = ly.film.paint.unwrap_or(secs("paint", 6.0));
+        layers.push(film::Layer { t, start, rec, n: *n, frames: frames_of(paint).max(1), fx: None });
+    }
+    if drawn.iter().any(|(l, _)| l.depth != 0.0 || l.mv != anim::Move::None) && o.camera.is_none() && o.anim.is_none() {
+        say!("層の動画は depth・move を使いません（--camera・--anim の値です）");
+    }
+    let scr = movie::Screen::new(work.w, work.h, o.aspect);
+    let res = if alpha { film::write(&layers, &cfg, &scr, movie::open_alpha(path)) } else { film::write(&layers, &cfg, &scr, movie::open(path)) };
+    res.map_err(|e| format!("層の動画: {e}"))?;
+    let (starts, total) = film::plan(&layers.iter().map(|l| l.frames).collect::<Vec<_>>(), cfg.gap, cfg.hold);
+    let order: Vec<String> = drawn.iter().zip(&starts).map(|((l, _), s)| format!("{} {:.1} 秒〜", l.name, *s as f64 / replay::FPS)).collect();
+    let kind = if alpha { format!("透明・ProRes 4444。絵は左上 ({}, {}) に {}×{}・", scr.ox, scr.oy, scr.w, scr.h) } else { String::new() };
+    say!("→ {path}（層の動画。{kind}{:.1} 秒・{}×{}・地は {}。{}）", total as f64 / replay::FPS, scr.fw, scr.fh, if base == replay::Base::Fade { "fade" } else { "flat" }, order.join("・"));
+    Ok(())
 }

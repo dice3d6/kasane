@@ -1240,10 +1240,9 @@ pub(super) fn check_movie(o: &Opt) -> Result<(), String> {
     if !alpha && !m.to_ascii_lowercase().ends_with(".mp4") {
         return Err(format!("--movie は .mp4 か、透明付きの .mov のファイルです: {m}"));
     }
-    if o.layers.is_some() {
-        return Err("--movie は 1 枚で描くときだけ使えます（--layers と一緒には使えません）".into());
-    }
-    if let Some(k) = crate::replay::LAYERED_KEYS.iter().find(|k| ms.is_given(k)) {
+    if let Some(k) = crate::replay::LAYERED_KEYS.iter().find(|k| ms.is_given(k))
+        && o.layers.is_none()
+    {
         return Err(format!("--movie-{k} は層の動画（--layers と --movie）と一緒に使います"));
     }
     let paper = ms.str("paper");

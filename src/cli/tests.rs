@@ -954,7 +954,7 @@ fn transparent_input() {
     assert_eq!(work.opaque, Some(vec![false, true, true, true, false, true, true, true]));
     let o = args("in.png out.svg -n 5").unwrap();
     let cm = Common { o: &o, size: 4.0, batch: 4, searches: 1, digit: None };
-    let ly = Layer { name: String::new(), n: 5, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
+    let ly = Layer { name: String::new(), n: 5, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, film: Default::default(), line: String::new() };
     let d = draw(&cm, &work, &ly, std::time::Instant::now()).unwrap();
     let s = svg(&cm, &work, &[(&ly, &d)]);
     assert!(s.contains(r#"<clipPath id="alpha">"#) && s.contains(r#"<g clip-path="url(#alpha)">"#));
@@ -976,7 +976,7 @@ fn digit_glyphs_with_no_paper() {
     let g = crate::glyph::Glyphs::parse(&t, "test", 4).unwrap();
     let dg = std::sync::Arc::new(crate::digit::Digits::new(g, "free", 5).unwrap());
     let cm = Common { o: &o, size: 40.0, batch: 4, searches: 4, digit: Some(dg) };
-    let ly = Layer { name: String::new(), n: 5, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::parse("digit").unwrap(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
+    let ly = Layer { name: String::new(), n: 5, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 0.0, depth: 0.0, kinds: Kinds::parse("digit").unwrap(), colors: None, palette: None, mv: Default::default(), angle: 6.0, film: Default::default(), line: String::new() };
     let d = draw(&cm, &work, &ly, std::time::Instant::now()).unwrap();
     let s = svg(&cm, &work, &[(&ly, &d)]);
     assert!(s.contains(r#"<mask id="paper""#));
@@ -995,7 +995,7 @@ fn tiny_svg(layers: Option<&str>) -> String {
     let work = shrink(&src, 40.0);
     let cm = Common { o: &o, size: 40.0, batch: 4, searches: 4, digit: None };
     let ls = match layers {
-        None => vec![Layer { name: String::new(), n: 30, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 3.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, line: String::new() }],
+        None => vec![Layer { name: String::new(), n: 30, region: None, holes: None, input: None, fill: Fill::Horizontal, grow: 3.0, depth: 0.0, kinds: Kinds::default(), colors: None, palette: None, mv: Default::default(), angle: 6.0, film: Default::default(), line: String::new() }],
         Some(_) => layers::parse("bg n=20 shape=triangle,rect\nfg--x n=10 depth=1", std::path::Path::new("."), 30, 3.0).unwrap(),
     };
     let t0 = std::time::Instant::now();
@@ -1159,7 +1159,7 @@ fn reseed_keeps_the_first_shapes() {
         let px: Vec<f64> = (0..w * h).flat_map(|i| [(i % w * 6) as f64, (i / w * 8) as f64, rng::hash01(9, (i % w / 3) as u64, (i / w / 3) as u64) * 255.0]).collect();
         let work = Work { ow: w, oh: h, w, h, k: 1.0, px, opaque: None, orig: None, hi: None };
         let cm = Common { o: &o, size: 24.0, batch: 4, searches: 1, digit: None };
-        let ly = Layer { name: String::new(), n: 40, region: None, holes: None, input: None, fill: o.fill, grow: 0.0, depth: 0.0, kinds: o.kinds, colors: o.colors, palette: None, mv: Default::default(), angle: 6.0, line: String::new() };
+        let ly = Layer { name: String::new(), n: 40, region: None, holes: None, input: None, fill: o.fill, grow: 0.0, depth: 0.0, kinds: o.kinds, colors: o.colors, palette: None, mv: Default::default(), angle: 6.0, film: Default::default(), line: String::new() };
         let t0 = std::time::Instant::now();
         let a = draw(&cm, &work, &ly, t0).unwrap();
         let mk = |i| draw_with(&cm, &work, &ly, t0, &Extra { reseed: Some((at, breathe::seed_of(0, i))), keep: true, quiet: true, ..Extra::default() }).unwrap();
@@ -1201,4 +1201,7 @@ fn movie_mov_and_values() {
     err("a.png b.svg --movie m.mov --ground c.png", "画像・動画の下地");
     err("a.png b.svg --movie m.mp4 --movie-paint 0.5", "--movie-paint は 1〜120");
     err("a.png b.svg --movie m.mp4 --movie-base soft", "--movie-base は auto・flat・fade");
+    // 層の動画（GDR-ANIM-058）: --layers と一緒なら gap・effect-* を使える
+    assert!(args("a.png b.svg --layers l.txt --movie m.mp4 --movie-gap 1 --movie-effect-start end --movie-effect-fade 0").is_ok());
+    assert!(args("a.png b.svg --layers l.txt --movie m.mov").is_ok());
 }

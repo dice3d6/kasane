@@ -3,7 +3,7 @@
 //! `video`（動画の出口）・`svg`（SVG と metadata）・`tests`。共有する型（`Opt`・`Work`・`Drawn`・`Common` など）はここに置き、子のファイルは `use super::*` で読む
 
 use crate::effect::Fx as _;
-use crate::{anim, audio, bmp, breathe, camera, replay, dgrid, digit, effect, finale, fit, glyph, order, grain, ground, hype, iocheck, layers, mask, morph, movie, opts, orbit, palette, parts, platform, prep, quiz, raster, rng, scenario, silhouette, song, synth, textblock, textsrc};
+use crate::{anim, audio, bmp, breathe, camera, film, replay, dgrid, digit, effect, finale, fit, glyph, order, grain, ground, hype, iocheck, layers, mask, morph, movie, opts, orbit, palette, parts, platform, prep, quiz, raster, rng, scenario, silhouette, song, synth, textblock, textsrc};
 use fit::{Geom, Kind, Kinds, Params, Plan, Shape, Target};
 use layers::Layer;
 use mask::{Area, Fill};
@@ -536,6 +536,8 @@ struct Drawn {
     placed: Vec<Shape>,
     /// 探索を始める前の絵（`Extra::keep` のとき）
     start: Vec<f64>,
+    /// 層の動画の材料（`--layers` と `--movie`。GDR-ANIM-058）: 当て直しの的（目標の絵は持たない）・始めの絵・置いた図形の記録・探索した数
+    film: Option<(Target, Vec<f64>, replay::Rec, usize)>,
 }
 
 /// 描き方の足し前（`draw_with`）。既定は何も足さない

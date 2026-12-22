@@ -22,6 +22,7 @@ mod camera;
 mod cli;
 mod effect;
 mod ffi;
+mod film;
 mod finale;
 mod fit;
 mod geom;
@@ -90,6 +91,7 @@ mod arch {
         // 2 演出
         ("movie", 2),
         ("replay", 2),
+        ("film", 2),
         ("audio", 2),
         ("synth", 2),
         ("effect", 2),
