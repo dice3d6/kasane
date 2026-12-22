@@ -206,3 +206,19 @@ fn dims() {
     dim(&mut b, 0.25);
     assert_eq!(b, vec![150, 75, 0]);
 }
+
+/// sway・motion の透明（GDR-ANIM-057）: 絵の画素に重みを付け、絵の外は透明
+#[test]
+fn masked_puts_weights() {
+    let pl = Place { ox: 1.0, oy: 0.0, scale: 1.0, fw: 4, fh: 2, iw: 2, ih: 2 };
+    let rgb: Vec<u8> = (0..4 * 2 * 3).map(|i| i as u8).collect();
+    let f = masked(&rgb, &pl, &[1.0, 0.5, 0.0, 1.0]);
+    assert_eq!(f.len(), 4 * 2 * 4);
+    // 余白の列（x = 0・3）は透明
+    assert_eq!((&f[0..4], &f[12..16]), (&[0u8; 4][..], &[0u8; 4][..]));
+    // 絵の (0, 0) は画面の (1, 0)。色はそのまま・不透明度は重み
+    assert_eq!(&f[4..8], &[3, 4, 5, 255]);
+    assert_eq!(&f[8..12], &[6, 7, 8, 128]);
+    // 重み 0 は色も 0
+    assert_eq!(&f[(4 + 1) * 4..(4 + 2) * 4], &[0u8; 4]);
+}

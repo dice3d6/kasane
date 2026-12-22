@@ -459,6 +459,17 @@ pub(super) fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t:
             return Ok(());
         }
         fx.draw(&mut base, 0.0);
+        if o.effect_alpha {
+            // 描く所（範囲 かつ 入力の不透明な所）の外を透明に（GDR-ANIM-057）。不透明は元の解像度から作り直す
+            let (mask, all) = draw_mask(o, work, iw, ih)?;
+            let wt = crate::camera::weights(&mask, iw, ih);
+            effect::write_masked(&base, &pl, fx.as_ref(), &opts, o.threads, &wt, movie::open_alpha(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+            say!("→ {mp4}（エフェクト {name}。{:.1} 秒のループ・{}×{}・透明。描く所の外は透明・ProRes 4444。絵は左上 ({}, {}) に {}×{}）", opts.frames().1, scr.fw, scr.fh, scr.ox, scr.oy, iw, ih);
+            if all && o.aspect.is_none() {
+                say!("  入力に透明な所も範囲もないので、描く所は全部が不透明です");
+            }
+            return Ok(());
+        }
         effect::write(&base, &pl, fx.as_ref(), &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
         say!("→ {mp4}（エフェクト {name}。{:.1} 秒のループ・{}×{}）", opts.frames().1, scr.fw, scr.fh);
         return Ok(());
@@ -601,4 +612,25 @@ fn pick_svg(t: &Target, shapes: &[Shape], picks: &[effect::choose::Pick], boxes:
         svg::rgb(faded(avg)),
         t.params.alpha
     )
+}
+
+/// 描く所（範囲 かつ 入力の不透明な所）を iw×ih で作り直す（GDR-ANIM-057）。入力の不透明は元の解像度のもの（α ≥ 128）。
+/// 2 つ目は、全部が描く所か
+fn draw_mask(o: &Opt, work: &Work, iw: usize, ih: usize) -> Result<(Vec<bool>, bool), String> {
+    let region = o.region.as_ref().map(|p| mask::Area::read(p, work.ow, work.oh)).transpose()?;
+    let src = if work.opaque.is_some() { Some(bmp::load(&o.input)?) } else { None };
+    let mut m = vec![true; iw * ih];
+    for y in 0..ih {
+        for x in 0..iw {
+            let (fx, fy) = ((x as f64 + 0.5) * work.ow as f64 / iw as f64, (y as f64 + 0.5) * work.oh as f64 / ih as f64);
+            let mut inside = region.as_ref().is_none_or(|a| a.contains(fx, fy));
+            if let Some(op) = src.as_ref().and_then(|s| s.opaque.as_ref()) {
+                let (sx, sy) = ((fx as usize).min(work.ow - 1), (fy as usize).min(work.oh - 1));
+                inside &= op[sy * work.ow + sx];
+            }
+            m[y * iw + x] = inside;
+        }
+    }
+    let all = m.iter().all(|&b| b);
+    Ok((m, all))
 }

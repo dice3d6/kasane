@@ -786,6 +786,10 @@ fn option_conflicts() {
     assert!(args("a b.svg --effect e.mp4 --effect-alpha").is_err());
     assert!(args("a b.svg --effect e.mov").is_err());
     assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type ripple").is_err());
+    assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type mirage").is_err());
+    // sway・motion は描く所の外を透明に（GDR-ANIM-057）
+    assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type sway --effect-color d8665e").is_ok());
+    assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type motion --effect-color d8665e").is_ok());
     assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type tornado-away").is_err());
     assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type sand").is_ok());
     assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type sand-away --effect-slide none").is_ok());
@@ -795,7 +799,6 @@ fn option_conflicts() {
     assert!(args("a b.svg --effect e.mp4 --effect-type sway --effect-color d8665e").is_ok());
     assert!(args("a b.svg --effect e.mp4 --effect-type sway").is_err());
     assert!(args("a b.svg --effect e.mp4 --effect-type snow --effect-sway d8665e").is_err());
-    assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type sway --effect-color d8665e").is_err());
     assert!(args("a b.svg --effect e.mp4 --effect-type sway --effect-color d8665e --effect-sway 2f8597").is_err());
     // 色の動き（GDR-ANIM-047）と確かめの SVG（GDR-ANIM-048）
     let m = args("a b.svg --effect e.mp4 --effect-type motion --effect-motion d8665e:move=turn:tilt=60 --effect-motion 2f8597:move=swing:angle=20").unwrap();
@@ -805,7 +808,6 @@ fn option_conflicts() {
     assert!(args("a b.svg --effect e.mp4 --effect-type sway --effect-motion d8665e").is_err());
     assert!(args("a b.svg --effect e.mp4 --effect-type motion --effect-color d8665e --effect-motion 2f8597").is_err());
     assert!(args("a b.svg --effect e.mp4 --effect-type motion --effect-motion d8665e:angle=20").unwrap_err().contains("move=spin では使いません"));
-    assert!(args("a b.svg --effect e.mov --effect-alpha --effect-type motion --effect-color d8665e").is_err());
     assert!(args("a b.svg --effect e.mp4 --effect-type motion --effect-color d8665e --effect-pick p.svg").is_ok());
     assert!(args("a b.svg --effect e.mp4 --effect-type sway --effect-color d8665e --effect-pick p.svg").is_ok());
     assert!(args("a b.svg --effect e.mp4 --effect-type snow --effect-pick p.svg").unwrap_err().contains("--effect-pick"));

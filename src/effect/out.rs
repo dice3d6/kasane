@@ -10,6 +10,46 @@ pub fn frame(base: &[u8], fx: &dyn Fx, f: usize) -> Vec<u8> {
     buf
 }
 
+/// ループの動画を透明で書く（`sway`・`motion`。GDR-ANIM-057）: コマは今のまま描き、絵の画素に重み wt（iw×ih。描く所の縁）を
+/// 不透明度として付ける。絵の外（余白・そろえた余り）は透明
+pub fn write_masked<S: Sink>(base: &[u8], pl: &Place, fx: &dyn Fx, o: &Opts, threads: usize, wt: &[f64], open: impl Open<S>) -> std::io::Result<S::Out> {
+    let (n, _) = o.frames();
+    let mut mov = open(pl.fw, pl.fh, n)?;
+    let chunk = threads.max(1) * 2;
+    let mut f = 0;
+    while f < n {
+        let ids: Vec<usize> = (f..(f + chunk).min(n)).collect();
+        let imgs: Vec<Vec<u8>> = std::thread::scope(|sc| {
+            let hs: Vec<_> = ids.iter().map(|&k| sc.spawn(move || masked(&frame(base, fx, k), pl, wt))).collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for im in &imgs {
+            mov.push(im)?;
+        }
+        f += ids.len();
+    }
+    mov.finish()
+}
+
+/// 画面の RGB に、絵の画素の重みを不透明度として付けた RGBA（重み 0 と絵の外は色も 0）
+pub fn masked(rgb: &[u8], pl: &Place, wt: &[f64]) -> Vec<u8> {
+    let (ox, oy) = (pl.ox as usize, pl.oy as usize);
+    let mut out = vec![0u8; pl.fw * pl.fh * 4];
+    for y in 0..pl.ih {
+        for x in 0..pl.iw {
+            let a = (wt[y * pl.iw + x].clamp(0.0, 1.0) * 255.0).round() as u8;
+            let (sx, sy) = (x + ox, y + oy);
+            if a == 0 || sx >= pl.fw || sy >= pl.fh {
+                continue;
+            }
+            let (i, o) = ((sy * pl.fw + sx) * 3, (sy * pl.fw + sx) * 4);
+            out[o..o + 3].copy_from_slice(&rgb[i..i + 3]);
+            out[o + 3] = a;
+        }
+    }
+    out
+}
+
 /// 背景を暗くする（GDR-ANIM-018）
 pub fn dim(base: &mut [u8], v: f64) {
     if v > 0.0 {

@@ -727,8 +727,10 @@ pub(super) fn check_effect(o: &Opt) -> Result<(), String> {
         if o.effect_color.is_some() && !inf.color {
             return Err(format!("{name} は --effect-color を使いません"));
         }
-        if o.effect_alpha && (inf.family == effect::Family::Warp || inf.family == effect::Family::Sweep && !name.starts_with("sand") && !name.starts_with("wildfire")) {
-            return Err(format!("{name} は写真ごと動かすので --effect-alpha は使えません（使えるのは散る・降る・光る族と砂・野火）"));
+        // sway・motion は描く所の外を透明にする（GDR-ANIM-057）
+        let warp_alpha = matches!(name, "sway" | "motion");
+        if o.effect_alpha && (inf.family == effect::Family::Warp && !warp_alpha || inf.family == effect::Family::Sweep && !name.starts_with("sand") && !name.starts_with("wildfire")) {
+            return Err(format!("{name} は写真ごと動かすので --effect-alpha は使えません（使えるのは散る・降る・光る族と sway・motion・砂・野火）"));
         }
         // 野火（GDR-ANIM-031）
         if !o.effect_under.is_empty() && !name.starts_with("wildfire") {
