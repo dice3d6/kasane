@@ -1,7 +1,7 @@
 //! 息をする静止画 `--breathe`（GDR-ANIM-054）。乱数の種だけを変えて描いた同じ絵を輪にして回す。描き直しは入口（`cli`）が行い、
 //! ここは値の表・種を替える境目・見せるコマの数・輪の回数と、絵を順に書く所だけを持つ。
 
-use crate::movie::{Open, Sink};
+use crate::movie::{FPS, Open, Sink};
 use crate::opts::{Set, Spec, Ty};
 use crate::rng;
 
@@ -10,9 +10,6 @@ pub const PREFIX: &str = "--breathe-";
 
 /// `-n` も作風の枚数も無いときの図形の数（枚数が多いと種を変えても同じ絵に見える）
 pub const DEFAULT_SHAPES: usize = 2500;
-
-/// 動画のコマ毎秒（`movie` の出口と同じ）
-const FPS: f64 = 30.0;
 
 /// オプションの表（GDR-ANIM-054 の決定の表と同じ）
 pub const SPECS: &[Spec] = &[

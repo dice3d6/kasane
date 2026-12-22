@@ -141,15 +141,13 @@ impl Target {
         self.apply_alpha(cur, s, self.params.alpha);
     }
 
-    /// 不透明度を与えて重ねる（クイズの飛び散る演出。探索では使わない）
+    /// 不透明度を与えて重ねる
     pub fn apply_alpha(&self, cur: &mut [f64], s: &Shape, al: f64) {
-        let mut v = Vec::new();
-        self.cover(&s.e, |i, w| v.push((i, w)));
-        for (i, w) in v {
+        self.cover(&s.e, |i, w| {
             for q in 0..3 {
                 cur[i + q] += al * w * (s.color[q] - cur[i + q]);
             }
-        }
+        });
     }
 
     /// 辺の列で囲む所を、色 color・透明度 al で重ねる（GDR-ANIM-047）

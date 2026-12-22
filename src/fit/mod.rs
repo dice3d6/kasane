@@ -309,6 +309,13 @@ pub struct Target {
     pub digit: Option<std::sync::Arc<crate::digit::Digits>>,
 }
 
+impl Target {
+    /// 図形を重ねるだけの的（目標の絵は持たず、全部の画素に描ける）
+    pub fn canvas(w: usize, h: usize, alpha: f64) -> Target {
+        Target { w, h, px: Vec::new(), mask: vec![true; w * h], params: Params { alpha, ..Params::default() }, palette: Vec::new(), digit: None }
+    }
+}
+
 /// (Δ, s) で比べて a が良いか。Δ が有限でないものは選ばない
 fn better(a: &Shape, sa: usize, b: &Option<(Shape, usize)>) -> bool {
     if !a.delta.is_finite() {

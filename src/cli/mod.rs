@@ -514,6 +514,35 @@ struct Work {
     hi: Option<(usize, usize, Vec<f64>)>,
 }
 
+impl Work {
+    /// 2 枚目の絵 px（同じ大きさの評価の画素）を、同じ作風の下ごしらえで描く材料。keep なら下ごしらえの前の絵も残す
+    fn second(&self, px: Vec<f64>, style: Option<&Style>, keep: bool) -> Work {
+        let mut w = Work { px, ow: self.ow, oh: self.oh, w: self.w, h: self.h, k: self.k, opaque: None, orig: None, hi: None };
+        if let Some(st) = style {
+            if keep && !st.prep.is_empty() {
+                w.orig = Some(w.px.clone());
+            }
+            prep::apply(&mut w.px, w.w, w.h, st.prep);
+        }
+        w
+    }
+}
+
+impl Layer {
+    /// 2 枚目の層: 表 s の `to-shape`・`to-n` があれば、図形の種類と数を替える
+    fn to(&self, s: &opts::Set) -> Result<Layer, String> {
+        let mut l = self.clone();
+        let ts = s.str("to-shape").trim();
+        if !ts.is_empty() {
+            l.kinds = Kinds::parse(ts)?;
+        }
+        if s.is_given("to-n") {
+            l.n = s.num("to-n") as usize;
+        }
+        Ok(l)
+    }
+}
+
 /// 描いた層 1 つ
 struct Drawn {
     name: String,
@@ -543,7 +572,7 @@ struct Drawn {
     placed: Vec<Shape>,
     /// 探索を始める前の絵（`Extra::keep` のとき）
     start: Vec<f64>,
-    /// 層の動画の材料（`--layers` と `--movie`。GDR-ANIM-058）: 当て直しの的（目標の絵は持たない）・始めの絵・置いた図形の記録・探索した数
+    /// 層の動画の材料（`--layers` と `--movie`。GDR-ANIM-058）: 当て直しの的（目標の絵は、演出の色を写真から取るのに使う）・始めの絵・置いた図形の記録・探索した数
     film: Option<(Target, Vec<f64>, replay::Rec, usize)>,
 }
 

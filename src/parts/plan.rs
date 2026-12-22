@@ -136,10 +136,21 @@ pub(super) fn real(t: f64, stops: &[(f64, usize)], pause: f64) -> f64 {
     t + stops.iter().filter(|&&(p, _)| p <= t).count() as f64 * pause
 }
 
-/// コマの数（雪崩のときも、時刻はグループだけで決まる）
-pub fn frames(groups: &[usize], pause: f64, avalanche: Option<&AvTime>) -> usize {
+/// 区切りの時刻だけを使う計画（雪崩のときも、時刻はグループだけで決まるので、順の値は仮のもの）
+fn plan_times(groups: &[usize], avalanche: Option<&AvTime>) -> Plan {
     let z = vec![1.0; groups.len()];
-    let p = plan(groups, avalanche.map(|t| (&z[..], t)));
+    plan(groups, avalanche.map(|t| (&z[..], t)))
+}
+
+/// 図形ごとの時刻まで使う計画（雪崩の順の値は図形から。0 が先。何も付けなければ 1 − 斜めの位置。GDR-ANIM-008・056）
+pub(super) fn plan_shapes(groups: &[usize], shapes: &[Shape], w: usize, h: usize, avalanche: Option<&AvTime>, order: Option<&OrderCfg>) -> Plan {
+    let pv = pattern::av_values(shapes, w, h, order);
+    plan(groups, avalanche.map(|t| (&pv[..], t)))
+}
+
+/// コマの数
+pub fn frames(groups: &[usize], pause: f64, avalanche: Option<&AvTime>) -> usize {
+    let p = plan_times(groups, avalanche);
     ((p.end + pause * p.stops.len() as f64) * FPS).ceil() as usize
 }
 
@@ -157,16 +168,14 @@ pub(super) fn rev(p: &Plan) -> Rev {
 
 /// 逆向きの型のコマの数
 pub fn frames_rev(groups: &[usize], pause: f64, avalanche: Option<&AvTime>) -> usize {
-    let z = vec![1.0; groups.len()];
-    let p = plan(groups, avalanche.map(|t| (&z[..], t)));
+    let p = plan_times(groups, avalanche);
     let v = rev(&p);
     ((v.end + pause * v.stops.len() as f64 + R_HOLD) * FPS).ceil() as usize
 }
 
 /// 逆向きの型の区切りの時刻の表
 pub fn scenes_rev(groups: &[usize], pause: f64, avalanche: Option<&AvTime>) -> Vec<Scene> {
-    let z = vec![1.0; groups.len()];
-    let p = plan(groups, avalanche.map(|t| (&z[..], t)));
+    let p = plan_times(groups, avalanche);
     let v = rev(&p);
     let a = v.a;
     let r = |t: f64| real(a - t, &v.stops, pause);
@@ -276,8 +285,7 @@ pub fn cue_text(rows: &[(f64, &str, f64)], digits: usize) -> String {
 pub fn cues(shapes: &[Shape], w: usize, h: usize, pause: f64, avalanche: Option<&AvTime>, order: Option<&OrderCfg>, full_finale: bool, c: &CueCfg) -> Vec<Cue> {
     let grp = groups(shapes, w, h);
     let areas: Vec<f64> = shapes.iter().map(|s| area(&polygon(&s.e))).collect();
-    let pv = pattern::av_values(shapes, w, h, order);
-    let p = plan(&grp, avalanche.map(|t| (&pv[..], t)));
+    let p = plan_shapes(&grp, shapes, w, h, avalanche, order);
     let total = frames(&grp, pause, avalanche);
     // コマごとの描く時刻（増える一方）。出来事の時刻 x が初めて映るコマ: 描く時刻が x 以上（strict なら x より大きい）
     let tw: Vec<f64> = (0..total).map(|f| warp(f as f64 / FPS, &p.stops, pause)).collect();
@@ -326,8 +334,7 @@ pub fn cues(shapes: &[Shape], w: usize, h: usize, pause: f64, avalanche: Option<
 
 /// 区切りの時刻の表（実際の時刻）
 pub fn scenes(groups: &[usize], pause: f64, avalanche: Option<&AvTime>) -> Vec<Scene> {
-    let z = vec![1.0; groups.len()];
-    let p = plan(groups, avalanche.map(|t| (&z[..], t)));
+    let p = plan_times(groups, avalanche);
     let r = |t: f64| real(t, &p.stops, pause);
     // 止める所から始まる場面は、止める前の時刻から（止めている間はその場面）
     let rs = |t: f64| real(t, &p.stops, pause) - if p.stops.iter().any(|&(q, _)| q == t) { pause } else { 0.0 };

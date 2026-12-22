@@ -4,7 +4,7 @@
 
 use crate::fit::{Shape, Target};
 use crate::geom::{Ellipse, Geom, centroid};
-use crate::movie::{self, FrameCfg, Open, Screen, Sink};
+use crate::movie::{self, FPS, FrameCfg, Open, Screen, Sink};
 use crate::opts::{Set, Spec, Ty};
 use std::f64::consts::PI;
 
@@ -16,9 +16,6 @@ pub const DEFAULT_SHAPES: usize = 10000;
 
 /// 使う長さの上限（秒）
 pub const MAX_LEN: f64 = 600.0;
-
-/// 動画のコマ毎秒（`movie` の出口と同じ）
-const FPS: f64 = 30.0;
 
 /// 音の大きさを測る刻み（1 秒に 100 回 = 10 ミリ秒）と、立ち上がりを比べる直前の刻みの数（30 ミリ秒）
 const HOPS: usize = 100;
@@ -260,14 +257,9 @@ fn draw(t: &Target, start: &[f64], shapes: &[Shape], p: &Plan, c: &Cfg, at: f64,
         let k = p.band[i];
         let f = (1.0 + c.pop[k] * rest * rest) * pulse[k];
         let al = a + (1.0 - a) * c.pop_alpha * rest;
-        let col = s.color;
         // 落ち着いた図形は元の値のまま重ねる（終わりの絵が SVG と同じになる）
         let g = if f == 1.0 { s.e } else { grow(&s.e, f) };
-        t.cover(&g, |i, w| {
-            for q in 0..3 {
-                cur[i + q] += al * w * (col[q] - cur[i + q]);
-            }
-        });
+        t.apply_alpha(cur, &Shape { e: g, ..*s }, al);
     }
 }
 

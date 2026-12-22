@@ -64,8 +64,8 @@ pub fn film_effect_ok(name: &str) -> bool {
 
 /// 層の演出の値が種類に合うか（GDR-ANIM-058）: 演出のない層の effect-*・種類の使わない値は誤り
 fn check_film(f: &Film) -> Result<(), String> {
-    let given = !f.sway.is_empty() || !f.motion.is_empty() || f.color.is_some() || f.region.is_some() || f.amount.is_some() || f.wind.is_some() || f.at.is_some() || f.start.is_some() || f.fade.is_some();
     let Some(name) = f.effect.as_deref() else {
+        let given = Film { paint: None, ..f.clone() } != Film::default();
         return if given { Err("effect-* は effect= と一緒に書きます".into()) } else { Ok(()) };
     };
     let inf = crate::effect::info(name).expect("film_effect_ok で確かめた");

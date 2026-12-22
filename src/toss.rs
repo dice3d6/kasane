@@ -5,7 +5,7 @@ use crate::audio::rise;
 use crate::effect::video::{Clip, Timing};
 use crate::fit::{Shape, Target};
 use crate::geom::{Ellipse, Geom};
-use crate::movie::{self, FrameCfg, Open, Screen, Sink};
+use crate::movie::{self, FPS, FrameCfg, Open, Screen, Sink};
 use crate::opts::{Set, Spec, Ty};
 use crate::rng::hash01;
 use crate::share::{self, Piece, Side, Tones};
@@ -25,9 +25,6 @@ pub const DEFAULT_ALPHA: f64 = 0.94;
 
 /// 絵の数の上限（入力を含む）
 pub const MAX_PICS: usize = 12;
-
-/// 動画のコマ毎秒（`movie` の出口と同じ）
-const FPS: f64 = 30.0;
 
 /// 画面の既定の上限（長い辺と、画素の数。4K。GDR-ANIM-063）
 const MAX_LONG: f64 = 3840.0;
@@ -184,18 +181,17 @@ pub struct Cfg {
 
 impl Cfg {
     pub fn from(s: &Set) -> Result<Cfg, String> {
-        let list = |k: &str| s.str(k).split(',').map(|x| x.trim().to_string()).collect::<Vec<_>>();
         if s.str("to").trim().is_empty() {
             return Err("--toss は --toss-to 絵,絵…（次の絵）と一緒に使います".into());
         }
-        let to = list("to");
+        let to = s.words("to");
         if to.iter().any(|x| x.is_empty()) {
             return Err(format!("--toss-to に空の名前があります（絵をカンマで並べます。名前にカンマのある絵は使えません）: {}", s.str("to")));
         }
         if to.len() >= MAX_PICS {
             return Err(format!("--toss-to は {} 枚までです: {} 枚", MAX_PICS - 1, to.len()));
         }
-        let dirs = list("dir");
+        let dirs = s.words("dir");
         let mut steps = Vec::new();
         if dirs == ["auto"] {
             steps.push((0, 1));
@@ -332,6 +328,9 @@ impl Cfg {
         (0..LOOKS).map(|j| m.start + span * j as f64 / LOOKS as f64).collect()
     }
 }
+
+/// 1 コマを分けて描く帯の高さ（画素）
+const STRIP: usize = 64;
 
 /// 1 コマの時刻
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -700,74 +699,99 @@ impl Scene {
         (o, cut)
     }
 
-    /// 1 コマを描く
-    fn draw(&self, t: &Target, v: &View, cur: &mut [f64], at: impl Fn(usize) -> Shape) {
-        for p in cur.as_chunks_mut::<3>().0 {
-            p.copy_from_slice(&self.cfg.back);
-        }
-        for i in 0..self.v.len() {
-            let s = at(i);
-            let (Geom::Rect(e) | Geom::Ellipse(e)) = s.e else { unreachable!("破片は長方形か楕円") };
-            let e = Ellipse { x: e.x * v.k + v.ox, y: e.y * v.k + v.oy, rx: e.rx * v.k, ry: e.ry * v.k, a: e.a };
-            t.cover(&share::geom(self.c.rect, e), |i, w| {
-                for q in 0..3 {
-                    cur[i + q] += self.c.alpha * w * (s.color[q] - cur[i + q]);
-                }
-            });
-        }
+    /// 破片を、画面の場所に置いて重ねる順に並べる
+    fn layer(&self, v: &View, at: impl Fn(usize) -> Shape) -> Vec<Shape> {
+        (0..self.v.len())
+            .map(|i| {
+                let s = at(i);
+                let (Geom::Rect(e) | Geom::Ellipse(e)) = s.e else { unreachable!("破片は長方形か楕円") };
+                let e = Ellipse { x: e.x * v.k + v.ox, y: e.y * v.k + v.oy, rx: e.rx * v.k, ry: e.ry * v.k, a: e.a };
+                Shape { e: share::geom(self.c.rect, e), ..s }
+            })
+            .collect()
     }
 
     /// 絵 k ができているコマ（f は出力のコマ）
-    fn still(&self, t: &Target, v: &View, k: usize, f: usize) -> Vec<f64> {
-        let mut cur = vec![0.0; v.w * v.h * 3];
-        self.draw(t, v, &mut cur, |i| {
+    fn still(&self, v: &View, k: usize, f: usize) -> Vec<Vec<Shape>> {
+        vec![self.layer(v, |i| {
             let s = self.v[i].shape(k, &self.c);
             Shape { e: s.e.moved(self.at[k].0, self.at[k].1, 0.0), color: self.tone(i, k, f), ..s }
-        });
-        cur
+        })]
     }
 
     /// 飛んでいるコマ。速い所は分けて描いて平均する
-    fn flying(&self, t: &Target, v: &View, cur: &mut [f64], sum: &mut [f64], (g, at, d): (usize, f64, f64), f: usize) {
+    fn flying(&self, v: &View, (g, at, d): (usize, f64, f64), f: usize) -> Vec<Vec<Shape>> {
         let n = ((self.cfg.blur as f64 * d * FPS).round() as usize).max(1);
-        if n == 1 {
-            return self.draw(t, v, cur, |i| self.shape(i, g, at, f));
+        (0..n).map(|k| self.layer(v, |i| self.shape(i, g, at + d * SHUTTER * k as f64 / n as f64, f))).collect()
+    }
+
+    /// 1 コマを描く: layers（破片の並び）をそれぞれ重ねて平均する。画面を横の帯に分けて描き、作業用の領域を帯の大きさで済ませる（GDR-PERF-003）。
+    /// put は帯の色を上から順に受け取る
+    fn draw(&self, v: &View, layers: &[Vec<Shape>], mut put: impl FnMut(&[f64])) {
+        // 帯ごとの、掛かる破片の番号（重ねる順のまま）
+        let bins: Vec<Vec<Vec<u32>>> = layers
+            .iter()
+            .map(|l| {
+                let mut o = vec![Vec::new(); v.h.div_ceil(STRIP)];
+                for (i, s) in l.iter().enumerate() {
+                    let b = s.e.bbox();
+                    let (y0, y1) = (b[1].floor().max(0.0) as usize, b[3].ceil().clamp(0.0, v.h as f64) as usize);
+                    if y0 < y1 {
+                        o[y0 / STRIP..=(y1 - 1) / STRIP].iter_mut().for_each(|q| q.push(i as u32));
+                    }
+                }
+                o
+            })
+            .collect();
+        let mut t = Target::canvas(v.w, STRIP.min(v.h), self.c.alpha);
+        let mut cur = vec![0.0; t.w * t.h * 3];
+        let mut sum = vec![0.0; if layers.len() > 1 { cur.len() } else { 0 }];
+        for (b, top) in (0..v.h).step_by(STRIP).enumerate() {
+            t.h = STRIP.min(v.h - top);
+            let len = t.w * t.h * 3;
+            sum.fill(0.0);
+            for (l, bins) in layers.iter().zip(&bins) {
+                cur.as_chunks_mut::<3>().0.iter_mut().for_each(|p| *p = self.cfg.back);
+                bins[b].iter().for_each(|&i| t.apply_strip(&mut cur, top, &l[i as usize], self.c.alpha));
+                sum.iter_mut().zip(&cur).for_each(|(s, c)| *s += c);
+            }
+            if layers.len() > 1 {
+                cur.iter_mut().zip(&sum).for_each(|(c, s)| *c = *s / layers.len() as f64);
+            }
+            put(&cur[..len]);
         }
-        sum.fill(0.0);
-        for k in 0..n {
-            self.draw(t, v, cur, |i| self.shape(i, g, at + d * SHUTTER * k as f64 / n as f64, f));
-            sum.iter_mut().zip(&*cur).for_each(|(s, c)| *s += c);
-        }
-        cur.iter_mut().zip(sum).for_each(|(c, s)| *c = *s / n as f64);
+    }
+
+    /// 1 コマを 8 bit の RGB にする
+    fn render(&self, v: &View, layers: &[Vec<Shape>], out: &mut Vec<u8>) {
+        out.clear();
+        self.draw(v, layers, |p| out.extend(p.iter().map(|c| c.round().clamp(0.0, 255.0) as u8)));
     }
 }
 
 /// 動画を書く
 pub fn write<S: Sink>(sc: &Scene, v: &View, times: &[At], shown: &[f64], fc: &FrameCfg, open: impl Open<S>) -> Result<S::Out, String> {
-    let t = share::canvas(v.w, v.h, sc.c.alpha);
-    let bytes = |cur: &[f64]| movie::frame(cur, v.w, v.h).0;
+    // 1 コマの領域: 8 bit の画面と元の絵 2 枚・帯・動きのぶれの枚数ぶんの破片
+    let per = (v.w * v.h * 9 + v.w * STRIP * 49 + sc.v.len() * sc.cfg.blur.max(1) * (size_of::<Shape>() + 8)) as u64;
     // 絵の止まっているコマは 1 回描いて写す（動画の絵はコマごとに描く）
     let ks: Vec<usize> = (0..sc.at.len()).collect();
-    let still = |k: usize| if sc.reels[k].is_some() { Vec::new() } else { bytes(&sc.still(&t, v, k, 0)) };
-    let mut stills: Vec<Vec<u8>> = Vec::new();
-    for part in ks.chunks(movie::frame_workers(fc, (v.w * v.h * 27) as u64, ks.len()).0) {
-        stills.extend(std::thread::scope(|s| {
-            let still = &still;
-            let hs: Vec<_> = part.iter().map(|&k| s.spawn(move || still(k))).collect();
-            hs.into_iter().map(|h| h.join().unwrap()).collect::<Vec<_>>()
-        }));
-    }
+    let stills = share::over(&ks, movie::frame_workers(fc, per, ks.len()).0, |&k| {
+        let mut out = Vec::new();
+        if sc.reels[k].is_none() {
+            sc.render(v, &sc.still(v, k, 0), &mut out);
+        }
+        out
+    });
     let mut mov = open(v.w, v.h, times.len()).map_err(|e| e.to_string())?;
-    let per = (v.w * v.h * 54) as u64;
-    let buf = || vec![0.0; v.w * v.h * 3];
-    let mut works: Vec<(Vec<f64>, Vec<f64>, Vec<u8>)> = (0..movie::frame_workers(fc, per, times.len()).0).map(|_| (buf(), buf(), Vec::new())).collect();
+    // 働き手ごとの、コマと、溶けるコマで混ぜる元の絵
+    let mut works: Vec<(Vec<u8>, Vec<u8>)> = vec![Default::default(); movie::frame_workers(fc, per, times.len()).0];
     // 並べて描く組の大きさ（push_frames は働き手の数ずつ、頭から順に組にする）
     let team = works.len();
     movie::push_frames(
         &mut mov,
         times.len(),
         &mut works,
-        |(cur, sum, out), f| {
+        |(out, r), f| {
             let real = |k: usize, out: &mut Vec<u8>| {
                 let g = f - f % team;
                 let need = |j: usize| times[j] == times[f] && shown[j] > 0.0;
@@ -775,21 +799,17 @@ pub fn write<S: Sink>(sc: &Scene, v: &View, times: &[At], shown: &[f64], fc: &Fr
             };
             match times[f] {
                 At::Still(k) if shown[f] == 1.0 => real(k, out)?,
-                At::Still(k) if sc.reels[k].is_some() => *out = bytes(&sc.still(&t, v, k, f)),
+                At::Still(k) if sc.reels[k].is_some() => sc.render(v, &sc.still(v, k, f), out),
                 At::Still(k) => out.clone_from(&stills[k]),
-                At::Fly(g, at, d) => {
-                    sc.flying(&t, v, cur, sum, (g, at, d), f);
-                    *out = bytes(cur);
-                }
+                At::Fly(g, at, d) => sc.render(v, &sc.flying(v, (g, at, d), f), out),
             }
             if let (At::Still(k), true) = (times[f], shown[f] > 0.0 && shown[f] < 1.0) {
-                let mut r = Vec::new();
-                real(k, &mut r)?;
-                out.iter_mut().zip(&r).for_each(|(a, &b)| *a = (*a as f64 + (b as f64 - *a as f64) * shown[f]).round() as u8);
+                real(k, r)?;
+                out.iter_mut().zip(&*r).for_each(|(a, &b)| *a = (*a as f64 + (b as f64 - *a as f64) * shown[f]).round() as u8);
             }
             Ok(())
         },
-        |w| &w.2,
+        |w| &w.0,
     )?;
     mov.finish().map_err(|e| e.to_string())
 }
@@ -818,6 +838,35 @@ mod tests {
 
     fn three() -> [Pic; 3] {
         [pic(60, 50, 0), pic(40, 56, 1), pic(50, 50, 2)]
+    }
+
+    /// 画面全体の色
+    fn whole(sc: &Scene, v: &View, layers: &[Vec<Shape>]) -> Vec<f64> {
+        let mut o = Vec::new();
+        sc.draw(v, layers, |p| o.extend_from_slice(p));
+        o
+    }
+
+    /// 帯に分けて描いた絵は、画面全体に一度に重ねた絵とビット単位で同じ（帯の境目をまたぐ破片も）
+    #[test]
+    fn strips_draw_the_same_picture() {
+        for rect in [true, false] {
+            let mut sc = scene("--toss-dir down,right", 300, &three());
+            sc.c.rect = rect;
+            let v = sc.view(None);
+            assert!(v.h > STRIP * 2 && !v.h.is_multiple_of(STRIP), "{v:?}");
+            let layers = sc.flying(&v, (0, sc.flight().0 * 0.6, 1.0 / FPS), 0);
+            assert!(layers.len() > 1);
+            let t = Target::canvas(v.w, v.h, sc.c.alpha);
+            let mut sum = vec![0.0; v.w * v.h * 3];
+            for l in &layers {
+                let mut cur: Vec<f64> = (0..sum.len()).map(|i| sc.cfg.back[i % 3]).collect();
+                l.iter().for_each(|s| t.apply(&mut cur, s));
+                sum.iter_mut().zip(&cur).for_each(|(s, c)| *s += c);
+            }
+            sum.iter_mut().for_each(|s| *s /= layers.len() as f64);
+            assert_eq!(whole(&sc, &v, &layers), sum);
+        }
     }
 
     const DIRS: [&str; 5] = ["down", "up", "right", "left", "hop"];
@@ -890,9 +939,8 @@ mod tests {
                 let sc = scene(&format!("--toss-dir {d} --toss-side {side} --toss-gap 0"), 200, &[pic(48, 48, 0), pic(48, 48, 1), pic(48, 48, 2)]);
                 // 画素ごとに比べるので、等倍の画面で
                 let v = View { k: 1.0, w: sc.w as usize, h: sc.h as usize, ox: 0.0, oy: 0.0 };
-                let t = share::canvas(v.w, v.h, sc.c.alpha);
                 for k in 0..3 {
-                    let cur = sc.still(&t, &v, k, 0);
+                    let cur = whole(&sc, &v, &sc.still(&v, k, 0));
                     let flat = share::paint(&sc.v, k, 48, 48, &sc.c);
                     let (ox, oy) = ((sc.at[k].0 + v.ox).round() as usize, (sc.at[k].1 + v.oy).round() as usize);
                     let mut far: f64 = 0.0;
@@ -905,8 +953,7 @@ mod tests {
                     if k > 0 {
                         // 飛行の終わりの図形は、着地した絵の図形と同じ（向きは半回転の違いを許す）
                         let len = sc.flight().0;
-                        let mut end = vec![0.0; v.w * v.h * 3];
-                        sc.draw(&t, &v, &mut end, |i| sc.shape(i, k - 1, len, 0));
+                        let end = whole(&sc, &v, &[sc.layer(&v, |i| sc.shape(i, k - 1, len, 0))]);
                         let far = end.iter().zip(&cur).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
                         assert!(far < 0.01, "{side} {d} {k}: {far}");
                     }
@@ -973,15 +1020,12 @@ mod tests {
             let (ts, cut) = sc.times(&v);
             assert!(!cut, "{d}");
             let At::Fly(0, t0, dt) = ts[0] else { panic!() };
-            let c = share::canvas(v.w, v.h, 0.94);
-            let (mut cur, mut sum) = (vec![0.0; v.w * v.h * 3], vec![0.0; v.w * v.h * 3]);
-            sc.draw(&c, &v, &mut cur, |i| sc.shape(i, 0, t0, 0));
+            let cur = whole(&sc, &v, &[sc.layer(&v, |i| sc.shape(i, 0, t0, 0))]);
             assert!(cur.as_chunks::<3>().0.iter().all(|p| *p == sc.cfg.back), "{d}");
             // 1 枚目ちょうどのコマが 1 つあり、そこはぶれない
             let at0: Vec<_> = ts.iter().filter_map(|a| if let At::Fly(0, t, d) = a { (*t == 0.0).then_some(*d) } else { None }).collect();
             assert_eq!(at0.len(), 1);
-            sc.flying(&c, &v, &mut cur, &mut sum, (0, 0.0, at0[0]), 0);
-            assert_eq!(cur, sc.still(&c, &v, 0, 0));
+            assert_eq!(whole(&sc, &v, &sc.flying(&v, (0, 0.0, at0[0]), 0)), whole(&sc, &v, &sc.still(&v, 0, 0)));
             // 時刻は切れ目なく進む
             let mut t = t0;
             assert!(dt > 0.0);

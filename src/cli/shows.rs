@@ -2,20 +2,30 @@
 
 use super::*;
 
+/// 出口の一覧（名前・書き先・図形の数の既定・出口のオプションの表）
+fn table(o: &Opt) -> [(&'static str, Option<&str>, usize, &opts::Set); 4] {
+    [
+        ("--orbit", o.orbit.as_deref(), orbit::DEFAULT_SHAPES, &o.orbit_set),
+        ("--toss", o.toss.as_deref(), toss::DEFAULT_SHAPES, &o.toss_set),
+        ("--song", o.song.as_deref(), song::DEFAULT_SHAPES, &o.song_set),
+        ("--breathe", o.breathe.as_deref(), breathe::DEFAULT_SHAPES, &o.breathe_set),
+    ]
+}
+
 /// 指定した出口（名前・書き先・図形の数の既定）。検査を通った後は 1 つだけ
 pub(super) fn show(o: &Opt) -> Option<(&'static str, &str, usize)> {
     shows(o).into_iter().next()
 }
 
 fn shows(o: &Opt) -> Vec<(&'static str, &str, usize)> {
-    [("--orbit", &o.orbit, orbit::DEFAULT_SHAPES), ("--toss", &o.toss, toss::DEFAULT_SHAPES), ("--song", &o.song, song::DEFAULT_SHAPES), ("--breathe", &o.breathe, breathe::DEFAULT_SHAPES)].into_iter().filter_map(|(k, p, n)| p.as_deref().map(|p| (k, p, n))).collect()
+    table(o).into_iter().filter_map(|(k, p, n, _)| p.map(|p| (k, p, n))).collect()
 }
 
 /// 検査: 親のオプション・一緒に使えないもの・図形の数の既定
 pub(super) fn check_shows(o: &mut Opt) -> Result<(), String> {
-    for (set, on, k) in [(&o.orbit_set, o.orbit.is_some(), "--orbit"), (&o.toss_set, o.toss.is_some(), "--toss"), (&o.song_set, o.song.is_some(), "--song"), (&o.breathe_set, o.breathe.is_some(), "--breathe")] {
+    for (k, path, _, set) in table(o) {
         if let Some(g) = set.given()
-            && !on
+            && path.is_none()
         {
             return Err(format!("{g} は {k} と一緒に使います"));
         }
@@ -151,18 +161,8 @@ pub(super) fn orbit_back(cm: &Common, work: &Work, ly: &Layer, started: std::tim
     let (o, s) = (cm.o, &cm.o.orbit_set);
     let cfg = orbit::Cfg::from(s)?;
     let to = s.str("to").trim();
-    let mut wb = Work { px: raster::fit_to(&bmp::load(to)?, work.w, work.h), ow: work.ow, oh: work.oh, w: work.w, h: work.h, k: work.k, opaque: None, orig: None, hi: None };
-    if let Some(st) = o.style {
-        prep::apply(&mut wb.px, wb.w, wb.h, st.prep);
-    }
-    let mut lb = ly.clone();
-    let ts = s.str("to-shape").trim();
-    if !ts.is_empty() {
-        lb.kinds = Kinds::parse(ts)?;
-    }
-    if s.is_given("to-n") {
-        lb.n = s.num("to-n") as usize;
-    }
+    let wb = work.second(raster::fit_to(&bmp::load(to)?, work.w, work.h), o.style, false);
+    let lb = ly.to(s)?;
     let d = draw_with(cm, &wb, &lb, started, &Extra { base: Some(cfg.back), keep: true, ..Extra::default() })?;
     say!("真裏の絵 {to}: 図形 {}（重なりで捨てた {}）。評価の中の PSNR {:.2}（{:.1} 秒）", d.count, d.discarded, psnr(d.rmse), started.elapsed().as_secs_f64());
     let under = orbit::under(&d.placed, work.w, work.h, o.alpha, o.seed, cfg);
@@ -263,12 +263,7 @@ pub(super) fn run_toss(cm: &Common, work: &Work, mp4: &str, ly: &Layer) -> Resul
         say!("破片の数は --toss の既定の {} です（-n で変えられます）", toss::DEFAULT_SHAPES);
     }
     let c = share::Cfg { n: ly.n, size: cfg.size, alpha: o.alpha, rect: o.kinds.only() == Some(Kind::Rect), side: cfg.side, mix: cfg.mix, back: cfg.back, seed: o.seed, threads: o.threads };
-    let mut v = share::make(&pics, &c);
-    // 動画の絵の色は、動画のコマと同じ解き方にそろえる
-    for (k, p) in pics.iter().enumerate().filter(|(_, p)| !p.looks.is_empty()) {
-        let col = share::Tones::new(&v, k, p.w, p.h, &c).solve(&p.looks[0]);
-        v.iter_mut().zip(col).for_each(|(q, x)| q.colors[k] = x.map(f64::from));
-    }
+    let v = share::make(&pics, &c);
     let errs = share::errors(&v, &pics, &c);
     say!("破片 {} で絵 {} 枚。評価の中の PSNR {}（{:.1} 秒）", v.len(), pics.len(), errs.iter().map(|e| format!("{:.2}", psnr(*e))).collect::<Vec<_>>().join(" / "), started.elapsed().as_secs_f64());
     let mut d = Drawn { name: String::new(), depth: 0.0, avg: cfg.back, ground: None, clip: String::new(), shapes: String::new(), count: v.len(), by_kind: [0; 4], discarded: 0, rmse: errs[0], movie: None, quiz: None, palette: String::new(), canvas: None, placed: Vec::new(), start: Vec::new(), film: None };
@@ -365,7 +360,7 @@ pub(super) fn write_song(cm: &Common, work: &Work, d: &Drawn, src: &SongSrc, mp4
     say!("曲の動画を書きます（図形 {}{}・{}{}・{}{}、{} コマ）", song::BANDS[0], n[0], song::BANDS[1], n[1], song::BANDS[2], n[2], p.frames);
     let (cur, mask) = d.canvas.as_ref().expect("描き終えた絵を残している");
     debug_assert_eq!(cur.len(), d.start.len());
-    let t = Target { w: work.w, h: work.h, px: Vec::new(), mask: mask.clone(), params: Params { alpha: o.alpha, ..Params::default() }, palette: Vec::new(), digit: None };
+    let t = Target { mask: mask.clone(), ..Target::canvas(work.w, work.h, o.alpha) };
     let audio: movie::AudioFn = Box::new(|total| {
         let (fmt, br, lim) = audio::common(&opts::Set::new(audio::AUDIO_PREFIX, audio::AUDIO_SPECS));
         // フェードアウトは使う所の終わりで 0。その後の、完成した絵を見せる間は無音

@@ -7,15 +7,21 @@ impl Target {
     /// f(y, 縁の左の始まり, 内側の始まり, 内側の終わり, 縁の右の終わり, 線ごとの区間)。
     /// 内側 [xi0, xi1) はすべての線が覆う（割合 1）。縁 [xa, xi0) と [xi1, xb) の割合は weight で求める
     #[inline]
-    pub fn cover_rows<F: FnMut(usize, usize, usize, usize, usize, &[(f64, f64)])>(&self, g: &Geom, mut f: F) {
+    pub fn cover_rows<F: FnMut(usize, usize, usize, usize, usize, &[(f64, f64)])>(&self, g: &Geom, f: F) {
         if let Geom::Glyph { e, d } = g {
             self.cover_rows_digit(e, *d, f);
             return;
         }
+        self.cover_rows_from(g, 0, f);
+    }
+
+    /// 的を、画面の行 top から始まる帯として、図形（字の図形を除く）の覆う割合を返す。f の y は帯の中の行。割合は画面全体の的と同じ
+    #[inline]
+    fn cover_rows_from<F: FnMut(usize, usize, usize, usize, usize, &[(f64, f64)])>(&self, g: &Geom, top: usize, mut f: F) {
         let prep = Prep::new(g);
         let b = g.bbox();
-        let y0 = (b[1].floor() as i64).max(0);
-        let y1 = (b[3].ceil() as i64).min(self.h as i64);
+        let y0 = (b[1].floor() as i64).max(top as i64);
+        let y1 = (b[3].ceil() as i64).min((top + self.h) as i64);
         let w = self.w as i64;
         let mut iv = [(0.0f64, 0.0f64); SUB];
         for y in y0..y1 {
@@ -48,7 +54,7 @@ impl Target {
                 xi0 = xb;
                 xi1 = xb;
             }
-            f(y as usize, xa as usize, xi0 as usize, xi1 as usize, xb as usize, &iv[..n]);
+            f(y as usize - top, xa as usize, xi0 as usize, xi1 as usize, xb as usize, &iv[..n]);
         }
     }
 
@@ -98,8 +104,27 @@ impl Target {
     }
 
     /// 図形が覆う画素と割合（w > 0・描いてよい画素だけ）。f(添字（RGB の先頭）, w)
-    pub fn cover<F: FnMut(usize, f64)>(&self, g: &Geom, mut f: F) {
-        self.cover_rows(g, |y, xa, xi0, xi1, xb, iv| {
+    pub fn cover<F: FnMut(usize, f64)>(&self, g: &Geom, f: F) {
+        self.cover_rows(g, self.pixels(f));
+    }
+
+    /// 的を、画面の行 top から始まる帯として、図形（字の図形を除く）を不透明度 al で重ねる
+    pub fn apply_strip(&self, cur: &mut [f64], top: usize, s: &Shape, al: f64) {
+        self.cover_rows_from(
+            &s.e,
+            top,
+            self.pixels(|i, w| {
+                for q in 0..3 {
+                    cur[i + q] += al * w * (s.color[q] - cur[i + q]);
+                }
+            }),
+        );
+    }
+
+    /// 行ごとの区間を、描いてよい画素ごとの割合（w > 0）にほどく
+    #[inline]
+    fn pixels<F: FnMut(usize, f64)>(&self, mut f: F) -> impl FnMut(usize, usize, usize, usize, usize, &[(f64, f64)]) {
+        move |y, xa, xi0, xi1, xb, iv| {
             let row = y * self.w;
             for x in xa..xb {
                 let wt = if x >= xi0 && x < xi1 { 1.0 } else { weight(iv, x) };
@@ -107,6 +132,6 @@ impl Target {
                     f((row + x) * 3, wt);
                 }
             }
-        });
+        }
     }
 }

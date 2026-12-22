@@ -85,8 +85,7 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
     let start0 = if o.video_out.is_some() { o.grain_set.num("start") } else if o.toss.is_some() { o.toss_set.nums("video-start")[0] } else { o.video_set.nums("start")[0] };
     let mut src = if effect::video::is_video(&o.input) { video_poster(&o.input, start0)? } else { bmp::load(&o.input)? };
     if src.opaque.is_some() {
-        if o.morph.is_some() || o.orbit.is_some() || o.toss.is_some() {
-            let k = if o.morph.is_some() { "--morph" } else if o.orbit.is_some() { "--orbit" } else { "--toss" };
+        if let Some((k, _)) = [("--morph", &o.morph), ("--orbit", &o.orbit), ("--toss", &o.toss)].into_iter().find(|x| x.1.is_some()) {
             say!("入力に透明な所がありますが、{k} では透明を見ずに描きます");
             src.opaque = None;
         } else if src.opaque.as_ref().is_some_and(|op| !op.contains(&true)) {
@@ -243,38 +242,21 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
         }
         if let (Some(mp4), Some(to)) = (&o.morph, &o.to) {
             // モーフィング: B を A と同じ大きさ・設定で描き、図形どうしを補間する（GDR-ANIM-002）
-            let mut wb = Work { px: raster::fit_to(&bmp::load(to)?, work.w, work.h), ow: work.ow, oh: work.oh, w: work.w, h: work.h, k: work.k, opaque: None, orig: None, hi: None };
-            if let Some(st) = o.style {
-                prep::apply(&mut wb.px, wb.w, wb.h, st.prep);
-            }
+            let wb = work.second(raster::fit_to(&bmp::load(to)?, work.w, work.h), o.style, false);
             let db = draw(&cm, &wb, ly, started)?;
             say!("変わった先 {to}: 図形 {}（重なりで捨てた {}）", db.count, db.discarded);
             let scr = movie::Screen::new(work.w, work.h, o.aspect);
-            let t = Target { w: work.w, h: work.h, px: Vec::new(), mask: vec![true; work.w * work.h], params: Params { alpha: o.alpha, ..Params::default() }, palette: Vec::new(), digit: None };
+            let t = Target::canvas(work.w, work.h, o.alpha);
             morph::write(&t, &d.placed, &db.placed, (d.avg, db.avg), &scr, o.threads, movie::open(mp4)).map_err(|e| format!("モーフィング: {e}"))?;
             say!("→ {mp4}（モーフィングの動画）");
         }
         if let (Some(mp4), Some(raw)) = (&o.effect, &hole_b) {
             // 2 枚目を同じ大きさ・設定で描く（種類と数は --effect-hole-to-shape・to-n で替えられる）
-            let mut wb = Work { px: raw.clone(), ow: work.ow, oh: work.oh, w: work.w, h: work.h, k: work.k, opaque: None, orig: None, hi: None };
-            if let Some(st) = o.style
-                && !st.prep.is_empty()
-            {
-                wb.orig = Some(wb.px.clone());
-                prep::apply(&mut wb.px, wb.w, wb.h, st.prep);
-            }
-            let mut lb = (*ly).clone();
-            let ts = o.hole_set.str("to-shape").trim();
-            if !ts.is_empty() {
-                lb.kinds = Kinds::parse(ts)?;
-            }
-            let tn = o.hole_set.num("to-n");
-            if !tn.is_nan() {
-                lb.n = tn as usize;
-            }
+            let wb = work.second(raw.clone(), o.style, true);
+            let lb = ly.to(&o.hole_set)?;
             let db = draw(&cm, &wb, &lb, started)?;
             say!("組み上がる絵 {hole_to}: 図形 {}（重なりで捨てた {}）", db.count, db.discarded);
-            let t = Target { w: work.w, h: work.h, px: Vec::new(), mask: vec![true; work.w * work.h], params: Params { alpha: o.alpha, ..Params::default() }, palette: Vec::new(), digit: None };
+            let t = Target::canvas(work.w, work.h, o.alpha);
             let pb = wb.orig.clone().unwrap_or_else(|| wb.px.clone());
             write_effect(o, mp4, &work, &d.placed, &t, d.avg, Some((&db.placed, &pb, db.avg)))?;
         }
@@ -283,7 +265,7 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
             let cfg = movie_single(o);
             if cfg.alpha {
                 let scr = movie::Screen::new(work.w, work.h, o.aspect);
-                say!("→ {mp4}（制作の過程の動画。透明・ProRes 4444。{}。絵は左上 ({}, {}) に {}×{}・{}×{}）", base_name(cfg.base), scr.ox, scr.oy, scr.w, scr.h, scr.fw, scr.fh);
+                say!("→ {mp4}（制作の過程の動画。透明・ProRes 4444。地は {}。絵は左上 ({}, {}) に {}×{}・{}×{}）", base_name(cfg.base), scr.ox, scr.oy, scr.w, scr.h, scr.fw, scr.fh);
                 if work.opaque.is_none() && o.region.is_none() && o.aspect.is_none() {
                     say!("  入力に透明な所も範囲もないので、描く所は全部が不透明です");
                 }
@@ -607,11 +589,7 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
             say!("止めた後に、残りの文の字 {} 字を置きました", st.text_after_stop);
         }
     }
-    if o.morph.is_some() {
-        d.placed = placed.clone();
-    }
     if x.keep {
-        d.placed = placed.clone();
         d.start = base.clone();
     }
     if o.camera.is_some() || o.anim.is_some() || x.keep {
@@ -625,11 +603,7 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
     } else if let (Some(mut r), Some(path)) = (rec, &o.movie) {
         r.rounds = st.rounds.clone();
         let cfg = movie_single(o);
-        let res = if cfg.alpha {
-            replay::write_single(&t, &base, &r, ly.n, &cfg, &screen, movie::open_alpha(path))
-        } else {
-            replay::write_single(&t, &base, &r, ly.n, &cfg, &screen, movie::open(path))
-        };
+        let res = replay::write_single(&t, &base, &r, ly.n, &cfg, &screen, movie::open_as(path, cfg.alpha, None));
         d.movie = Some(res.map_err(|e| format!("動画: {e}")));
     }
     if let (Some(texts), Some(mp4)) = (&quiz_texts, &o.quiz) {
@@ -769,8 +743,8 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
     {
         write_effect(o, mp4, work, &placed, &t, avg, None)?;
     }
-    if o.effect.is_some() && !o.hole_set.str("to").trim().is_empty() {
-        d.placed = placed.clone();
+    if x.keep || o.morph.is_some() || o.effect.is_some() && !o.hole_set.str("to").trim().is_empty() {
+        d.placed = placed;
     }
     Ok(d)
 }
@@ -780,32 +754,35 @@ pub(super) fn text_min(ds: &opts::Set) -> f64 {
     (ds.num(if ds.is_given("order-text-min") { "order-text-min" } else { "min" }) * 10.0).ceil() / 10.0
 }
 
+/// `--movie-*` の値。付けていなければ出口ごとの既定 d
+fn movie_num(ms: &opts::Set, k: &str, d: f64) -> f64 {
+    if ms.is_given(k) { ms.num(k) } else { d }
+}
+
 /// 1 枚の制作の過程の動画の書き方（`--movie-*`。GDR-IO-028）
 fn movie_single(o: &Opt) -> replay::Single {
     let ms = &o.movie_set;
-    let or = |k: &str, d: f64| if ms.is_given(k) { ms.num(k) } else { d };
     let base = if ms.str("base") == "fade" { replay::Base::Fade } else { replay::Base::Flat };
     let paper = opts::color(ms.str("paper"));
-    replay::Single { pace: replay::Pace::new(or("paint", 10.0), or("hold", 1.0), ms.num("pow")), base, paper, alpha: o.movie.as_deref().is_some_and(check::movie_alpha) }
+    replay::Single { pace: replay::Pace::new(movie_num(ms, "paint", 10.0), movie_num(ms, "hold", 1.0), ms.num("pow")), base, paper, alpha: o.movie.as_deref().is_some_and(check::movie_alpha) }
 }
 
 /// 地の出し方の名前（知らせに出す）
 fn base_name(b: replay::Base) -> &'static str {
     match b {
-        replay::Base::Flat => "地は flat",
-        replay::Base::Fade => "地は fade",
+        replay::Base::Flat => "flat",
+        replay::Base::Fade => "fade",
     }
 }
 
 /// 層を奥から順に描く 1 本の動画を書く（GDR-ANIM-058）
 fn write_film(o: &Opt, work: &Work, drawn: &[(Layer, Drawn)], path: &str) -> Result<(), String> {
     let ms = &o.movie_set;
-    let secs = |k: &str, d: f64| if ms.is_given(k) { ms.num(k) } else { d };
-    let frames_of = |sec: f64| (sec * replay::FPS).round() as usize;
+    let frames_of = |sec: f64| (sec * movie::FPS).round() as usize;
     let base = if ms.str("base") == "flat" { replay::Base::Flat } else { replay::Base::Fade };
     let alpha = check::movie_alpha(path);
-    let cfg = film::Cfg { base, pow: ms.num("pow"), gap: frames_of(ms.num("gap")), hold: frames_of(secs("hold", 5.0)), paper: opts::color(ms.str("paper")).unwrap_or([255.0; 3]), alpha };
-    let frames: Vec<usize> = drawn.iter().map(|(ly, _)| frames_of(ly.film.paint.unwrap_or(secs("paint", 6.0))).max(1)).collect();
+    let cfg = film::Cfg { base, pow: ms.num("pow"), gap: frames_of(ms.num("gap")), hold: frames_of(movie_num(ms, "hold", 5.0)), paper: opts::color(ms.str("paper")).unwrap_or([255.0; 3]), alpha };
+    let frames: Vec<usize> = drawn.iter().map(|(ly, _)| frames_of(ly.film.paint.unwrap_or(movie_num(ms, "paint", 6.0))).max(1)).collect();
     let (starts, total) = film::plan(&frames, cfg.gap, cfg.hold);
     let last = film::done_at(&starts, &frames, frames.len() - 1);
     let mut layers = Vec::new();
@@ -816,7 +793,7 @@ fn write_film(o: &Opt, work: &Work, drawn: &[(Layer, Drawn)], path: &str) -> Res
             Some(name) => {
                 let at = if ly.film.start.as_deref().unwrap_or(ms.str("effect-start")) == "end" { last } else { film::done_at(&starts, &frames, i) };
                 let fade = frames_of(ly.film.fade.unwrap_or(ms.num("effect-fade")));
-                let len = ((total - at) as f64 / replay::FPS).max(1.0 / replay::FPS);
+                let len = ((total - at) as f64 / movie::FPS).max(1.0 / movie::FPS);
                 layer_act(o, work, ly, d, t, start, rec, name, len, i).map_err(|e| format!("層 {}: {e}", ly.name))?.map(|act| film::Fx { act, start: at, fade })
             }
         };
@@ -826,11 +803,10 @@ fn write_film(o: &Opt, work: &Work, drawn: &[(Layer, Drawn)], path: &str) -> Res
         say!("層の動画は depth・move を使いません（--camera・--anim の値です）");
     }
     let scr = movie::Screen::new(work.w, work.h, o.aspect);
-    let res = if alpha { film::write(&layers, &cfg, &scr, movie::open_alpha(path)) } else { film::write(&layers, &cfg, &scr, movie::open(path)) };
-    res.map_err(|e| format!("層の動画: {e}"))?;
-    let order: Vec<String> = drawn.iter().zip(&starts).map(|((l, _), s)| format!("{} {:.1} 秒〜", l.name, *s as f64 / replay::FPS)).collect();
+    film::write(&layers, &cfg, &scr, movie::open_as(path, alpha, None)).map_err(|e| format!("層の動画: {e}"))?;
+    let order: Vec<String> = drawn.iter().zip(&starts).map(|((l, _), s)| format!("{} {:.1} 秒〜", l.name, *s as f64 / movie::FPS)).collect();
     let kind = if alpha { format!("透明・ProRes 4444。絵は左上 ({}, {}) に {}×{}・", scr.ox, scr.oy, scr.w, scr.h) } else { String::new() };
-    say!("→ {path}（層の動画。{kind}{:.1} 秒・{}×{}・地は {}。{}）", total as f64 / replay::FPS, scr.fw, scr.fh, if base == replay::Base::Fade { "fade" } else { "flat" }, order.join("・"));
+    say!("→ {path}（層の動画。{kind}{:.1} 秒・{}×{}・地は {}。{}）", total as f64 / movie::FPS, scr.fw, scr.fh, base_name(base), order.join("・"));
     Ok(())
 }
 

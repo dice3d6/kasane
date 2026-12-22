@@ -3,6 +3,9 @@
 
 use std::io::Write;
 
+/// 動画のコマ毎秒
+pub const FPS: f64 = 30.0;
+
 /// コマ k の時点: 探索の番号が ⌈N·(k/F)^p⌉ 以上になった最初のラウンドの終わり（コマ 0 は 0 = 図形を置く前）
 pub fn thresholds(n: usize, frames: usize, p: f64) -> Vec<usize> {
     (0..=frames).map(|k| ((n as f64) * (k as f64 / frames as f64).powf(p)).ceil() as usize).collect()
@@ -117,7 +120,8 @@ pub fn open_alpha(mov: &str) -> impl Open<Video> + '_ {
     open_as(mov, true, None)
 }
 
-fn open_as<'a>(path: &'a str, alpha: bool, audio: Option<AudioFn<'a>>) -> impl Open<Video> + 'a {
+/// 出力への出口を開く関数（alpha なら透明付きの `.mov`）
+pub fn open_as<'a>(path: &'a str, alpha: bool, audio: Option<AudioFn<'a>>) -> impl Open<Video> + 'a {
     move |w, h, total| {
         if std::env::var_os("KASANE_RAW_MOV").is_some() {
             if audio.is_some() {

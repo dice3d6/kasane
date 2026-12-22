@@ -2,9 +2,9 @@
 //! 正面では 1 枚目、真裏では 2 枚目の絵にぴったり重なる。長さの単位は評価の画素で、表の値は絵の長い辺の倍数。
 //! 座標は絵の真ん中が原点。x は右・y は下・z は正面のカメラの側。
 
-use crate::fit::{Params, Shape, Target};
+use crate::fit::{Shape, Target};
 use crate::geom::{Ellipse, Geom, centroid};
-use crate::movie::{self, FrameCfg, Open, Screen, Sink};
+use crate::movie::{self, FPS, FrameCfg, Open, Screen, Sink};
 use crate::opts::{Set, Spec, Ty};
 use crate::rng;
 use std::f64::consts::PI;
@@ -16,9 +16,6 @@ pub const PREFIX: &str = "--orbit-";
 
 /// `-n` も作風の枚数も無いときの図形の数
 pub const DEFAULT_SHAPES: usize = 15000;
-
-/// 動画のコマ毎秒（`movie` の出口と同じ）
-const FPS: f64 = 30.0;
 
 /// 裏返し始める角度を引く乱数の鍵（1 枚目・2 枚目で別）と、裏返す向きの鍵
 const KEY_START: u64 = 0x6f72_6269_7401;
@@ -243,12 +240,7 @@ impl Scene {
                 }
                 place(p, front, at, p.q * k * f, u)
             };
-            let c = p.s.color;
-            t.cover(&g, |i, w| {
-                for q in 0..3 {
-                    cur[i + q] += self.alpha * w * (c[q] - cur[i + q]);
-                }
-            });
+            t.apply_alpha(cur, &Shape { e: g, ..p.s }, self.alpha);
         }
     }
 }
@@ -274,21 +266,17 @@ fn place(p: &Piece, front: bool, c: (f64, f64), k: f64, u: f64) -> Geom {
     }
 }
 
-fn target(w: usize, h: usize, alpha: f64) -> Target {
-    Target { w, h, px: Vec::new(), mask: vec![true; w * h], params: Params { alpha, ..Params::default() }, palette: Vec::new(), digit: None }
-}
-
 /// 2 枚目だけを正面から見た絵（w×h の評価の画素。8 bit に丸める）。1 枚目を探すときの下地にして、裏の絵の透けを打ち消す
 pub fn under(b: &[Shape], w: usize, h: usize, alpha: f64, seed: u64, cfg: Cfg) -> Vec<f64> {
     let mut cur = vec![0.0; w * h * 3];
-    Scene::new(&[], b, w, h, alpha, seed, cfg).draw(&target(w, h, alpha), &mut cur, View::Front, (0.0, 0.0));
+    Scene::new(&[], b, w, h, alpha, seed, cfg).draw(&Target::canvas(w, h, alpha), &mut cur, View::Front, (0.0, 0.0));
     cur.iter().map(|v| v.round().clamp(0.0, 255.0)).collect()
 }
 
 /// 動画を書く。比を指定した画面の余白は `back` の色で、絵の縁からはみ出した図形もそこに見える
 pub fn write<S: Sink>(sc: &Scene, scr: &Screen, aspect: bool, fc: &FrameCfg, open: impl Open<S>) -> Result<S::Out, String> {
     let (w, h, org) = if aspect { (scr.fw, scr.fh, (scr.ox as f64, scr.oy as f64)) } else { (scr.w, scr.h, (0.0, 0.0)) };
-    let t = target(w, h, sc.alpha);
+    let t = Target::canvas(w, h, sc.alpha);
     let vs = views(&sc.cfg);
     // 止まっているコマは 1 回描いて写す
     let still = |v: View| {
@@ -355,7 +343,7 @@ mod tests {
     /// 図形を元のまま順に重ねた絵
     fn flat(l: &[Shape], base: &[f64], w: usize, h: usize) -> Vec<f64> {
         let mut cur = base.to_vec();
-        let t = target(w, h, 0.5);
+        let t = Target::canvas(w, h, 0.5);
         l.iter().for_each(|s| t.apply(&mut cur, s));
         cur
     }
@@ -415,7 +403,7 @@ mod tests {
         let c = cfg("").unwrap();
         let back = c.back;
         let bg: Vec<f64> = (0..w * h * 3).map(|i| back[i % 3]).collect();
-        let t = target(w, h, 0.5);
+        let t = Target::canvas(w, h, 0.5);
         for kind in 0..3 {
             let (a, b) = (some(kind, 60, 96.0, 64.0, 1), some(kind, 50, 96.0, 64.0, 2));
             let draw = |a: &[Shape], b: &[Shape], v: View| {
@@ -449,7 +437,7 @@ mod tests {
     #[test]
     fn pieces_change_only_on_the_way() {
         let (w, h) = (96usize, 64usize);
-        let t = target(w, h, 0.5);
+        let t = Target::canvas(w, h, 0.5);
         for kind in 0..3 {
             let (a, b) = (some(kind, 60, 96.0, 64.0, 1), some(kind, 50, 96.0, 64.0, 2));
             let draw = |o: &str, v: View| {
@@ -496,7 +484,7 @@ mod tests {
         let see = |o: &str, deg: f64| {
             let mut cur = vec![0.0; w * h * 3];
             // 2 枚目の大きい 1 枚は、裏返した後に右へ寄る（右へ回ると手前に来る）
-            Scene::new(&l(20.0, 255.0), &l(20.0, 0.0), w, h, 1.0, 0, cfg(o).unwrap()).draw(&target(w, h, 1.0), &mut cur, View::Turn(deg), (0.0, 0.0));
+            Scene::new(&l(20.0, 255.0), &l(20.0, 0.0), w, h, 1.0, 0, cfg(o).unwrap()).draw(&Target::canvas(w, h, 1.0), &mut cur, View::Turn(deg), (0.0, 0.0));
             cur[(32 * w + 48) * 3]
         };
         assert_eq!((see("", 3.0), see("--orbit-order 0", 3.0)), (255.0, 0.0));
@@ -511,7 +499,7 @@ mod tests {
         let see = |o: &str, r: f64| {
             let c = cfg(o).unwrap();
             let mut cur = vec![0.0; w * h * 3];
-            Scene::new(&s(r), &[], w, h, 1.0, 0, c).draw(&target(w, h, 1.0), &mut cur, View::Turn(90.0), (0.0, 0.0));
+            Scene::new(&s(r), &[], w, h, 1.0, 0, c).draw(&Target::canvas(w, h, 1.0), &mut cur, View::Turn(90.0), (0.0, 0.0));
             let on: Vec<usize> = (0..w * h).filter(|i| cur[i * 3] > 128.0).collect();
             let n = on.len().max(1) as f64;
             (on.iter().map(|i| (i % w) as f64).sum::<f64>() / n, on.iter().map(|i| (i / w) as f64).sum::<f64>() / n, on.len())

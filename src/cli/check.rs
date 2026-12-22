@@ -83,12 +83,30 @@ pub(super) fn inputs(o: &Opt, layers: &[Layer]) -> Vec<iocheck::File> {
     v
 }
 
+/// 動画の出口の一覧（名前・書き先）。動画の出口を足したらここにも足す
+fn videos(o: &Opt) -> [(&'static str, &Option<String>); 12] {
+    [
+        ("--movie", &o.movie),
+        ("--quiz", &o.quiz),
+        ("--camera", &o.camera),
+        ("--anim", &o.anim),
+        ("--morph", &o.morph),
+        ("--parts", &o.parts),
+        ("--effect", &o.effect),
+        ("--video", &o.video_out),
+        ("--orbit", &o.orbit),
+        ("--toss", &o.toss),
+        ("--song", &o.song),
+        ("--breathe", &o.breathe),
+    ]
+}
+
 /// 書き出すファイルの一覧（GDR-CLI-007）。kasane が名前を作って書くもの（部品箱の区切りの表・合図の表・層ごとの SVG）も入れる。
 /// -e の途中の SVG（出力_N.svg）は出力と同じフォルダ・同じ拡張子なので入れない（出力の確かめで足りる）
 pub(super) fn outputs(o: &Opt, layers: &[Layer]) -> Vec<iocheck::File> {
     use iocheck::File;
     let mut v = vec![File::new("出力", &o.output)];
-    for (k, p) in [("--movie", &o.movie), ("--quiz", &o.quiz), ("--camera", &o.camera), ("--anim", &o.anim), ("--morph", &o.morph), ("--parts", &o.parts), ("--effect", &o.effect), ("--video", &o.video_out), ("--orbit", &o.orbit), ("--toss", &o.toss), ("--song", &o.song), ("--breathe", &o.breathe), ("--preview", &o.preview), ("--effect-pick", &o.effect_pick)] {
+    for (k, p) in videos(o).into_iter().chain([("--preview", &o.preview), ("--effect-pick", &o.effect_pick)]) {
         if let Some(p) = p {
             v.push(File::new(k, p));
         }
@@ -626,8 +644,10 @@ pub(super) fn check_basics(o: &Opt) -> Result<(), String> {
 
 /// 検査: 画面の比（動画と一緒に・部品箱は 9:16 か 16:9。GDR-ANIM-010）
 pub(super) fn check_aspect(o: &Opt) -> Result<(), String> {
-    if o.aspect.is_some() && o.movie.is_none() && o.quiz.is_none() && o.camera.is_none() && o.anim.is_none() && o.morph.is_none() && o.parts.is_none() && o.effect.is_none() && show(o).is_none() {
-        return Err("--aspect は動画（--movie・--quiz・--camera・--anim・--morph・--parts・--effect・--orbit・--toss・--song・--breathe）と一緒に使います".into());
+    // --video は画面の比を選べない
+    let vs: Vec<_> = videos(o).into_iter().filter(|v| v.0 != "--video").collect();
+    if o.aspect.is_some() && vs.iter().all(|v| v.1.is_none()) {
+        return Err(format!("--aspect は動画（{}）と一緒に使います", vs.iter().map(|v| v.0).collect::<Vec<_>>().join("・")));
     }
     // 部品箱の動画は縦長（9:16）と横長（16:9）だけ（GDR-ANIM-010）。ほかの動画と一緒のときは、16:9 なら横長、ほかの比は部品箱では効かない
     if o.parts.is_some()

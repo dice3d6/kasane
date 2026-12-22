@@ -163,10 +163,9 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     let dg = inp.digit.as_deref();
     let meter = dg.map(|d| d.meter()).unwrap_or_default();
     let n = inp.shapes.len();
-    // 部品が飛ぶ順（--parts-order-*。GDR-ANIM-056）: 列の k 番目の図形の元の番号。並べ替えても重ねる絵は置いた順（完成形は SVG と同じ）
-    let perm: Option<Vec<usize>> = inp.order.as_ref().map(|c| super::pattern::stream_order(inp.shapes, inp.w, inp.h, c));
-    let owned: Option<Vec<Shape>> = perm.as_ref().map(|p| p.iter().map(|&i| inp.shapes[i]).collect());
-    let shapes: &[Shape] = owned.as_deref().unwrap_or(inp.shapes);
+    // 部品が飛ぶ順（--parts-order-*。GDR-ANIM-056）: 列の k 番目の図形の元の番号。並べ替えても重ねる絵は置いた順（完成形は SVG と同じ）。順の指定がなければ置いた順
+    let perm: Vec<usize> = inp.order.as_ref().map_or_else(|| (0..n).collect(), |c| super::pattern::stream_order(inp.shapes, inp.w, inp.h, c));
+    let shapes: &[Shape] = &perm.iter().map(|&i| inp.shapes[i]).collect::<Vec<_>>();
     let (sw, sh) = if inp.landscape { (H, W) } else { (W, H) };
     let dim = (sw, sh);
     let (w, h) = (inp.w as f64, inp.h as f64);
@@ -313,18 +312,12 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     let mut gcanvas: Option<Vec<f64>> = inp.ground.as_ref().map(|g| g.px.clone());
     let mut under = Vec::new();
     let mut painted = 0usize;
-    // 並べ替えたとき: 着いた列の数・元の番号ごとに着いたか・元の番号 → 列の番号（頭から途切れずに着いた分だけを絵に重ねておく）
+    // 着いた列の数・元の番号ごとに着いたか・元の番号 → 列の番号（頭から途切れずに着いた分だけを絵に重ねておく）
     let mut landed_k = 0usize;
     let mut arrived = vec![false; n];
     let mut col_of = vec![0usize; n];
-    if let Some(p) = &perm {
-        for (k, &i) in p.iter().enumerate() {
-            col_of[i] = k;
-        }
-    } else {
-        for (k, c) in col_of.iter_mut().enumerate() {
-            *c = k;
-        }
+    for (k, &i) in perm.iter().enumerate() {
+        col_of[i] = k;
     }
     let mut mov = open(sw, sh, total).map_err(|e| format!("流れる部品: {e}"))?;
     let mut bytes = vec![0u8; sw * sh * 3];
@@ -333,7 +326,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     for f in 0..total {
         let p = pl.to_p(f as f64 / FPS);
         while landed_k < n && pl.launch[landed_k] + pl.fly <= p {
-            arrived[perm.as_ref().map_or(landed_k, |q| q[landed_k])] = true;
+            arrived[perm[landed_k]] = true;
             landed_k += 1;
         }
         while painted < n && arrived[painted] {
@@ -357,13 +350,9 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
             }
         }
         // 並べ替えたとき、頭から続く分より後ろの番号で先に着いた図形を、その上に番号の順に描く（置いた順に重ねた絵と同じ）
-        if perm.is_some() {
-            for j in painted..n {
-                if arrived[j] {
-                    let k = col_of[j];
-                    fill_shape(&mut buf, dim, &landed(k), shapes[k].color, al, Some(clip), 0.0);
-                }
-            }
+        for j in (painted..n).filter(|&j| arrived[j]) {
+            let k = col_of[j];
+            fill_shape(&mut buf, dim, &landed(k), shapes[k].color, al, Some(clip), 0.0);
         }
         // 写真へ移る（描いた絵の上に写真を混ぜる）
         let su = if s.num("fade") > 0.0 { ((p - pl.photo0) / s.num("fade")).clamp(0.0, 1.0) } else { 0.0 };

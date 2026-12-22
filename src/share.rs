@@ -1,7 +1,7 @@
 //! 1 組の破片で何枚もの絵を描く計算（GDR-FIT-029）。破片の数・大きさ・種類・重ねる順は全部の絵で同じで、位置と向きは絵ごとに違う。
 //! 絵ごとに並べ、隣り合う 2 枚の破片を組にし、重なりの重みから色を最小二乗で決める。探索（`Target::run`）は使わない。
 
-use crate::fit::{Params, Shape, Target};
+use crate::fit::{Shape, Target};
 use crate::geom::{Ellipse, Geom};
 use crate::raster;
 use crate::rng::{Rng, hash01, seed_for};
@@ -103,11 +103,6 @@ pub fn geom(rect: bool, e: Ellipse) -> Geom {
     if rect { Geom::Rect(e) } else { Geom::Ellipse(e) }
 }
 
-/// 重ねるための的（目標の絵は持たない）
-pub fn canvas(w: usize, h: usize, alpha: f64) -> Target {
-    Target { w, h, px: Vec::new(), mask: vec![true; w * h], params: Params { alpha, ..Params::default() }, palette: Vec::new(), digit: None }
-}
-
 impl Piece {
     /// 絵 k での図形
     pub fn shape(&self, k: usize, c: &Cfg) -> Shape {
@@ -118,7 +113,7 @@ impl Piece {
 
 /// 絵 k を破片で描く
 pub fn paint(v: &[Piece], k: usize, w: usize, h: usize, c: &Cfg) -> Vec<f64> {
-    let t = canvas(w, h, c.alpha);
+    let t = Target::canvas(w, h, c.alpha);
     let mut cur: Vec<f64> = (0..w * h * 3).map(|i| c.back[i % 3]).collect();
     v.iter().for_each(|p| t.apply(&mut cur, &p.shape(k, c)));
     cur
@@ -242,8 +237,8 @@ fn pair(lists: Vec<Vec<Laid>>, pics: &[Pic], c: &Cfg, class: usize) -> Vec<Group
         }
         let mid = |k: usize| (pics[k].w as f64 / 2.0, pics[k].h as f64 / 2.0);
         let (ma, mb) = (mid(z - 1), mid(z));
-        // 破片ごとの、色と、絵の真ん中から見た行き先
-        let want: Vec<([f64; 3], f64, f64)> = g
+        // 破片ごとの、色と、絵の真ん中から見た行き先と、色の明るさ
+        let want: Vec<([f64; 3], f64, f64, f64)> = g
             .iter()
             .enumerate()
             .map(|(i, u)| {
@@ -251,27 +246,33 @@ fn pair(lists: Vec<Vec<Laid>>, pics: &[Pic], c: &Cfg, class: usize) -> Vec<Group
                 let (r, a) = (hash01(key, i as u64, z as u64 * 2).sqrt() * c.mix * long, hash01(key, i as u64, z as u64 * 2 + 1) * 2.0 * PI);
                 let s = u.v[z - 1].s;
                 let m = u.m[f];
-                (m.0.map(|v| v / m.1.max(1.0)), s.x - ma.0 + r * a.cos(), s.y - ma.1 + r * a.sin())
+                let col = m.0.map(|v| v / m.1.max(1.0));
+                (col, s.x - ma.0 + r * a.cos(), s.y - ma.1 + r * a.sin(), luma(&col))
             })
             .collect();
-        let cost = |u: &([f64; 3], f64, f64), l: &Laid| {
+        let mut q: Vec<(Laid, f64)> = q.into_iter().map(|l| { let y = luma(&l.c); (l, y) }).collect();
+        let cost = |u: &([f64; 3], f64, f64, f64), (l, y): &(Laid, f64)| {
             let far = per * ((u.1 - l.s.x + mb.0).powi(2) + (u.2 - l.s.y + mb.1).powi(2));
             if !has {
                 return far;
             }
-            let d = luma(&u.0) - luma(&l.c);
+            let d = u.3 - y;
             far + 2.0 * d * d + (0..3).map(|k| (u.0[k] - l.c[k]).powi(2)).sum::<f64>()
         };
+        // 今の組の費用（入れ替えたときだけ直す）
+        let mut now: Vec<f64> = want.iter().zip(&q).map(|(u, l)| cost(u, l)).collect();
         let mut rng = Rng::new(seed_for(c.seed ^ KEY_PAIR, z as u64, class as u64));
         for t in 0..if n > 1 { (n * 2500).min(60_000_000) } else { 0 } {
             let i = rng.n(n) as usize;
             // 色のあるときは、半分は明るさの近い相手と試す
             let j = if t & 1 == 1 || !has { rng.n(n) as usize } else { (i as f64 + (rng.f() - 0.5) * n as f64 * 0.1).clamp(0.0, (n - 1) as f64) as usize };
-            if cost(&want[i], &q[i]) + cost(&want[j], &q[j]) > cost(&want[i], &q[j]) + cost(&want[j], &q[i]) {
+            let (a, b) = (cost(&want[i], &q[j]), cost(&want[j], &q[i]));
+            if now[i] + now[j] > a + b {
                 q.swap(i, j);
+                (now[i], now[j]) = (a, b);
             }
         }
-        for (u, l) in g.iter_mut().zip(q) {
+        for (u, (l, _)) in g.iter_mut().zip(q) {
             (0..3).for_each(|k| u.m[f].0[k] += l.c[k]);
             u.m[f].1 += 1.0;
             u.v.push(l);
@@ -287,7 +288,7 @@ struct Weights {
 }
 
 fn weights(v: &[Piece], k: usize, w: usize, h: usize, c: &Cfg) -> Weights {
-    let t = canvas(w, h, c.alpha);
+    let t = Target::canvas(w, h, c.alpha);
     let mut rest = vec![1f32; w * h];
     let mut l: Vec<Vec<(u32, f32)>> = v
         .iter()
@@ -497,7 +498,12 @@ pub fn make(pics: &[Pic], c: &Cfg) -> Vec<Piece> {
     let faces = v.first().map_or(0, |p| p.colors.len());
     let sets: Vec<Vec<usize>> = (0..faces).map(|f| idx.iter().copied().filter(|&k| c.side.face(k) == f).collect()).collect();
     // 面は互いに関わらない。面が多ければ面を並列に、少なければ絵を並列に
-    let cols: Vec<Vec<[f64; 3]>> = if c.side == Side::Each { over(&sets, c.threads, |ks| solve(&v, ks, pics, c, 1)) } else { sets.iter().map(|ks| solve(&v, ks, pics, c, c.threads)).collect() };
+    // 動画の絵（面は絵ごと）の色は、動画のコマと同じ解き方にそろえる
+    let own = |ks: &Vec<usize>| match pics[ks[0]].looks.first() {
+        Some(px) => Tones::new(&v, ks[0], pics[ks[0]].w, pics[ks[0]].h, c).solve(px).into_iter().map(|x| x.map(f64::from)).collect(),
+        None => solve(&v, ks, pics, c, 1),
+    };
+    let cols: Vec<Vec<[f64; 3]>> = if c.side == Side::Each { over(&sets, c.threads, own) } else { sets.iter().map(|ks| solve(&v, ks, pics, c, c.threads)).collect() };
     for (i, p) in v.iter_mut().enumerate() {
         p.colors = cols.iter().map(|l| l[i]).collect();
     }

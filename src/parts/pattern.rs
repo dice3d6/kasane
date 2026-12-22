@@ -276,20 +276,11 @@ fn parse_area(t: &str) -> Result<Vec<(Vec<C>, Option<Pat>)>, String> {
     Ok(out)
 }
 
-fn words(s: &Set, name: &str) -> Vec<String> {
-    s.str(name).split(',').map(|x| x.trim().to_string()).collect()
-}
-
 impl OrderCfg {
     /// 表の値から（元の絵の大きさ ow×oh・評価の大きさ w×h）。範囲の形の誤りもここで出す
     pub fn from(s: &Set, ow: usize, oh: usize, w: usize, h: usize) -> Result<OrderCfg, String> {
-        let pats: Vec<Pat> = words(s, "pattern").iter().map(|x| Pat::parse(x).unwrap()).collect();
-        let inv: Vec<bool> = words(s, "invert").iter().map(|x| x == "on").collect();
-        for (n, l) in [("pattern", pats.len()), ("invert", inv.len())] {
-            if l > MAX_TIERS {
-                return Err(format!("{PREFIX}{n} は段ごとに {MAX_TIERS} つまで（中・小・極小・超極小）です（今は {l} 個）"));
-            }
-        }
+        let pats: Vec<Pat> = s.words("pattern").iter().map(|x| Pat::parse(x).unwrap()).collect();
+        let inv: Vec<bool> = s.words("invert").iter().map(|x| x == "on").collect();
         let at: Vec<(f64, f64)> = parse_at(s.str("at"))?.into_iter().map(|(x, y)| (x.at(ow, w), y.at(oh, h))).collect();
         let long = w.max(h);
         let lo = ow.max(oh);
@@ -315,8 +306,7 @@ impl OrderCfg {
                 }
                 _ => {
                     let p: Vec<(f64, f64)> = v.chunks(2).map(|q| (q[0].at(ow, w), q[1].at(oh, h))).collect();
-                    let a2: f64 = (0..p.len()).map(|i| { let (a, b) = (p[i], p[(i + 1) % p.len()]); a.0 * b.1 - b.0 * a.1 }).sum();
-                    if a2.abs() < 1e-9 {
+                    if crate::silhouette::area(&p).abs() < 5e-10 {
                         return Err(format!("{PREFIX}area の多角形に面積がありません: {}", fmt_c(&v)));
                     }
                     Area::Poly(p)
@@ -400,7 +390,7 @@ pub fn check(s: &Set, av: &Set, stream: bool, avalanche: bool) -> Result<(), Str
     }
     let at = parse_at(s.str("at"))?;
     let zones = parse_area(s.str("area"))?;
-    let mut used: Vec<Pat> = words(s, "pattern").iter().map(|x| res(Pat::parse(x).unwrap())).collect();
+    let mut used: Vec<Pat> = s.words("pattern").iter().map(|x| res(Pat::parse(x).unwrap())).collect();
     used.extend(zones.iter().filter_map(|z| z.1));
     let seq = s.str("at-mode") == "seq";
     for (name, ps) in USES {
@@ -637,7 +627,6 @@ pub fn values(shapes: &[Shape], w: usize, h: usize, grp: &[usize], tier: impl Fn
     };
     ids.retain(|&id| (0..n).any(|i| tier(grp[i]).is_some() && sets[i] == id));
     let k_all = ids.len().max(1);
-    let band = |id: usize| ids.iter().position(|&x| x == id).unwrap_or(0);
     let lw = 1.0 / (k_all as f64 - cfg.overlap * (k_all as f64 - 1.0));
     let mut p = vec![1.0; n];
     let mut gs: Vec<usize> = grp.iter().copied().filter(|&g| tier(g).is_some()).collect();
@@ -648,7 +637,7 @@ pub fn values(shapes: &[Shape], w: usize, h: usize, grp: &[usize], tier: impl Fn
         let pick = |v: &[Pat]| v[t.min(v.len() - 1)];
         let inv = cfg.inv[t.min(cfg.inv.len() - 1)];
         let mut idx_all = Vec::new();
-        for &id in &ids {
+        for (k, &id) in ids.iter().enumerate() {
             let idx: Vec<usize> = (0..n).filter(|&i| grp[i] == g && sets[i] == id).collect();
             if idx.is_empty() {
                 continue;
@@ -683,7 +672,7 @@ pub fn values(shapes: &[Shape], w: usize, h: usize, grp: &[usize], tier: impl Fn
                 }
             }
             // 4. 逆（組ごと）・5. 組の区間
-            let k = band(id) as f64;
+            let k = k as f64;
             for (j, &i) in idx.iter().enumerate() {
                 let q = if inv { 1.0 - v[j] } else { v[j] };
                 p[i] = if k_all > 1 { k * lw * (1.0 - cfg.overlap) + q * lw } else { q };
@@ -693,9 +682,8 @@ pub fn values(shapes: &[Shape], w: usize, h: usize, grp: &[usize], tier: impl Fn
         // 6. 順位（段の全体で）
         if cfg.rank {
             let m = idx_all.len();
-            let mut o = idx_all.clone();
-            o.sort_by(|&a, &b| p[a].total_cmp(&p[b]).then(a.cmp(&b)));
-            for (r, &i) in o.iter().enumerate() {
+            idx_all.sort_by(|&a, &b| p[a].total_cmp(&p[b]).then(a.cmp(&b)));
+            for (r, &i) in idx_all.iter().enumerate() {
                 p[i] = if m > 1 { r as f64 / (m - 1) as f64 } else { 0.0 };
             }
         }

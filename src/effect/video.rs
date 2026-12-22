@@ -179,6 +179,8 @@ impl Clip {
 
     /// 動画の時刻 v のコマ（v 以前の最後のコマ。なければ最初に来たコマ）と、そのコマの時刻
     pub fn frame_at(&mut self, v: f64) -> Result<(f64, Arc<Vec<u8>>), String> {
+        // 読んだ最後のコマだけを層の大きさに直す（読み飛ばすコマは直さない）
+        let mut raw = None;
         // 開き直す所は時刻だけで決める: 最初・戻るとき（loop の折り返し）
         if self.cur.as_ref().is_none_or(|c| v + EPS < c.0) {
             self.src.open((v - 1.0).max(0.0))?;
@@ -186,8 +188,8 @@ impl Clip {
             self.ahead = None;
             self.ended = false;
             self.pull()?;
-            if let Some((t, b)) = self.ahead.take() {
-                self.cur = Some((t, Arc::new(self.geom.fit(&b))));
+            raw = self.ahead.take();
+            if raw.is_some() {
                 self.pull()?;
             }
         }
@@ -195,9 +197,11 @@ impl Clip {
             if *t > v + EPS {
                 break;
             }
-            let (t, b) = self.ahead.take().unwrap();
-            self.cur = Some((t, Arc::new(self.geom.fit(&b))));
+            raw = self.ahead.take();
             self.pull()?;
+        }
+        if let Some((t, b)) = raw {
+            self.cur = Some((t, Arc::new(self.geom.fit(&b))));
         }
         self.cur.clone().ok_or_else(|| "動画にコマがありません".to_string())
     }

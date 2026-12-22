@@ -10,25 +10,36 @@ pub fn frame(base: &[u8], fx: &dyn Fx, f: usize) -> Vec<u8> {
     buf
 }
 
-/// ループの動画を透明で書く（`sway`・`motion`。GDR-ANIM-057）: コマは今のまま描き、絵の画素に重み wt（iw×ih。描く所の縁）を
-/// 不透明度として付ける。絵の外（余白・そろえた余り）は透明
-pub fn write_masked<S: Sink>(base: &[u8], pl: &Place, fx: &dyn Fx, o: &Opts, threads: usize, wt: &[f64], open: impl Open<S>) -> std::io::Result<S::Out> {
+/// 1 コマずつ作って順に書く（コマはスレッドに分けて描き、スレッドの数の 2 倍ずつ組にする）。
+/// prepare は組の時刻を受け取り、描く間に次の組を前もって読む（動画の層。GDR-ANIM-036）
+fn write_frames<S: Sink>(pl: &Place, o: &Opts, threads: usize, prepare: impl Fn(&[f64]) -> std::io::Result<()> + Sync, draw: impl Fn(usize) -> Vec<u8> + Sync, open: impl Open<S>) -> std::io::Result<S::Out> {
     let (n, _) = o.frames();
     let mut mov = open(pl.fw, pl.fh, n)?;
     let chunk = threads.max(1) * 2;
+    let prep = |a: usize| if a < n { prepare(&(a..(a + chunk).min(n)).map(|k| k as f64 / FPS).collect::<Vec<_>>()) } else { Ok(()) };
+    let (prep, draw) = (&prep, &draw);
+    prep(0)?;
     let mut f = 0;
     while f < n {
-        let ids: Vec<usize> = (f..(f + chunk).min(n)).collect();
-        let imgs: Vec<Vec<u8>> = std::thread::scope(|sc| {
-            let hs: Vec<_> = ids.iter().map(|&k| sc.spawn(move || masked(&frame(base, fx, k), pl, wt))).collect();
-            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        let next = (f + chunk).min(n);
+        let (imgs, ready): (Vec<Vec<u8>>, std::io::Result<()>) = std::thread::scope(|sc| {
+            let hs: Vec<_> = (f..next).map(|k| sc.spawn(move || draw(k))).collect();
+            let pre = sc.spawn(move || prep(next));
+            (hs.into_iter().map(|h| h.join().unwrap()).collect(), pre.join().unwrap())
         });
+        ready?;
         for im in &imgs {
             mov.push(im)?;
         }
-        f += ids.len();
+        f = next;
     }
     mov.finish()
+}
+
+/// ループの動画を透明で書く（`sway`・`motion`。GDR-ANIM-057）: コマは今のまま描き、絵の画素に重み wt（iw×ih。描く所の縁）を
+/// 不透明度として付ける。絵の外（余白・そろえた余り）は透明
+pub fn write_masked<S: Sink>(base: &[u8], pl: &Place, fx: &dyn Fx, o: &Opts, threads: usize, wt: &[f64], open: impl Open<S>) -> std::io::Result<S::Out> {
+    write_frames(pl, o, threads, |_| Ok(()), |k| masked(&frame(base, fx, k), pl, wt), open)
 }
 
 /// 画面の RGB に、絵の画素の重みを不透明度として付けた RGBA（重み 0 と絵の外は色も 0）
@@ -60,32 +71,9 @@ pub fn dim(base: &mut [u8], v: f64) {
     }
 }
 
-/// ループの動画を書く（コマはスレッドに分けて描く）
+/// ループの動画を書く
 pub fn write<S: Sink>(base: &[u8], pl: &Place, fx: &dyn Fx, o: &Opts, threads: usize, open: impl Open<S>) -> std::io::Result<S::Out> {
-    let (n, _) = o.frames();
-    let mut mov = open(pl.fw, pl.fh, n)?;
-    let chunk = threads.max(1) * 2;
-    let mut f = 0;
-    while f < n {
-        let ids: Vec<usize> = (f..(f + chunk).min(n)).collect();
-        let ts = |a: usize| (a..(a + chunk).min(n)).map(|k| k as f64 / FPS).collect::<Vec<_>>();
-        if f == 0 {
-            fx.prepare(&ts(0))?;
-        }
-        // 描く間に次の組を前もって読む（動画の層。GDR-ANIM-036）
-        let (imgs, ready): (Vec<Vec<u8>>, std::io::Result<()>) = std::thread::scope(|sc| {
-            let hs: Vec<_> = ids.iter().map(|&k| sc.spawn(move || frame(base, fx, k))).collect();
-            let next = f + ids.len();
-            let pre = sc.spawn(move || if next < n { fx.prepare(&ts(next)) } else { Ok(()) });
-            (hs.into_iter().map(|h| h.join().unwrap()).collect(), pre.join().unwrap())
-        });
-        ready?;
-        for im in &imgs {
-            mov.push(im)?;
-        }
-        f += ids.len();
-    }
-    mov.finish()
+    write_frames(pl, o, threads, |ts| fx.prepare(ts), |k| frame(base, fx, k), open)
 }
 
 /// 透明のコマ（GDR-ANIM-021）: 黒の地に描いた black と白の地に描いた white から RGBA（透明を掛けない色）を求める。
@@ -118,23 +106,8 @@ pub fn frame_alpha(fx: &dyn Fx, len: usize, dim: f64, f: usize) -> Vec<u8> {
 
 /// ループの動画を透明で書く（写真は入れない。GDR-ANIM-021）
 pub fn write_alpha<S: Sink>(pl: &Place, fx: &dyn Fx, o: &Opts, threads: usize, open: impl Open<S>) -> std::io::Result<S::Out> {
-    let (n, _) = o.frames();
     let len = pl.fw * pl.fh * 3;
-    let mut mov = open(pl.fw, pl.fh, n)?;
-    let chunk = threads.max(1) * 2;
-    let mut f = 0;
-    while f < n {
-        let ids: Vec<usize> = (f..(f + chunk).min(n)).collect();
-        let imgs: Vec<Vec<u8>> = std::thread::scope(|sc| {
-            let hs: Vec<_> = ids.iter().map(|&k| sc.spawn(move || frame_alpha(fx, len, o.dim, k))).collect();
-            hs.into_iter().map(|h| h.join().unwrap()).collect()
-        });
-        for im in &imgs {
-            mov.push(im)?;
-        }
-        f += ids.len();
-    }
-    mov.finish()
+    write_frames(pl, o, threads, |_| Ok(()), |k| frame_alpha(fx, len, o.dim, k), open)
 }
 
 /// 画面のコマ: 絵（w×h）を (ox, oy) に置き、余白を色 m で埋める（透明で書くとき。余白をぼかした絵にしない。GDR-ANIM-024）
@@ -155,32 +128,10 @@ pub fn render_margin(scr: &crate::movie::Screen, pic: &[f64], m: [f64; 3], buf: 
 
 /// 透明の動画を、下のものを黒にした fx_black と白にした fx_white の 2 つから書く（砂。GDR-ANIM-024）
 pub fn write_matte<S: Sink>(pl: &Place, fx_black: &dyn Fx, fx_white: &dyn Fx, o: &Opts, threads: usize, open: impl Open<S>) -> std::io::Result<S::Out> {
-    let (n, _) = o.frames();
     let len = pl.fw * pl.fh * 3;
-    let mut mov = open(pl.fw, pl.fh, n)?;
-    let chunk = threads.max(1) * 2;
-    let mut f = 0;
-    while f < n {
-        let ids: Vec<usize> = (f..(f + chunk).min(n)).collect();
-        let ts = |a: usize| (a..(a + chunk).min(n)).map(|k| k as f64 / FPS).collect::<Vec<_>>();
-        let prep = |a: usize| -> std::io::Result<()> {
-            fx_black.prepare(&ts(a))?;
-            fx_white.prepare(&ts(a))
-        };
-        if f == 0 {
-            prep(0)?;
-        }
-        let (imgs, ready): (Vec<Vec<u8>>, std::io::Result<()>) = std::thread::scope(|sc| {
-            let hs: Vec<_> = ids.iter().map(|&k| sc.spawn(move || matte(&frame(&vec![0u8; len], fx_black, k), &frame(&vec![0u8; len], fx_white, k)))).collect();
-            let next = f + ids.len();
-            let pre = sc.spawn(move || if next < n { prep(next) } else { Ok(()) });
-            (hs.into_iter().map(|h| h.join().unwrap()).collect(), pre.join().unwrap())
-        });
-        ready?;
-        for im in &imgs {
-            mov.push(im)?;
-        }
-        f += ids.len();
-    }
-    mov.finish()
+    let prepare = |ts: &[f64]| {
+        fx_black.prepare(ts)?;
+        fx_white.prepare(ts)
+    };
+    write_frames(pl, o, threads, prepare, |k| matte(&frame(&vec![0u8; len], fx_black, k), &frame(&vec![0u8; len], fx_white, k)), open)
 }

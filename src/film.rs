@@ -3,8 +3,8 @@
 //! 層の上・次の層の下に置く粒や光（散る・降る・光る族）。どちらも `Act` で受け取り、ここは時刻の割り付けと重ね方だけを持つ。
 
 use crate::fit::Target;
-use crate::movie::{Open, Screen, Sink};
-use crate::replay::{counts, rgba, Base, Pace, Rec, Replay};
+use crate::movie::{FPS, Open, Screen, Sink};
+use crate::replay::{counts, over_paper, rgba, weighted, Base, Pace, Rec, Replay};
 
 /// 層の演出（GDR-ANIM-058）。t は演出の始まりからの秒、k は強さ（0〜1）
 pub trait Act: Sync {
@@ -133,13 +133,6 @@ fn over(c: &mut [f64], a: &mut [f64], col: &[f64], la: &[f64]) {
     }
 }
 
-/// 層の色と不透明度に、描く所の重みを掛ける
-fn weighted(col: &[f64], a: &[f64], wt: &[f64]) -> (Vec<f64>, Vec<f64>) {
-    let a: Vec<f64> = a.iter().zip(wt).map(|(a, w)| a * w).collect();
-    let col = col.iter().enumerate().map(|(j, v)| v * wt[j / 3]).collect();
-    (col, a)
-}
-
 /// 層の動画を書く（GDR-ANIM-058）
 pub fn write<S: Sink>(layers: &[Layer], cfg: &Cfg, scr: &Screen, open: impl Open<S>) -> std::io::Result<S::Out> {
     let frames: Vec<usize> = layers.iter().map(|l| l.frames).collect();
@@ -151,7 +144,14 @@ pub fn write<S: Sink>(layers: &[Layer], cfg: &Cfg, scr: &Screen, open: impl Open
     // 描き終えて動かない層の、重みを掛けた色と不透明度
     let mut done: Vec<Option<(Vec<f64>, Vec<f64>)>> = vec![None; layers.len()];
     let mut mov = open(scr.fw, scr.fh, total)?;
+    let mut img = Vec::new();
     for g in 0..total {
+        // どの層も描き終えて（か、まだ始まらず）演出も効いていないコマは、前のコマと同じ絵
+        let same = |(j, l): (usize, &Layer)| g < starts[j] || g > done_at(&starts, &frames, j) && l.fx.as_ref().is_none_or(|f| strength(g, f.start, f.fade) == 0.0);
+        if g > 0 && layers.iter().enumerate().all(same) {
+            mov.push(&img)?;
+            continue;
+        }
         let mut c = vec![0.0; w * h * 3];
         let mut a = vec![0.0; w * h];
         for (j, ly) in layers.iter().enumerate() {
@@ -159,7 +159,7 @@ pub fn write<S: Sink>(layers: &[Layer], cfg: &Cfg, scr: &Screen, open: impl Open
                 continue;
             }
             let k = (g - starts[j]).min(ly.frames);
-            let fx = ly.fx.as_ref().map(|f| (f, strength(g, f.start, f.fade), (g.saturating_sub(f.start)) as f64 / crate::replay::FPS));
+            let fx = ly.fx.as_ref().map(|f| (f, strength(g, f.start, f.fade), (g.saturating_sub(f.start)) as f64 / FPS));
             let moving = fx.as_ref().and_then(|(f, s, t)| if *s > 0.0 { f.act.picture(*t, *s) } else { None });
             if let Some(pic) = moving {
                 let (col, la) = weighted(&pic, &vec![1.0; w * h], &wts[j]);
@@ -185,12 +185,7 @@ pub fn write<S: Sink>(layers: &[Layer], cfg: &Cfg, scr: &Screen, open: impl Open
                 over(&mut c, &mut a, &col, &la);
             }
         }
-        let img = if cfg.alpha {
-            rgba(scr, &c, &a)
-        } else {
-            let out: Vec<f64> = (0..w * h * 3).map(|i| cfg.paper[i % 3] * (1.0 - a[i / 3]) + c[i]).collect();
-            scr.render(&out)
-        };
+        img = if cfg.alpha { rgba(scr, &c, &a) } else { scr.render(&over_paper(&c, &a, cfg.paper)) };
         mov.push(&img)?;
     }
     mov.finish()

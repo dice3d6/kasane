@@ -4,11 +4,8 @@
 //! 層の動画（GDR-ANIM-058）も同じ部品で層ごとのコマを作る。
 
 use crate::fit::{Shape, Target};
-use crate::movie::{Open, Screen, Sink};
+use crate::movie::{FPS, Open, Screen, Sink};
 use crate::opts::{Set, Spec, Ty};
-
-/// 動画のコマ毎秒（`movie` の出口と同じ）
-pub const FPS: f64 = 30.0;
 
 /// オプションの頭の名前
 pub const PREFIX: &str = "--movie-";
@@ -91,7 +88,7 @@ pub struct Replay<'a> {
     t: &'a Target,
     shapes: &'a [(usize, Shape)],
     /// 図形を置く前の絵
-    pub start: Vec<f64>,
+    start: &'a [f64],
     /// 今の絵（探索の絵と同じ）
     pub cur: Vec<f64>,
     cov: Option<(Vec<f64>, Vec<f64>)>,
@@ -99,9 +96,9 @@ pub struct Replay<'a> {
 }
 
 impl<'a> Replay<'a> {
-    pub fn new(t: &'a Target, start: &[f64], shapes: &'a [(usize, Shape)], base: Base) -> Replay<'a> {
+    pub fn new(t: &'a Target, start: &'a [f64], shapes: &'a [(usize, Shape)], base: Base) -> Replay<'a> {
         let cov = (base == Base::Fade).then(|| (vec![0.0; t.w * t.h * 3], vec![0.0; t.w * t.h]));
-        Replay { t, shapes, start: start.to_vec(), cur: start.to_vec(), cov, done: 0 }
+        Replay { t, shapes, start, cur: start.to_vec(), cov, done: 0 }
     }
 
     /// 図形を count 枚目まで当てる（戻らない）
@@ -144,13 +141,19 @@ impl<'a> Replay<'a> {
     }
 }
 
-/// 紙（描く所の外の色）の上に、前に掛けた色 col・不透明度 a（重み wt を掛ける）の層を重ねた絵
-pub fn over_paper(col: &[f64], a: &[f64], wt: &[f64], paper: [f64; 3]) -> Vec<f64> {
+/// 層の色と不透明度に、描く所の重みを掛ける
+pub fn weighted(col: &[f64], a: &[f64], wt: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let a: Vec<f64> = a.iter().zip(wt).map(|(a, w)| a * w).collect();
+    let col = col.iter().enumerate().map(|(j, v)| v * wt[j / 3]).collect();
+    (col, a)
+}
+
+/// 紙（描く所の外の色）の上に、前に掛けた色 col・不透明度 a の層を重ねた絵
+pub fn over_paper(col: &[f64], a: &[f64], paper: [f64; 3]) -> Vec<f64> {
     let mut out = vec![0.0; col.len()];
     for i in 0..a.len() {
-        let w = wt[i] * a[i];
         for q in 0..3 {
-            out[i * 3 + q] = paper[q] * (1.0 - w) + wt[i] * col[i * 3 + q];
+            out[i * 3 + q] = paper[q] * (1.0 - a[i]) + col[i * 3 + q];
         }
     }
     out
@@ -198,21 +201,19 @@ pub fn write_single<S: Sink>(t: &Target, start: &[f64], rec: &Rec, n: usize, cfg
     let f = cfg.pace.frames;
     let mut last = Vec::new();
     for (k, &c) in cnt.iter().enumerate() {
+        // 図形が増えないコマは同じ絵（fade は地の濃さがコマごとに変わる）
+        if k > 0 && cfg.base == Base::Flat && c == cnt[k - 1] {
+            mov.push(&last)?;
+            continue;
+        }
         rp.advance(c);
         let r = if cfg.base == Base::Fade { k as f64 / f as f64 } else { 1.0 };
-        last = if cfg.alpha {
-            let (col, a) = rp.layer(r);
-            let a: Vec<f64> = a.iter().zip(&wt).map(|(a, w)| a * w).collect();
-            let col: Vec<f64> = col.iter().enumerate().map(|(j, v)| v * wt[j / 3]).collect();
-            rgba(scr, &col, &a)
+        last = if !cfg.alpha && cfg.base == Base::Flat && cfg.paper.is_none() {
+            scr.render(&rp.cur)
         } else {
-            match (cfg.base, cfg.paper) {
-                (Base::Flat, None) => scr.render(&rp.cur),
-                (_, p) => {
-                    let (col, a) = rp.layer(r);
-                    scr.render(&over_paper(&col, &a, &wt, p.unwrap_or([255.0; 3])))
-                }
-            }
+            let (col, a) = rp.layer(r);
+            let (col, a) = weighted(&col, &a, &wt);
+            if cfg.alpha { rgba(scr, &col, &a) } else { scr.render(&over_paper(&col, &a, cfg.paper.unwrap_or([255.0; 3]))) }
         };
         mov.push(&last)?;
     }

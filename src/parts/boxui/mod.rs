@@ -74,9 +74,7 @@ fn prepare<'a>(inp: &'a Input) -> Result<Prep<'a>, String> {
     let n = inp.shapes.len();
     let grp = groups(inp.shapes, inp.w, inp.h);
     let (w, h) = (inp.w as f64, inp.h as f64);
-    // 雪崩の順の値（0 が先。何も付けなければ 1 − 斜めの位置。GDR-ANIM-008・056）
-    let pv = crate::parts::pattern::av_values(inp.shapes, inp.w, inp.h, inp.order.as_ref());
-    let p = plan(&grp, inp.avalanche.as_ref().map(|t| (&pv[..], t)));
+    let p = plan_shapes(&grp, inp.shapes, inp.w, inp.h, inp.avalanche.as_ref(), inp.order.as_ref());
     let pause = inp.pause;
     // 印の桁のスロー（GDR-FIT-016 の追記）: 延びた分だけコマを足す
     let slow_mo = stretch(inp)?;

@@ -91,7 +91,7 @@ fn at(t: f64) -> (f64, f64) {
 }
 
 fn area(v: &[(f64, f64)]) -> f64 {
-    (0..v.len()).map(|i| (v[i], v[(i + 1) % v.len()])).map(|(p, q)| (p.0 * q.1 - p.1 * q.0) / 2.0).sum::<f64>().abs()
+    crate::silhouette::area(v).abs()
 }
 
 /// 原点を囲む出っ張りだけの多角形の、角度 t の向きの縁までの長さ
