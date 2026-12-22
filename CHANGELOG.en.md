@@ -6,6 +6,17 @@ This is a translation; the Japanese `CHANGELOG.md` is primary.
 
 Versions follow [SemVer](https://semver.org/). The yardstick for compatibility is what the usage (`kasane -h`, the README, and `docs/`) describes: breaking it raises the major number (2.0.0), adding to it raises the minor number (1.1.0), and fixes and speed-ups raise the patch number (1.0.1). The same version, the same environment, and the same settings give the same result (a new version may change the picture through fixes to the search; such changes are noted here).
 
+## 1.12.0 (2026-12-23)
+
+### Added
+
+- **A note about options that have no effect:** `--fill`, `--grow`, `--quiz-from shapes`, `--preview-mode mouse`, and `--parts-pause 0.5` without the option they belong to, and `fill=` and `grow=` in the layer settings without `holes=`, are now reported in one line on standard error (they used to be ignored silently). The picture is unchanged
+- **Consistent words:** `--toss-video-audio off` (the same as `none`) and `--effect-video-end stop` (the same as `hold`). The earlier words still work
+
+### Fixed
+
+- **Usage text:** `kasane -h` now lists `--args`, `--ground`, `--ground-*`, `--parts-script`, and `--help`, which were missing
+
 ## 1.11.1 (2026-12-23)
 
 ### Fixed
