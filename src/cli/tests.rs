@@ -499,6 +499,23 @@ fn option_conflicts() {
     assert!(!av("a b.svg -n 2000 --parts p.mp4 --no-parts-avalanche"));
     assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-avalanche --no-parts-avalanche").is_err());
     assert!(args("a b.svg -n 2000 --no-parts-avalanche").is_err());
+    // 部品が飛ぶ順（GDR-ANIM-056）: 雪崩（既定の雪崩を含む）かストリーム UI と。雪崩の時間は雪崩だけ。順によらず雪崩が決まってから見る
+    let ok = |s: &str| args(s).is_ok();
+    assert!(ok("a b.svg -n 2000 --parts p.mp4 --parts-avalanche --parts-order-pattern spiral --parts-order-at 50%,50%"));
+    assert!(ok("a b.svg -n 2000 --parts-order-pattern ring --parts p.mp4 --parts-quiz"));
+    assert!(ok("a b.svg -n 2000 --parts p.mp4 --parts-reverse --parts-order-pattern random"));
+    assert!(ok("a b.svg -n 2000 --parts p.mp4 --parts-ui stream --parts-order-pattern ring --parts-order-at 30%,40%+70%,60%"));
+    assert!(ok("a b.svg -n 2000 --parts p.mp4 --parts-avalanche --parts-avalanche-len 12 --parts-avalanche-next 0"));
+    assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-order-pattern ring").unwrap_err().contains("雪崩"));
+    assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-quiz --no-parts-avalanche --parts-order-pattern ring").is_err());
+    assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui stream --parts-avalanche-len 9").unwrap_err().contains("雪崩"));
+    assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-ui shot --parts-order-pattern ring").is_err());
+    assert!(args("a b.svg -n 2000 --parts-order-pattern ring").is_err());
+    assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-avalanche --parts-order-pattern bogus").is_err());
+    assert!(args("a b.svg -n 2000 --parts p.mp4 --parts-avalanche --parts-order-turns 4").unwrap_err().contains("spiral"));
+    // ストリーム UI の数字の図形で、列の順に意味があるときは並べ替えない
+    assert!(args("a b.svg -n 2000 --shape digit --digit-order pi --parts p.mp4 --parts-ui stream --parts-order-pattern ring").unwrap_err().contains("列の順"));
+    assert!(ok("a b.svg -n 2000 --shape digit --parts p.mp4 --parts-ui stream --parts-order-pattern ring"));
     // 逆向きの型（GDR-ANIM-014）: 雪崩が既定・文言とは一緒に使えない・--parts が要る
     assert!(av("a b.svg -n 2000 --parts p.mp4 --parts-reverse"));
     assert!(!av("a b.svg -n 2000 --parts p.mp4 --parts-reverse --no-parts-avalanche"));

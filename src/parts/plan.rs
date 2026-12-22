@@ -57,8 +57,8 @@ pub(super) struct Avalanche {
     pub(super) land: f64,
 }
 
-/// 時刻の計画。diag は雪崩のときの図形ごとの斜めの位置（0 = 左上・1 = 右下）。None なら雪崩なし
-pub(super) fn plan(groups: &[usize], diag: Option<&[f64]>) -> Plan {
+/// 時刻の計画。av は雪崩のときの図形ごとの順の値（0 が先。今の斜めは 1 − 斜めの位置。GDR-ANIM-056）と時間の値。None なら雪崩なし
+pub(super) fn plan(groups: &[usize], ava: Option<(&[f64], &AvTime)>) -> Plan {
     let n = groups.len();
     let members: Vec<Vec<usize>> = (0..G).map(|g| (0..n).filter(|&i| groups[i] == g).collect()).collect();
     let (mut launch, mut dur) = (vec![f64::INFINITY; n], vec![0.0; n]);
@@ -66,7 +66,7 @@ pub(super) fn plan(groups: &[usize], diag: Option<&[f64]>) -> Plan {
     let aval = vec![false; n];
     let mut av = None;
     // 雪崩: 大の箱の後、中・小・極小をまとめた箱で 3 つの雪崩を重ねる（GDR-ANIM-008）。中・小・極小がすべて空なら雪崩なし
-    let gs = diag.and_then(|_| [2, 3, 4, 5].into_iter().find(|&g| !members[g].is_empty()));
+    let gs = ava.and_then(|_| [2, 3, 4, 5].into_iter().find(|&g| !members[g].is_empty()));
     let mut t0 = 1.5;
     let mut stops = Vec::new();
     for g in 0..G {
@@ -79,21 +79,21 @@ pub(super) fn plan(groups: &[usize], diag: Option<&[f64]>) -> Plan {
         let st = t0 + SLIDE + WAIT;
         let k = m.len();
         if gs == Some(g) {
-            let d = diag.unwrap();
+            let (pv, t) = ava.unwrap();
             let mut tiers = Vec::new();
             let mut land: f64 = st;
             for (j, gg) in (g..G).filter(|&gg| !members[gg].is_empty()).enumerate() {
-                let ws = st + AV_LEN * AV_NEXT * j as f64;
+                let ws = st + t.len * t.next * j as f64;
                 tiers.push((gg, ws));
                 for &i in &members[gg] {
-                    launch[i] = ws + AV_LEN * AV_SPREAD * (1.0 - d[i].clamp(0.0, 1.0)) + AV_JITTER * rnd(i, 9);
+                    launch[i] = ws + t.len * t.spread * pv[i].clamp(0.0, 1.0) + t.jitter * rnd(i, 9);
                     dur[i] = FLY[gg];
                     land = land.max(launch[i] + dur[i]);
                 }
             }
             // 雪崩の終わりは位置によらない定数（コマの数・区切りの表と描く計画をそろえる）
             let &(gl, wl) = tiers.last().unwrap();
-            let land = (wl + AV_LEN * AV_SPREAD + AV_JITTER + FLY[gl]).max(land);
+            let land = (wl + t.len * t.spread + t.jitter + FLY[gl]).max(land);
             box_out[g] = land + LEAVE;
             t0 = box_out[g];
             av = Some(Avalanche { g, tiers, land });
@@ -137,9 +137,9 @@ pub(super) fn real(t: f64, stops: &[(f64, usize)], pause: f64) -> f64 {
 }
 
 /// コマの数（雪崩のときも、時刻はグループだけで決まる）
-pub fn frames(groups: &[usize], pause: f64, avalanche: bool) -> usize {
-    let z = vec![0.0; groups.len()];
-    let p = plan(groups, avalanche.then_some(&z[..]));
+pub fn frames(groups: &[usize], pause: f64, avalanche: Option<&AvTime>) -> usize {
+    let z = vec![1.0; groups.len()];
+    let p = plan(groups, avalanche.map(|t| (&z[..], t)));
     ((p.end + pause * p.stops.len() as f64) * FPS).ceil() as usize
 }
 
@@ -156,17 +156,17 @@ pub(super) fn rev(p: &Plan) -> Rev {
 }
 
 /// 逆向きの型のコマの数
-pub fn frames_rev(groups: &[usize], pause: f64, avalanche: bool) -> usize {
-    let z = vec![0.0; groups.len()];
-    let p = plan(groups, avalanche.then_some(&z[..]));
+pub fn frames_rev(groups: &[usize], pause: f64, avalanche: Option<&AvTime>) -> usize {
+    let z = vec![1.0; groups.len()];
+    let p = plan(groups, avalanche.map(|t| (&z[..], t)));
     let v = rev(&p);
     ((v.end + pause * v.stops.len() as f64 + R_HOLD) * FPS).ceil() as usize
 }
 
 /// 逆向きの型の区切りの時刻の表
-pub fn scenes_rev(groups: &[usize], pause: f64, avalanche: bool) -> Vec<Scene> {
-    let z = vec![0.0; groups.len()];
-    let p = plan(groups, avalanche.then_some(&z[..]));
+pub fn scenes_rev(groups: &[usize], pause: f64, avalanche: Option<&AvTime>) -> Vec<Scene> {
+    let z = vec![1.0; groups.len()];
+    let p = plan(groups, avalanche.map(|t| (&z[..], t)));
     let v = rev(&p);
     let a = v.a;
     let r = |t: f64| real(a - t, &v.stops, pause);
@@ -273,12 +273,11 @@ pub fn cue_text(rows: &[(f64, &str, f64)], digits: usize) -> String {
 
 /// 合図の表（GDR-ANIM-029）。時刻は、その出来事が初めて映るコマの時刻（コマの番号 ÷ 30）。
 /// 図形の位置で雪崩の着地が決まるので、図形を受け取る。逆向きの型には使わない
-pub fn cues(shapes: &[Shape], w: usize, h: usize, pause: f64, avalanche: bool, full_finale: bool, c: &CueCfg) -> Vec<Cue> {
+pub fn cues(shapes: &[Shape], w: usize, h: usize, pause: f64, avalanche: Option<&AvTime>, order: Option<&OrderCfg>, full_finale: bool, c: &CueCfg) -> Vec<Cue> {
     let grp = groups(shapes, w, h);
     let areas: Vec<f64> = shapes.iter().map(|s| area(&polygon(&s.e))).collect();
-    let (wf, hf) = (w as f64, h as f64);
-    let diag: Vec<f64> = shapes.iter().map(|s| { let (x, y) = s.e.center(); ((x / wf + y / hf) / 2.0).clamp(0.0, 1.0) }).collect();
-    let p = plan(&grp, avalanche.then_some(&diag[..]));
+    let pv = pattern::av_values(shapes, w, h, order);
+    let p = plan(&grp, avalanche.map(|t| (&pv[..], t)));
     let total = frames(&grp, pause, avalanche);
     // コマごとの描く時刻（増える一方）。出来事の時刻 x が初めて映るコマ: 描く時刻が x 以上（strict なら x より大きい）
     let tw: Vec<f64> = (0..total).map(|f| warp(f as f64 / FPS, &p.stops, pause)).collect();
@@ -326,9 +325,9 @@ pub fn cues(shapes: &[Shape], w: usize, h: usize, pause: f64, avalanche: bool, f
 }
 
 /// 区切りの時刻の表（実際の時刻）
-pub fn scenes(groups: &[usize], pause: f64, avalanche: bool) -> Vec<Scene> {
-    let z = vec![0.0; groups.len()];
-    let p = plan(groups, avalanche.then_some(&z[..]));
+pub fn scenes(groups: &[usize], pause: f64, avalanche: Option<&AvTime>) -> Vec<Scene> {
+    let z = vec![1.0; groups.len()];
+    let p = plan(groups, avalanche.map(|t| (&z[..], t)));
     let r = |t: f64| real(t, &p.stops, pause);
     // 止める所から始まる場面は、止める前の時刻から（止めている間はその場面）
     let rs = |t: f64| real(t, &p.stops, pause) - if p.stops.iter().any(|&(q, _)| q == t) { pause } else { 0.0 };

@@ -147,6 +147,17 @@ case_ box_texts "$img" a.svg "${bx[@]}" --parts-texts quiz --parts-hype --title 
 case_ box_tall "$img" a.svg "${bx[@]}" --aspect 9:16 --parts-avalanche
 # 全画面の完成形のぼかした地（box_blur）と元の解像度の写真（GDR-DEV-015 の段 0）
 case_ box_quiz "$img" a.svg "${bx[@]}" --parts-quiz
+# 部品が飛ぶ順（GDR-ANIM-056）: 雪崩の型・点・範囲・点の順・順位と段ごと・時間の値・逆向き・ストリーム UI・-j
+case_ order_spiral "$img" a.svg "${bx[@]}" --parts-avalanche --parts-order-pattern spiral --parts-order-at 40%,50% --parts-order-turns 2
+case_ order_area "$img" a.svg "${bx[@]}" --parts-avalanche --parts-order-area 50%,0%,100%,50%:ring+25%,75%,20% --parts-order-pattern cloud --parts-order-overlap 0.3
+case_ order_seq "$img" a.svg "${bx[@]}" --parts-avalanche --parts-order-pattern ring,square --parts-order-at 10%,10%+90%,90% --parts-order-at-mode seq --parts-order-invert off,on
+case_ order_rank "$img" a.svg "${bx[@]}" --parts-avalanche --parts-order-pattern random,tiles,scan --parts-order-spacing rank --parts-order-seed 3 --parts-avalanche-len 5 --parts-avalanche-next 0.2 --parts-avalanche-jitter 0
+case_ order_rev "$img" a.svg "${bx[@]}" --parts-reverse --parts-order-pattern petal --parts-order-at 60%,40%
+case_ order_rank_j1 "$img" a.svg "${bx[@]}" --parts-avalanche --parts-order-pattern random,tiles,scan --parts-order-spacing rank --parts-order-seed 3 --parts-avalanche-len 5 --parts-avalanche-next 0.2 --parts-avalanche-jitter 0 -j 1
+st=(--style mosaic -n 300 -s 200 --parts p.mp4 --parts-ui stream --parts-stream-build 2 --parts-stream-hold 0 --parts-stream-fade 0 --parts-stream-end 0 --parts-stream-lead 0.2)
+case_ order_stream "$img" a.svg "${st[@]}" --parts-order-pattern ring --parts-order-at 30%,40%+70%,60%
+case_ order_stream_area "$img" a.svg "${st[@]}" --parts-order-area 0,0,200,200:sweep --parts-order-group none --parts-order-pattern wave
+case_ order_stream_j3 "$img" a.svg "${st[@]}" --parts-order-pattern ring --parts-order-at 30%,40%+70%,60% -j 3
 # コマを並列に描く（GDR-PERF-003 の段 0）: -j を変えても同じ出力か。数字の列のメーター・印・止め・流し／下地と紙吹雪／ほかの UI・カメラ・アニメ
 case_ par_mark_j1 "$img" a.svg "${c[@]}" "${b[@]}" --parts-hype-meter-digits-mark 20-25 --parts-hype-meter-digits-mark-step 0.1 --parts-hype-meter-digits-mark-hold 0.5 --parts-hype-meter-digits-mark-scroll 0.05 --parts-hype-meter-digits-mark-color 00ff00 -j 1
 case_ par_mark_j3 "$img" a.svg "${c[@]}" "${b[@]}" --parts-hype-meter-digits-mark 20-25 --parts-hype-meter-digits-mark-step 0.1 --parts-hype-meter-digits-mark-hold 0.5 --parts-hype-meter-digits-mark-scroll 0.05 --parts-hype-meter-digits-mark-color 00ff00 -j 3
@@ -240,6 +251,12 @@ done <<'EOF'
 --orbit o.mp4 --orbit-to x.png --orbit-piece-sharp 5
 --orbit o.mp4 --orbit-to x.png --orbit-piece needle --orbit-piece-rough 0.5
 --orbit o.mp4 --orbit-to x.png --orbit-piece needle --orbit-piece-change 3,70,28
+-n 300 --parts p.mp4 --parts-order-pattern ring
+-n 300 --parts p.mp4 --parts-ui stream --parts-avalanche-len 9
+-n 300 --parts p.mp4 --parts-avalanche --parts-order-turns 4
+-n 300 --parts p.mp4 --parts-avalanche --parts-order-at 1,2+3,4 --parts-order-at-mode seq --parts-order-area 0,0,5,5
+-n 300 --parts p.mp4 --parts-avalanche --parts-order-area 5000,5000,6000,6000
+--shape digit --digit-order pi -n 300 --parts p.mp4 --parts-ui stream --parts-order-pattern ring
 --song s.mp4
 --song s.mp4 --song-music /dev/null
 --song s.mp4 --song-music "$work/song.wav" --song-start 5

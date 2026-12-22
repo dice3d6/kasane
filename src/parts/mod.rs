@@ -8,6 +8,7 @@ use crate::movie::{Open, Sink};
 use crate::quiz::{self, Item, Overlay};
 use std::f64::consts::PI;
 
+pub mod pattern;
 pub mod shot;
 pub mod stream;
 mod paint;
@@ -76,11 +77,8 @@ const TITLE_BAND: f64 = 72.0;
 const TITLE_FS: f64 = 56.0;
 const TITLE_MIN: f64 = 40.0;
 const CROP_MAX: f64 = 0.25;
-/// 雪崩（GDR-ANIM-008）: 1 つの雪崩の長さ・位置に比例する部分・揺らし・次の雪崩までの間（長さに対する比）
-const AV_LEN: f64 = 8.0;
-const AV_SPREAD: f64 = 0.85;
-const AV_JITTER: f64 = 0.3;
-const AV_NEXT: f64 = 0.4;
+/// 雪崩（GDR-ANIM-008）の長さ・位置に比例する部分・揺らし・次の雪崩までの間は `pattern::AvTime`（既定は前の定数。GDR-ANIM-056）
+pub use pattern::{AvTime, OrderCfg};
 /// ラベルの帯の高さ・大きな文字の帯の高さ
 const LH: usize = 56;
 const BH: usize = 120;
@@ -99,8 +97,10 @@ pub struct Input<'a> {
     /// 文言（7 つの席。空なら出さない）と、場面ごとに止める長さ（秒）
     pub texts: Option<[String; SEATS]>,
     pub pause: f64,
-    /// 雪崩の演出（GDR-ANIM-008）
-    pub avalanche: bool,
+    /// 雪崩の演出（GDR-ANIM-008）と、その時間の値（`--parts-avalanche-*`。GDR-ANIM-056）。None なら雪崩なし
+    pub avalanche: Option<AvTime>,
+    /// 部品が飛ぶ順（`--parts-order-*`。GDR-ANIM-056）。箱 UI は雪崩の段の順、ストリーム UI は列の順。None なら今の順
+    pub order: Option<OrderCfg>,
     /// 横長（1280×720。GDR-ANIM-010）
     pub landscape: bool,
     /// 完成形を答えの文字なしで画面いっぱいの写真にする（クイズの演出。GDR-ANIM-011・016）

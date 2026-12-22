@@ -1063,6 +1063,20 @@ pub(super) fn check_parts_sound(o: &Opt) -> Result<(), String> {
     Ok(())
 }
 
+/// 検査: 部品が飛ぶ順（--parts-order-*）と雪崩の時間の値（--parts-avalanche-*）。雪崩にするかが決まった後（GDR-ANIM-056）
+pub(super) fn check_order(o: &Opt) -> Result<(), String> {
+    parts::pattern::check(&o.order_set, &o.av_set, o.parts_stream, o.parts.is_some() && o.parts_avalanche && !o.parts_stream && !o.parts_shot)?;
+    // ストリーム UI の数字の図形で、列の順に意味があるときは並べ替えない（円周率や文が読めなくなる）
+    if o.parts_stream
+        && let Some(k) = o.order_set.given()
+        && o.kinds.only() == Some(Kind::Glyph)
+        && (!matches!(o.digit_set.str("order"), "free" | "random") || !o.digit_set.str("order-text").is_empty() || !o.digit_set.str("order-file").is_empty())
+    {
+        return Err(format!("{k} は、数字の図形の列の順に意味があるとき（--digit-order が free・random でない・--digit-order-text・--digit-order-file）は使えません（並べ替えると列が読めなくなる）"));
+    }
+    Ok(())
+}
+
 /// 検査と値を決める所: 逆向きの型・**クイズの演出（`parts_quiz`）と雪崩（`parts_avalanche`）を決める**・文言の数・題・`--quiz-texts`・`--answer`・`--quiz` と `--movie` の拡張子
 pub(super) fn settle_parts(o: &mut Opt) -> Result<(), String> {
     if o.hype && o.parts_reverse {

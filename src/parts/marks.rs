@@ -163,9 +163,8 @@ pub fn stretch(inp: &Input) -> Result<Option<Stretch>, String> {
     }
     zs.sort_by_key(|z| z.a);
     let grp = groups(inp.shapes, inp.w, inp.h);
-    let (w, hh) = (inp.w as f64, inp.h as f64);
-    let diag: Vec<f64> = inp.shapes.iter().map(|s| { let (x, y) = s.e.center(); ((x / w + y / hh) / 2.0).clamp(0.0, 1.0) }).collect();
-    let p = plan(&grp, inp.avalanche.then_some(&diag[..]));
+    let pv = super::pattern::av_values(inp.shapes, inp.w, inp.h, inp.order.as_ref());
+    let p = plan(&grp, inp.avalanche.as_ref().map(|t| (&pv[..], t)));
     let mut land: Vec<f64> = (0..inp.shapes.len()).map(|i| real(p.launch[i] + p.dur[i], &p.stops, inp.pause)).collect();
     land.sort_by(f64::total_cmp);
     // 見える桁の数: メーターの幅 ÷ 数字 1 つの幅（MeterChars::new と同じ幅）

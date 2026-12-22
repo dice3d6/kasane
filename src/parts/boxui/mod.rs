@@ -74,13 +74,13 @@ fn prepare<'a>(inp: &'a Input) -> Result<Prep<'a>, String> {
     let n = inp.shapes.len();
     let grp = groups(inp.shapes, inp.w, inp.h);
     let (w, h) = (inp.w as f64, inp.h as f64);
-    // 雪崩の斜めの位置（図形の中心。0 = 左上・1 = 右下）
-    let diag: Vec<f64> = inp.shapes.iter().map(|s| { let (x, y) = s.e.center(); ((x / w + y / h) / 2.0).clamp(0.0, 1.0) }).collect();
-    let p = plan(&grp, inp.avalanche.then_some(&diag[..]));
+    // 雪崩の順の値（0 が先。何も付けなければ 1 − 斜めの位置。GDR-ANIM-008・056）
+    let pv = crate::parts::pattern::av_values(inp.shapes, inp.w, inp.h, inp.order.as_ref());
+    let p = plan(&grp, inp.avalanche.as_ref().map(|t| (&pv[..], t)));
     let pause = inp.pause;
     // 印の桁のスロー（GDR-FIT-016 の追記）: 延びた分だけコマを足す
     let slow_mo = stretch(inp)?;
-    let total = if inp.reverse { frames_rev(&grp, pause, inp.avalanche) } else { frames(&grp, pause, inp.avalanche) } + (inp.extra * FPS).round() as usize + slow_mo.as_ref().map_or(0, |s| (s.extra() * FPS).round() as usize);
+    let total = if inp.reverse { frames_rev(&grp, pause, inp.avalanche.as_ref()) } else { frames(&grp, pause, inp.avalanche.as_ref()) } + (inp.extra * FPS).round() as usize + slow_mo.as_ref().map_or(0, |s| (s.extra() * FPS).round() as usize);
     let rv = rev(&p);
     let lay = layout_m(inp.w, inp.h, inp.landscape, inp.title.is_some(), inp.hype.as_ref().filter(|h| h.meter).map(|h| (h.meter_pos, h.meter_h)));
     let Layout { dim, sc, pw, ph, ox, oy, ly, bx0, by0, bx1, by1, tx, tw: txw, meter: meter_box, meter_over } = lay;
@@ -493,7 +493,7 @@ pub fn write<S: Sink>(inp: &Input, fc: &crate::movie::FrameCfg, open: impl Open<
         Ok(())
     }, |w| &w.bytes).map_err(|e| format!("部品箱: {e}"))?;
     let out = mov.finish().map_err(|e| format!("部品箱: {e}"))?;
-    let mut table = if inp.reverse { scenes_rev(&pr.grp, pr.pause, inp.avalanche) } else { scenes(&pr.grp, pr.pause, inp.avalanche) };
+    let mut table = if inp.reverse { scenes_rev(&pr.grp, pr.pause, inp.avalanche.as_ref()) } else { scenes(&pr.grp, pr.pause, inp.avalanche.as_ref()) };
     // 完成形を延ばした分は、区切りの表の最後の行だけに足す（GDR-IO-019）
     if let Some(last) = table.last_mut() {
         last.end += inp.extra;

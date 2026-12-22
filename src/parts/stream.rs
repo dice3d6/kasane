@@ -163,6 +163,10 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     let dg = inp.digit.as_deref();
     let meter = dg.map(|d| d.meter()).unwrap_or_default();
     let n = inp.shapes.len();
+    // 部品が飛ぶ順（--parts-order-*。GDR-ANIM-056）: 列の k 番目の図形の元の番号。並べ替えても重ねる絵は置いた順（完成形は SVG と同じ）
+    let perm: Option<Vec<usize>> = inp.order.as_ref().map(|c| super::pattern::stream_order(inp.shapes, inp.w, inp.h, c));
+    let owned: Option<Vec<Shape>> = perm.as_ref().map(|p| p.iter().map(|&i| inp.shapes[i]).collect());
+    let shapes: &[Shape] = owned.as_deref().unwrap_or(inp.shapes);
     let (sw, sh) = if inp.landscape { (H, W) } else { (W, H) };
     let dim = (sw, sh);
     let (w, h) = (inp.w as f64, inp.h as f64);
@@ -184,8 +188,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     };
     let dot = if meter.point { pitch * 0.5 } else { 0.0 };
     // 列の字の真ん中の位置（左の端から）: 字ごとの幅を足していく。丸ごとの顔文字がなければ i × pitch（円周率は小数点の分）
-    let widths: Vec<f64> = inp
-        .shapes
+    let widths: Vec<f64> = shapes
         .iter()
         .map(|sh_| match (&sh_.e, dg) {
             (Geom::Glyph { d, .. }, Some(dg)) if whole(*d as usize) => (2.0 * dg.glyphs.g[*d as usize].hw * half * 1.12).ceil(),
@@ -200,8 +203,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     let ty = sh as f64 * s.num("y");
     let vis = (sw as f64 / pitch).ceil() as usize + 1;
     // 図形ごとの形（真ん中が原点・半径か字の高さの半分が 1）と、評価の座標での大きさ・向き
-    let unit: Vec<(Outline, f64, f64)> = inp
-        .shapes
+    let unit: Vec<(Outline, f64, f64)> = shapes
         .iter()
         .map(|sh_| match (&sh_.e, dg) {
             (Geom::Glyph { e, d }, Some(dg)) => (Outline { convex: false, cs: dg.glyphs.g[*d as usize].contours.clone() }, e.ry, e.a.sin().atan2(e.a.cos())),
@@ -256,8 +258,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
         Outline { convex: o.convex, cs: o.cs.iter().map(|c| c.iter().map(|q| (x + k * (q.0 * co - q.1 * si), y + k * (q.0 * si + q.1 * co))).collect()).collect() }
     };
     // 図形の行き先（画面の座標）・向き（-π〜π）・大きさ（形の真ん中は、数字なら字の箱の真ん中・ほかは頂点の平均）
-    let dest: Vec<(f64, f64, f64, f64)> = inp
-        .shapes
+    let dest: Vec<(f64, f64, f64, f64)> = shapes
         .iter()
         .enumerate()
         .map(|(i, sh_)| {
@@ -275,8 +276,8 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     // 列の見た目: 数字の text は列の色（印は印の色）でまっすぐ、part とほかの図形は部品の色と向きのまま（数字の印は印の色）
     let part = dg.is_none() || s.str("look") == "part";
     // 字でない図形（文の順を図形で補ったもの。GDR-FIT-021）はいつも part
-    let part_i = |i: usize| part || !matches!(inp.shapes[i].e, Geom::Glyph { .. });
-    let tick_col = |i: usize| if let Some(c) = mcol[i] { c } else if part_i(i) { inp.shapes[i].color } else { col_t };
+    let part_i = |i: usize| part || !matches!(shapes[i].e, Geom::Glyph { .. });
+    let tick_col = |i: usize| if let Some(c) = mcol[i] { c } else if part_i(i) { shapes[i].color } else { col_t };
     let tick_ang = |i: usize| if part_i(i) { unit[i].2 } else { 0.0 };
     let landed = |i: usize| place(i, dest[i].0, dest[i].1, dest[i].2, dest[i].3);
     let al = inp.alpha;
@@ -312,16 +313,34 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
     let mut gcanvas: Option<Vec<f64>> = inp.ground.as_ref().map(|g| g.px.clone());
     let mut under = Vec::new();
     let mut painted = 0usize;
+    // 並べ替えたとき: 着いた列の数・元の番号ごとに着いたか・元の番号 → 列の番号（頭から途切れずに着いた分だけを絵に重ねておく）
+    let mut landed_k = 0usize;
+    let mut arrived = vec![false; n];
+    let mut col_of = vec![0usize; n];
+    if let Some(p) = &perm {
+        for (k, &i) in p.iter().enumerate() {
+            col_of[i] = k;
+        }
+    } else {
+        for (k, c) in col_of.iter_mut().enumerate() {
+            *c = k;
+        }
+    }
     let mut mov = open(sw, sh, total).map_err(|e| format!("流れる部品: {e}"))?;
     let mut bytes = vec![0u8; sw * sh * 3];
     let mut buf = vec![0.0; sw * sh * 3];
     let (lead, d0) = (s.num("lead"), s.num("start"));
     for f in 0..total {
         let p = pl.to_p(f as f64 / FPS);
-        while painted < n && pl.launch[painted] + pl.fly <= p {
-            fill_shape(&mut canvas, dim, &landed(painted), inp.shapes[painted].color, al, Some(clip), 0.0);
+        while landed_k < n && pl.launch[landed_k] + pl.fly <= p {
+            arrived[perm.as_ref().map_or(landed_k, |q| q[landed_k])] = true;
+            landed_k += 1;
+        }
+        while painted < n && arrived[painted] {
+            let k = col_of[painted];
+            fill_shape(&mut canvas, dim, &landed(k), shapes[k].color, al, Some(clip), 0.0);
             if let Some(gc) = gcanvas.as_mut() {
-                fill_shape(gc, dim, &landed(painted), inp.shapes[painted].color, al, Some(clip), 0.0);
+                fill_shape(gc, dim, &landed(k), shapes[k].color, al, Some(clip), 0.0);
             }
             painted += 1;
         }
@@ -335,6 +354,15 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
             _ => {
                 buf.copy_from_slice(&canvas);
                 gcanvas = None;
+            }
+        }
+        // 並べ替えたとき、頭から続く分より後ろの番号で先に着いた図形を、その上に番号の順に描く（置いた順に重ねた絵と同じ）
+        if perm.is_some() {
+            for j in painted..n {
+                if arrived[j] {
+                    let k = col_of[j];
+                    fill_shape(&mut buf, dim, &landed(k), shapes[k].color, al, Some(clip), 0.0);
+                }
             }
         }
         // 写真へ移る（描いた絵の上に写真を混ぜる）
@@ -391,7 +419,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
             }
         }
         // 飛んでいる数字: 左の端（列の上の真ん中）から、膨らんだ道で絵の場所へ。向き・大きさ・色・濃さが図形に移る
-        let j0 = pl.launch.partition_point(|&l| l + pl.fly <= p).max(painted);
+        let j0 = pl.launch.partition_point(|&l| l + pl.fly <= p).max(landed_k);
         for i in j0..k {
             let u = ((p - pl.launch[i]) / pl.fly).clamp(0.0, 1.0);
             let e = ease(u);
@@ -401,7 +429,7 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
             let x = (1.0 - e).powi(2) * sx + 2.0 * (1.0 - e) * e * cx + e * e * dx;
             let y = (1.0 - e).powi(2) * sy + 2.0 * (1.0 - e) * e * cy + e * e * dy;
             let c0 = tick_col(i);
-            let c1 = inp.shapes[i].color;
+            let c1 = shapes[i].color;
             let col: [f64; 3] = std::array::from_fn(|q| c0[q] + (c1[q] - c0[q]) * e);
             let kk = half * (dk / half).powf(e);
             fill_shape(&mut buf, dim, &place(i, x, y, tick_ang(i) + (da - tick_ang(i)) * e, kk), col, 1.0 + (al - 1.0) * e, None, 1.0);
@@ -447,6 +475,50 @@ pub fn write<S: Sink>(inp: &Input, s: &Set, open: impl Open<S>) -> Result<(S::Ou
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 最後のコマだけを取っておく出口
+    struct Last(Vec<u8>);
+    impl Sink for Last {
+        type Out = Vec<u8>;
+        fn push(&mut self, rgb: &[u8]) -> std::io::Result<()> {
+            self.0.clear();
+            self.0.extend_from_slice(rgb);
+            Ok(())
+        }
+        fn finish(self) -> std::io::Result<Vec<u8>> {
+            Ok(self.0)
+        }
+    }
+
+    #[test]
+    fn reorder_keeps_final_picture() {
+        // 部品が飛ぶ順で列を並べ替えても、重ねる絵は置いた順なので、最後のコマは並べ替えないときと同じ（GDR-ANIM-056）
+        use crate::geom::Ellipse;
+        let (w, h) = (60, 40);
+        let shapes: Vec<Shape> = (0..40)
+            .map(|k| {
+                let r = 14.0 - k as f64 * 0.3;
+                Shape { e: Geom::Ellipse(Ellipse { x: 3.0 + (k * 7 % 55) as f64, y: 3.0 + (k * 11 % 35) as f64, rx: r, ry: r * 0.6, a: k as f64 * 0.4 }), color: [(k * 6) as f64, 200.0 - (k * 4) as f64, 90.0], delta: 0.0 }
+            })
+            .collect();
+        let photo = vec![128.0; w * h * 3];
+        let mask = vec![true; w * h];
+        let mut st = defaults();
+        for (k, v) in [("build", "2"), ("lead", "0.1"), ("hold", "0"), ("fade", "0"), ("end", "0")] {
+            st.force(k, v).unwrap();
+        }
+        let run = |order: Option<OrderCfg>| {
+            let inp = Input { shapes: &shapes, alpha: 0.5, base: [100.0; 3], photo: &photo, mask: &mask, w, h, texts: None, pause: 0.0, avalanche: None, order, landscape: false, full_finale: false, hi: None, reverse: false, title: None, burst: false, hype: None, extra: 0.0, finale_text: None, digit: None, script: None, ground: None };
+            write(&inp, &st, |_, _, _| Ok(Last(Vec::new()))).unwrap().0
+        };
+        let base = run(None);
+        let mut os = super::super::pattern::defaults();
+        os.force("pattern", "spiral").unwrap();
+        os.force("group", "none").unwrap();
+        let c = OrderCfg::from(&os, w, h, w, h).unwrap();
+        assert_ne!(super::super::pattern::stream_order(&shapes, w, h, &c), (0..40).collect::<Vec<_>>());
+        assert_eq!(run(Some(c)), base);
+    }
 
     #[test]
     fn plan_builds_and_slows() {

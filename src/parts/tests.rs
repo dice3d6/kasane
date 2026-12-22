@@ -1,5 +1,7 @@
 use super::*;
 
+const AV: Option<&AvTime> = Some(&AvTime::DEFAULT);
+
 /// 画面の中の描く場所（GDR-FIT-025）: ストリーム UI・撃ち込む UI は画面に収まる大きさで真ん中・箱 UI は配置のまま
 #[test]
 fn pic_rects() {
@@ -15,15 +17,15 @@ fn groups_and_timing() {
     assert_eq!([5.0, 3.0, 1.0, 0.2, 0.05, 0.01].map(group), [0, 0, 1, 2, 3, 4]);
     // 空のグループは箱を出さず、時刻は場面の順に増える
     let grp = vec![0, 0, 2, 2, 2, 4];
-    let s = scenes(&grp, PAUSE, false);
+    let s = scenes(&grp, PAUSE, None);
     assert_eq!(s.len(), 3 + 3);
     assert!(s.windows(2).all(|w| w[0].start < w[1].start && w[0].start <= w[0].end));
     // 場面はすき間なく続く（しめの間 → はじける → 完成形）。終わりは全体の長さ
     let k = s.len();
     assert!((s[k - 2].start - s[k - 3].end).abs() < 1e-9 && (s[k - 1].start - s[k - 2].end).abs() < 1e-9);
-    assert!((s[k - 1].end * FPS).ceil() as usize == frames(&grp, PAUSE, false));
+    assert!((s[k - 1].end * FPS).ceil() as usize == frames(&grp, PAUSE, None));
     // 止める所ごとにコマが増える（箱 3 つ・しめの間・完成形 = 5 か所）
-    assert_eq!(frames(&grp, 0.5, false) - frames(&grp, 0.0, false), 75);
+    assert_eq!(frames(&grp, 0.5, None) - frames(&grp, 0.0, None), 75);
     // 止めている間は時刻が進まない
     let p = plan(&grp, None);
     let (s0, _) = p.stops[0];
@@ -66,7 +68,7 @@ fn cue_table() {
         sh.push(Shape { e: Geom::Ellipse(Ellipse { x: 5.0 + k as f64, y: 50.0 + (k % 7) as f64, rx: 0.6, ry: 0.5, a: 0.0 }), color: [1.0; 3], delta: 0.0 });
     }
     let c = CueCfg { merge: 0.08, merge_av: 0.1, full: 20.0, big_to: 2 };
-    let q = cues(&sh, 100, 100, PAUSE, true, true, &c);
+    let q = cues(&sh, 100, 100, PAUSE, AV, None, true, &c);
     let count = |k: CueKind, q: &[Cue]| q.iter().filter(|x| x.kind == k).count();
     assert_eq!((count(CueKind::Charge, &q), count(CueKind::Reveal, &q), count(CueKind::Finale, &q)), (1, 1, 1));
     // 時刻はコマの時刻・増える順・強さは 0〜1
@@ -74,28 +76,28 @@ fn cue_table() {
     assert!(q.windows(2).all(|w| w[0].t <= w[1].t));
     // 区切りの表と同じ時刻（charge はしめの間の始まり・reveal ははじけるの始まり）
     let grp = groups(&sh, 100, 100);
-    let sc = scenes(&grp, PAUSE, true);
+    let sc = scenes(&grp, PAUSE, AV);
     let at = |n: &str| sc.iter().find(|x| x.name == n).unwrap().start;
     let tq = |k: CueKind| q.iter().find(|x| x.kind == k).unwrap().t;
     assert!((tq(CueKind::Charge) - at("しめの間")).abs() < 1.0 / FPS + 1e-9);
     assert!((tq(CueKind::Reveal) - at("はじける")).abs() < 1.0 / FPS + 1e-9);
     // 全画面の finale は止めた後（完成形の場面の始まり + 止める長さ）
     assert!(tq(CueKind::Finale) >= at("完成形（写真）") + PAUSE - 1e-9);
-    assert!((cues(&sh, 100, 100, PAUSE, true, false, &c).iter().find(|x| x.kind == CueKind::Finale).unwrap().t - at("完成形（写真）")).abs() < 1.0 / FPS + 1e-9);
+    assert!((cues(&sh, 100, 100, PAUSE, AV, None, false, &c).iter().find(|x| x.kind == CueKind::Finale).unwrap().t - at("完成形（写真）")).abs() < 1.0 / FPS + 1e-9);
     // 着地: 全部で図形の数ぶん（まとめた数の和）。land と big は分かれ、big_to 0 で big なし
     let n_land = |q: &[Cue], full: f64| q.iter().filter(|x| x.kind == CueKind::Land).map(|x| (x.strength * full).round()).sum::<f64>();
     let c1 = CueCfg { full: 1000.0, ..c };
-    let q1 = cues(&sh, 100, 100, PAUSE, true, true, &c1);
+    let q1 = cues(&sh, 100, 100, PAUSE, AV, None, true, &c1);
     assert_eq!(n_land(&q1, 1000.0) as usize, 60);
     assert!(count(CueKind::Big, &q1) >= 1);
-    let q0 = cues(&sh, 100, 100, PAUSE, true, true, &CueCfg { big_to: 0, full: 1000.0, ..c });
+    let q0 = cues(&sh, 100, 100, PAUSE, AV, None, true, &CueCfg { big_to: 0, full: 1000.0, ..c });
     assert_eq!(count(CueKind::Big, &q0), 0);
     assert_eq!(n_land(&q0, 1000.0) as usize, 62);
     // 幅を広げると行が減る
-    let wide = cues(&sh, 100, 100, PAUSE, true, true, &CueCfg { merge: 1.0, merge_av: 1.0, ..c });
+    let wide = cues(&sh, 100, 100, PAUSE, AV, None, true, &CueCfg { merge: 1.0, merge_av: 1.0, ..c });
     assert!(count(CueKind::Land, &wide) < count(CueKind::Land, &q));
     // 止める長さを変えると、実際の時刻で後ろへ動く
-    let q2 = cues(&sh, 100, 100, 1.0, true, true, &c);
+    let q2 = cues(&sh, 100, 100, 1.0, AV, None, true, &c);
     assert!(q2.iter().find(|x| x.kind == CueKind::Reveal).unwrap().t > tq(CueKind::Reveal));
 }
 
@@ -121,11 +123,11 @@ fn hype_shake() {
 fn burst_names() {
     // はじけないときは名前だけ変わり、時刻は同じ（GDR-ANIM-022）
     let grp = vec![0, 0, 2, 2, 2, 4];
-    let a = scenes(&grp, PAUSE, true);
-    let b = without_burst(scenes(&grp, PAUSE, true));
+    let a = scenes(&grp, PAUSE, AV);
+    let b = without_burst(scenes(&grp, PAUSE, AV));
     assert!(a.iter().zip(&b).all(|(x, y)| x.start == y.start && x.end == y.end));
     assert!(a.iter().any(|s| s.name == "はじける") && b.iter().any(|s| s.name == "写真へ移る") && b.iter().all(|s| s.name != "はじける"));
-    let r = without_burst(scenes_rev(&grp, PAUSE, true));
+    let r = without_burst(scenes_rev(&grp, PAUSE, AV));
     assert_eq!(r[1].name, "描いた絵へ移る（止める）");
 }
 
@@ -133,8 +135,9 @@ fn burst_names() {
 fn avalanche_plan() {
     // 大の箱の後、中・小・極小をまとめた箱で 3 つの雪崩。右下ほど早く飛び立ち、次の雪崩は前が終わる前に始まる（GDR-ANIM-008）
     let grp = vec![0, 1, 2, 2, 3, 3, 4, 4];
-    let d = vec![0.5, 0.5, 0.1, 0.9, 0.0, 1.0, 0.2, 0.8];
-    let p = plan(&grp, Some(&d));
+    let d = [0.5, 0.5, 0.1, 0.9, 0.0, 1.0, 0.2, 0.8];
+    let pd: Vec<f64> = d.iter().map(|x| 1.0 - x).collect();
+    let p = plan(&grp, Some((&pd[..], &AvTime::DEFAULT)));
     let av = p.av.as_ref().unwrap();
     assert_eq!(av.g, 2);
     assert_eq!(av.tiers.iter().map(|t| t.0).collect::<Vec<_>>(), vec![2, 3, 4]);
@@ -144,16 +147,16 @@ fn avalanche_plan() {
     assert!(av.tiers[2].1 < last1);
     assert!(p.box_in[3].is_nan() && p.box_in[4].is_nan() && !p.box_in[2].is_nan());
     // 中が空なら小から。中・小・極小がすべて空なら雪崩なし。特大・大が空ならまとめた箱が最初
-    assert_eq!(plan(&[0, 3, 4], Some(&[0.5; 3])).av.unwrap().g, 3);
-    assert!(plan(&[0, 1], Some(&[0.5; 2])).av.is_none());
-    assert_eq!(plan(&[2, 4], Some(&[0.5; 2])).av.unwrap().tiers.len(), 2);
+    assert_eq!(plan(&[0, 3, 4], Some((&[0.5; 3], &AvTime::DEFAULT))).av.unwrap().g, 3);
+    assert!(plan(&[0, 1], Some((&[0.5; 2], &AvTime::DEFAULT))).av.is_none());
+    assert_eq!(plan(&[2, 4], Some((&[0.5; 2], &AvTime::DEFAULT))).av.unwrap().tiers.len(), 2);
     // 位置を変えてもコマの数は同じ（終わりは定数）
-    let d2 = vec![1.0; 8];
-    assert_eq!(plan(&grp, Some(&d)).end, plan(&grp, Some(&d2)).end);
+    let d2 = [1.0; 8];
+    assert_eq!(plan(&grp, Some((&pd[..], &AvTime::DEFAULT))).end, plan(&grp, Some((&d2[..], &AvTime::DEFAULT))).end);
     // 区切りの表は止める所とつながり、コマの数と合う
-    let s = scenes(&grp, PAUSE, true);
+    let s = scenes(&grp, PAUSE, AV);
     assert!(s.iter().any(|x| x.name.starts_with("雪崩 3")) && s.iter().all(|x| x.start.is_finite() && x.end >= x.start));
-    assert_eq!((s.last().unwrap().end * FPS).ceil() as usize, frames(&grp, PAUSE, true));
+    assert_eq!((s.last().unwrap().end * FPS).ceil() as usize, frames(&grp, PAUSE, AV));
 }
 
 #[test]
@@ -161,12 +164,12 @@ fn reverse_plan() {
     // 逆向きの型: 区切りの表はつながり、終わりがコマの数と合う。雪崩は極小 → 小 → 中の順に戻る（GDR-ANIM-014）
     let grp = vec![0, 1, 2, 2, 3, 3, 4, 4];
     for av in [false, true] {
-        let s = scenes_rev(&grp, PAUSE, av);
+        let s = scenes_rev(&grp, PAUSE, av.then_some(&AvTime::DEFAULT));
         assert!(s.iter().all(|x| x.start.is_finite() && x.end >= x.start - 1e-9));
-        assert_eq!((s.last().unwrap().end * FPS).ceil() as usize, frames_rev(&grp, PAUSE, av));
+        assert_eq!((s.last().unwrap().end * FPS).ceil() as usize, frames_rev(&grp, PAUSE, av.then_some(&AvTime::DEFAULT)));
         assert_eq!(s[0].start, 0.0);
     }
-    let s = scenes_rev(&grp, PAUSE, true);
+    let s = scenes_rev(&grp, PAUSE, AV);
     let order: Vec<&str> = s.iter().filter(|x| x.name.starts_with("雪崩で戻る")).map(|x| x.name.as_str()).collect();
     assert!(order[0].contains("極小") && order[1].contains("（小") && order[2].contains("（中"));
     let st: Vec<f64> = s.iter().filter(|x| x.name.starts_with("雪崩で戻る")).map(|x| x.start).collect();
@@ -192,18 +195,18 @@ fn full_rects() {
 fn finer_tier() {
     // 6 つ目（超極小）の箱は時刻が延び、雪崩では 4 段目。席は極小と同じ（GDR-ANIM-012）
     let grp = vec![0, 1, 2, 3, 4, 5, 5];
-    let p = plan(&grp, Some(&[0.5; 7]));
+    let p = plan(&grp, Some((&[0.5; 7], &AvTime::DEFAULT)));
     assert_eq!(p.av.as_ref().unwrap().tiers.iter().map(|t| t.0).collect::<Vec<_>>(), vec![2, 3, 4, 5]);
     assert_eq!((seat(4), seat(5)), (4, 4));
-    let s = scenes(&grp, PAUSE, false);
+    let s = scenes(&grp, PAUSE, None);
     assert!(s.iter().any(|x| x.name.starts_with("箱 6（超極小")));
-    assert_eq!((s.last().unwrap().end * FPS).ceil() as usize, frames(&grp, PAUSE, false));
-    assert!(frames(&grp, PAUSE, false) > frames(&grp[..5], PAUSE, false));
+    assert_eq!((s.last().unwrap().end * FPS).ceil() as usize, frames(&grp, PAUSE, None));
+    assert!(frames(&grp, PAUSE, None) > frames(&grp[..5], PAUSE, None));
     // 超極小は図形が 3000 を超えるときだけ。極小のうち 0.01% 未満だけが移る
     assert_eq!([0.02, 0.005].map(|p| fine_group(p, false)), [4, 4]);
     assert_eq!([0.02, 0.005, 0.05].map(|p| fine_group(p, true)), [4, 5, 3]);
     // 超極小だけが残る絵でも雪崩になる
-    assert_eq!(plan(&[0, 5, 5], Some(&[0.5; 3])).av.unwrap().g, 5);
+    assert_eq!(plan(&[0, 5, 5], Some((&[0.5; 3], &AvTime::DEFAULT))).av.unwrap().g, 5);
 }
 
 #[test]

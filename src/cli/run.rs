@@ -89,6 +89,10 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
             say!("入力に透明な所があるので、不透明な所だけを描き、SVG の透明な所は透明のままにします");
         }
     }
+    // 部品が飛ぶ順の範囲の形（全部が絵の外など）は、絵の大きさが分かった所で描く前に確かめる（GDR-ANIM-056）
+    if o.order_set.given().is_some() {
+        parts::OrderCfg::from(&o.order_set, src.w, src.h, src.w, src.h)?;
+    }
     let lv = &LEVELS[o.quality];
     // 竜巻の足元は絵の中（描く前に確かめる。GDR-ANIM-020）
     // 野火の下の絵があるか（描く前に確かめる。GDR-ANIM-032）
@@ -664,9 +668,19 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
             std::array::from_fn(|i| v[i].clone())
         });
         let photo = work.orig.clone().unwrap_or_else(|| work.px.clone());
+        // 部品が飛ぶ順（--parts-order-*）と雪崩の時間の値（--parts-avalanche-*。GDR-ANIM-056）
+        let order = if o.order_set.given().is_some() { Some(parts::OrderCfg::from(&o.order_set, work.ow, work.oh, w, h)?) } else { None };
+        let avt = o.parts_avalanche.then(|| parts::AvTime::from(&o.av_set));
+        if let (Some(c), Some(_)) = (&order, &avt) {
+            let grp = parts::groups(&placed, w, h);
+            let tiers = (2..parts::G).filter(|&g| grp.contains(&g)).count();
+            if let Some(m) = parts::pattern::unused_note(c, tiers) {
+                say!("{m}");
+            }
+        }
         if o.parts_shot {
             // 撃ち込む UI（箱なし。照準を合わせて部品を撃ち込む。GDR-FIT-016 の追記）
-            let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts: None, pause: 0.0, avalanche: false, landscape: o.aspect == Some((16, 9)), full_finale: false, hi: None, reverse: false, burst: false, hype: None, extra: 0.0, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: None, digit: t.digit.clone(), script: None, ground: ground_of(o, &gpic, &t, avg)? };
+            let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts: None, pause: 0.0, avalanche: None, order: None, landscape: o.aspect == Some((16, 9)), full_finale: false, hi: None, reverse: false, burst: false, hype: None, extra: 0.0, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: None, digit: t.digit.clone(), script: None, ground: ground_of(o, &gpic, &t, avg)? };
             let scenes = parts::shot::write(&inp, &o.shot_set, movie::open_with_audio(mp4, audio_fn(o, &[], &placed, w, h)))?.1;
             let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
             let txt = iocheck::sidecar(mp4, ".txt");
@@ -674,7 +688,7 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
             say!("→ {mp4}（部品箱の動画・撃ち込む UI。{:.1} 秒）・{txt}（区切りの時刻）", scenes.last().map_or(0.0, |s| s.end));
         } else if o.parts_stream {
             // ストリーム UI（箱なし。数字の図形のほか、楕円・三角形・長方形も。GDR-FIT-016 の追記）
-            let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts: None, pause: 0.0, avalanche: false, landscape: o.aspect == Some((16, 9)), full_finale: false, hi: None, reverse: false, burst: false, hype: None, extra: 0.0, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: None, digit: t.digit.clone(), script: script_lines(o)?, ground: ground_of(o, &gpic, &t, avg)? };
+            let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts: None, pause: 0.0, avalanche: None, order: order.clone(), landscape: o.aspect == Some((16, 9)), full_finale: false, hi: None, reverse: false, burst: false, hype: None, extra: 0.0, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: None, digit: t.digit.clone(), script: script_lines(o)?, ground: ground_of(o, &gpic, &t, avg)? };
             let scenes = parts::stream::write(&inp, &o.stream_set, movie::open_with_audio(mp4, audio_fn(o, &[], &placed, w, h)))?.1;
             let table: String = scenes.iter().map(|s| format!("{:.1}\t{:.1}\t{}\n", s.start, s.end, s.name)).collect();
             let txt = iocheck::sidecar(mp4, ".txt");
@@ -682,10 +696,10 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
             say!("→ {mp4}（部品箱の動画・ストリーム UI。{:.1} 秒）・{txt}（区切りの時刻）", scenes.last().map_or(0.0, |s| s.end));
         } else {
         // 合図（GDR-ANIM-029）は描く前に決まる（効果音・ジングルが使う）。逆向きの型にはない
-        let q = if o.parts_reverse { Vec::new() } else { parts::cues(&placed, w, h, o.parts_pause, o.parts_avalanche, o.parts_quiz, &parts::CueCfg::from(&o.cue_set)) };
+        let q = if o.parts_reverse { Vec::new() } else { parts::cues(&placed, w, h, o.parts_pause, avt.as_ref(), order.as_ref(), o.parts_quiz, &parts::CueCfg::from(&o.cue_set)) };
         // ジングルを鳴り終わるまで見せるときの、完成形に足す秒（GDR-IO-019）
         let grp = parts::groups(&placed, w, h);
-        let len0 = if o.parts_reverse { parts::frames_rev(&grp, o.parts_pause, o.parts_avalanche) } else { parts::frames(&grp, o.parts_pause, o.parts_avalanche) } as f64 / 30.0;
+        let len0 = if o.parts_reverse { parts::frames_rev(&grp, o.parts_pause, avt.as_ref()) } else { parts::frames(&grp, o.parts_pause, avt.as_ref()) } as f64 / 30.0;
         let mut extra = jingle_extra(o, &q, len0)?;
         // 完成形の文字を読む時間まで延ばす（GDR-ANIM-030。ジングルの分と大きいほう）
         if o.finale_cta || !o.finale_texts.is_empty() {
@@ -699,7 +713,7 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
                 }
             }
         }
-        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: o.parts_avalanche, landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), hype: o.hype.then(|| hype::Hype::from(&o.hype_set)), extra, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) }, digit: t.digit.clone(), script: script_lines(o)?, ground: ground_of(o, &gpic, &t, avg)? };
+        let inp = parts::Input { shapes: &placed, alpha: t.params.alpha, base: avg, photo: &photo, mask: &t.mask, w, h, texts, pause: o.parts_pause, avalanche: avt, order: order.clone(), landscape: o.aspect == Some((16, 9)), full_finale: o.parts_quiz, hi: work.hi.as_ref().map(|(hw, hh, px)| (&px[..], *hw, *hh)), reverse: o.parts_reverse, burst: o.parts_burst.unwrap_or(true), hype: o.hype.then(|| hype::Hype::from(&o.hype_set)), extra, finale_text: if o.finale_cta || !o.finale_texts.is_empty() { Some(finale::FinaleText::from(&finale_rows(o), &o.finale_set)?) } else { None }, title: if o.parts_reverse { None } else { o.title.as_ref().map(|t| match t.split_once('|') { Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())), None => (t.trim().to_string(), None) }) }, digit: t.digit.clone(), script: script_lines(o)?, ground: ground_of(o, &gpic, &t, avg)? };
         // 印の桁のスロー（GDR-FIT-016 の追記）: 合図の時刻も動画の時刻にずらす
         let mut q = q;
         if let Some(st) = parts::stretch(&inp)? {

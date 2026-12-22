@@ -186,6 +186,8 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
         ground_set: ground::defaults(),
         parts_stream: false,
         stream_set: parts::stream::defaults(),
+        order_set: parts::pattern::defaults(),
+        av_set: parts::pattern::av_defaults(),
         parts_shot: false,
         shot_set: parts::shot::defaults(),
         parts_quiz: false,
@@ -515,6 +517,8 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
             s if o.orbit_set.take(s, &mut it)? => {}
             s if o.digit_set.take(s, &mut it)? => {}
             s if o.stream_set.take(s, &mut it)? => {}
+            s if o.order_set.take(s, &mut it)? => {}
+            s if o.av_set.take(s, &mut it)? => {}
             s if o.shot_set.take(s, &mut it)? => {}
             s if o.ground_set.take(s, &mut it)? => {}
             s if s.starts_with('-') && s.len() > 1 => {
@@ -598,6 +602,7 @@ pub(super) fn parse_args(args: impl Iterator<Item = String>) -> Result<Opt, Stri
     check_parts(&o)?;
     check_parts_sound(&o)?;
     settle_parts(&mut o)?;
+    check_order(&o)?;
     check_video(&mut o)?;
     // 絵を描いてから動画にする出口（GDR-ANIM-052〜054）
     check_shows(&mut o)?;
