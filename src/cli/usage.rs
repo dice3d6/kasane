@@ -187,7 +187,8 @@ fn effect_text() -> String {
       --effect-wind 度  風の向き（0 右へ・90 上へ・180 左へ・270 下へ。既定は種類ごと。sakura 180）
       --effect-amount 倍率  量（{EFFECT_AMOUNT}。既定 {amount}）
       --effect-count 枚数  量を「画面の中に同時に出ている枚数の平均」で（{EFFECT_COUNT}。sakura・petals・leaves。--effect-amount とは一緒に使えない）
-      --effect-len 秒  長さ（{EFFECT_LEN}。既定 {len}。頭と終わりがつながる。崩す族は一度きり）。散り方は --seed で変わる
+      --effect-len 秒  長さ（{EFFECT_LEN}。既定 {len}。頭と終わりがつながる。崩す族は一度きり）。散り方は --seed で変わる。
+                    野火の既定は、燃え継ぐ段の数 × {len}（--effect-fire-spread を書けば、その時間に合わせた長さ）
       --effect-dim 割合  背景を暗くする（{EFFECT_DIM}。既定 {dim}。光る族を明るい写真で見せるとき）
       --effect-alpha  エフェクトだけを透明付きの動画で（--effect は .mov。ProRes 4444。写真は入れない。編集ソフトで写真と重ねる。散る・降る・光る族と sway・motion・砂・野火。sway・motion は描く所の外が透明。砂・野火は崩れた所・燃え尽きた所が透明で、野火の重ね方は通常だけ）
       --effect-at X,Y  竜巻の足元・砂の崩れの始まり・野火の火の付く所・黒い穴の中心（元の絵の座標。tornado・tornado-away・tornado-build・sand・sand-away・wildfire・wildfire-away・

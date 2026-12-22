@@ -6,6 +6,12 @@ This is a translation; the Japanese `CHANGELOG.md` is primary.
 
 Versions follow [SemVer](https://semver.org/). The yardstick for compatibility is what the usage (`kasane -h all`, the README, and `docs/`) describes: breaking it raises the major number (2.0.0), adding to it raises the minor number (1.1.0), and fixes and speed-ups raise the patch number (1.0.1). The same version, the same environment, and the same settings give the same result (a new version may change the picture through fixes to the search; such changes are noted here).
 
+## 1.13.1 (2026-12-23)
+
+### Fixed
+
+- **Usage text:** the default of `--effect-len` now covers wildfire (15 seconds × the number of burning stages, or the length fitted to `--effect-fire-spread` if given). The behavior is unchanged
+
 ## 1.13.0 (2026-12-23)
 
 ### Added
