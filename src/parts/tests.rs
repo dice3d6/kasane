@@ -153,6 +153,20 @@ fn avalanche_plan() {
     // 位置を変えてもコマの数は同じ（終わりは定数）
     let d2 = [1.0; 8];
     assert_eq!(plan(&grp, Some((&pd[..], &AvTime::DEFAULT))).end, plan(&grp, Some((&d2[..], &AvTime::DEFAULT))).end);
+    // 雪崩の時間の値（GDR-ANIM-056）: 段の始まりは len × next ずつずれ、飛び立ちは len × spread の中に散る。spread 0・jitter 0 なら段の中は同時。終わりは順の値によらない
+    let t = AvTime { len: 5.0, spread: 0.0, jitter: 0.0, next: 0.0 };
+    let q = plan(&grp, Some((&pd[..], &t)));
+    let qa = q.av.as_ref().unwrap();
+    assert!(qa.tiers.windows(2).all(|w| (w[1].1 - w[0].1).abs() < 1e-9));
+    assert!((q.launch[2] - q.launch[3]).abs() < 1e-9 && (q.launch[2] - q.launch[4]).abs() < 1e-9);
+    let t2 = AvTime { len: 10.0, spread: 1.0, jitter: 0.0, next: 0.5 };
+    let q2 = plan(&grp, Some((&pd[..], &t2)));
+    let qa2 = q2.av.as_ref().unwrap();
+    assert!((qa2.tiers[1].1 - qa2.tiers[0].1 - 5.0).abs() < 1e-9);
+    assert!((q2.launch[2] - q2.launch[3] - 10.0 * (pd[2] - pd[3])).abs() < 1e-9);
+    assert_eq!(q2.end, plan(&grp, Some((&d2[..], &t2))).end);
+    let t3 = AvTime { len: 8.0, spread: 0.85, jitter: 8.0, next: 0.4 };
+    assert_eq!(plan(&grp, Some((&pd[..], &t3))).end, plan(&grp, Some((&d2[..], &t3))).end);
     // 区切りの表は止める所とつながり、コマの数と合う
     let s = scenes(&grp, PAUSE, AV);
     assert!(s.iter().any(|x| x.name.starts_with("雪崩 3")) && s.iter().all(|x| x.start.is_finite() && x.end >= x.start));
