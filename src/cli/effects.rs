@@ -185,7 +185,7 @@ fn write_fire(c: &Scene) -> Result<(), String> {
     let wind = o.effect_wind.unwrap_or(90.0);
     let n = fire_stages(o, &fp);
     let (plan, len) = fp.plan(n, o.effect_len)?;
-    let opts = effect::Opts { wind, amount: o.effect_amount.unwrap_or(1.0), len, seed: o.seed, dim: 0.0 };
+    let opts = effect::Opts { wind, amount: o.effect_amount.unwrap_or(effect::AMOUNT_DEFAULT), len, seed: o.seed, dim: 0.0 };
     let total = opts.frames().1;
     let (iw, ih, ks, img) = hi_photo(work, &photo);
     let (scr, pl, _) = effect::sweep_place(iw, ih, o.aspect);
@@ -326,7 +326,7 @@ fn write_sand(c: &Scene) -> Result<(), String> {
     let Scene { o, mp4, work, placed, t, avg, name, inf, .. } = *c;
     let photo = c.photo();
     let (sdir, sspd) = o.effect_slide.unwrap_or((180.0, SLIDE_SPEED));
-    let opts = effect::Opts { wind: o.effect_wind.unwrap_or(if sspd > 0.0 { sdir } else { 180.0 }), amount: o.effect_amount.unwrap_or(1.0), len: o.effect_len.unwrap_or(15.0), seed: o.seed, dim: 0.0 };
+    let opts = effect::Opts { wind: o.effect_wind.unwrap_or(if sspd > 0.0 { sdir } else { 180.0 }), amount: o.effect_amount.unwrap_or(effect::AMOUNT_DEFAULT), len: o.effect_len.unwrap_or(effect::LEN_DEFAULT), seed: o.seed, dim: 0.0 };
     let (iw, ih, ks, img) = hi_photo(work, &photo);
     let (scr, pl, _) = effect::sweep_place(iw, ih, o.aspect);
     let base = scr.render(&img);
@@ -432,7 +432,7 @@ fn write_sweep(c: &Scene) -> Result<(), String> {
 /// そよぐ（GDR-ANIM-027）と色の動き（GDR-ANIM-047）: 描いた絵を長い辺 1280 で毎コマ描き直し、指定の色の図形（と近くの図形）を動かす
 fn write_groups(c: &Scene, area: Option<&mask::Area>) -> Result<(), String> {
     let Scene { o, mp4, work, placed, t, avg, name, inf, w, h, .. } = *c;
-    let opts = effect::Opts { wind: o.effect_wind.unwrap_or(180.0), amount: o.effect_amount.unwrap_or(1.0), len: o.effect_len.unwrap_or(15.0), seed: o.seed, dim: 0.0 };
+    let opts = effect::Opts { wind: o.effect_wind.unwrap_or(180.0), amount: o.effect_amount.unwrap_or(effect::AMOUNT_DEFAULT), len: o.effect_len.unwrap_or(effect::LEN_DEFAULT), seed: o.seed, dim: 0.0 };
     let ks = 1280.0 / w.max(h) as f64;
     let (iw, ih) = (((w as f64 * ks).round() as usize).max(1), ((h as f64 * ks).round() as usize).max(1));
     let (scr, pl, _) = effect::sweep_place(iw, ih, o.aspect);
@@ -569,7 +569,7 @@ fn write_ambient(c: &Scene, area: Option<&mask::Area>) -> Result<(), String> {
     let img = if (iw, ih) == (sw, sh) { src.to_vec() } else { raster::resample(src, sw, sh, iw, ih) };
     let scr = movie::Screen::new(iw, ih, o.aspect);
     let mut base = scr.render(&img);
-    let opts = effect::Opts { wind: o.effect_wind.unwrap_or(inf.wind.unwrap_or(180.0)), amount: o.effect_amount.unwrap_or(1.0), len: o.effect_len.unwrap_or(15.0), seed: o.seed, dim: o.effect_dim.unwrap_or(0.0) };
+    let opts = effect::Opts { wind: o.effect_wind.unwrap_or(inf.wind.unwrap_or(180.0)), amount: o.effect_amount.unwrap_or(effect::AMOUNT_DEFAULT), len: o.effect_len.unwrap_or(effect::LEN_DEFAULT), seed: o.seed, dim: o.effect_dim.unwrap_or(effect::DIM_DEFAULT) };
     effect::dim(&mut base, opts.dim);
     let pl = effect::Place { ox: scr.ox as f64, oy: scr.oy as f64, scale: iw as f64 / w as f64, fw: scr.fw, fh: scr.fh, iw, ih };
     let region = match &area {

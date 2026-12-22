@@ -65,8 +65,8 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
         let lv = &LEVELS[o.quality];
         for ly in &ls {
             let at = if ly.name.is_empty() { String::new() } else { format!("層 {} の ", ly.name) };
-            if ly.n > LIMIT_SHAPES {
-                return Err(format!("{at}図形の数 {} が上限 {LIMIT_SHAPES} を超えます", ly.n));
+            if ly.n > SHAPES.hi {
+                return Err(format!("{at}図形の数 {} が上限 {} を超えます", ly.n, SHAPES.hi));
             }
             if ly.n * lv.num / lv.den == 0 && o.digit_set.num("grid") == 0.0 {
                 say!("{at}図形の数 {} は精度の段階 {} で 0 枚になるので、1 枚で描きます", ly.n, lv.name);
@@ -143,7 +143,7 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
     if o.movie.is_some() || o.quiz.is_some() || o.camera.is_some() || o.anim.is_some() || o.morph.is_some() || o.effect.is_some() || show(o).is_some() {
         movie::check_tool()?;
     }
-    let long = (src.w.max(src.h) as f64).min(if o.video_out.is_some() { grain::DEFAULT_SIZE } else { 800.0 });
+    let long = (src.w.max(src.h) as f64).min(if o.video_out.is_some() { grain::DEFAULT_SIZE } else { SIZE_DEFAULT });
     let size = o.size.unwrap_or(lv.size.unwrap_or(long));
     let batch = o.batch.unwrap_or(lv.batch);
     let searches = o.searches.unwrap_or(lv.k);
@@ -649,7 +649,7 @@ pub(super) fn draw_with(cm: &Common, work: &Work, ly: &Layer, started: std::time
             h,
             seed: o.seed,
             scr: screen,
-            lines: lines.as_ref().map(|(lt, ls, p)| quiz::Lines { t: lt, shapes: ls, base: p, color: quiz::color_frames(o.quiz_color_len.unwrap_or(1.0)) }),
+            lines: lines.as_ref().map(|(lt, ls, p)| quiz::Lines { t: lt, shapes: ls, base: p, color: quiz::color_frames(o.quiz_color_len.unwrap_or(QUIZ_COLOR_LEN_DEFAULT)) }),
         };
         let res = quiz::write(&inp, texts, movie::open(mp4)).map_err(|e| format!("クイズ: {e}"));
         d.quiz = Some(res);
@@ -820,7 +820,7 @@ fn layer_act<'a>(o: &Opt, work: &Work, ly: &Layer, d: &Drawn, t: &'a Target, sta
     let (w, h) = (work.w, work.h);
     let inf = effect::info(name).ok_or("知らない演出です")?;
     let shapes: Vec<Shape> = rec.shapes.iter().map(|(_, s)| *s).collect();
-    let opts = effect::Opts { wind: f.wind.unwrap_or(inf.wind.unwrap_or(180.0)), amount: f.amount.unwrap_or(1.0), len, seed: rng::mix(o.seed ^ (i as u64 + 1)), dim: 0.0 };
+    let opts = effect::Opts { wind: f.wind.unwrap_or(inf.wind.unwrap_or(180.0)), amount: f.amount.unwrap_or(effect::AMOUNT_DEFAULT), len, seed: rng::mix(o.seed ^ (i as u64 + 1)), dim: 0.0 };
     let pl = effect::Place { ox: 0.0, oy: 0.0, scale: 1.0, fw: w, fh: h, iw: w, ih: h };
     let (sx, sy) = (work.ow as f64 / w as f64, work.oh as f64 / h as f64);
     let region_of = |fs: &[String]| -> Result<Option<effect::Region>, String> {

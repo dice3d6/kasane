@@ -3,7 +3,7 @@
 use super::*;
 
 /// 作風の組の、足した値の既定（使わない）
-pub(super) const PLAIN: Style = Style { name: "", kinds: "ellipse", n: 45000, alpha: 0.5, colors: None, batch: None, size: None, pow: None, min_r: None, elong: None, prep: &[], palette: None, base: None, cap: None, circle: false, stroke: None, grid: None, digit: &[] };
+pub(super) const PLAIN: Style = Style { name: "", kinds: "ellipse", n: SHAPES_DEFAULT, alpha: ALPHA_DEFAULT, colors: None, batch: None, size: None, pow: None, min_r: None, elong: None, prep: &[], palette: None, base: None, cap: None, circle: false, stroke: None, grid: None, digit: &[] };
 pub(super) const WHITE: [u8; 3] = [255, 255, 255];
 pub(super) const INK: [u8; 3] = [32, 32, 32];
 pub(super) const BLUE: [u8; 3] = [31, 78, 140];
@@ -69,18 +69,8 @@ pub(super) fn set_quality(o: &mut Opt, v: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 数の上限（打ち間違い＝桁違いを止める高さ。今の正しい使い方の最大の 10 倍前後。GDR-CLI-009）。
-/// -n は -q の倍率を掛ける前（層の設定の n も同じ）。-s は作風の値にも掛かる（作風の値はこれより小さい）
-pub(super) const LIMIT_SHAPES: usize = 1_000_000;
-pub(super) const LIMIT_SIZE: f64 = 8192.0;
-pub(super) const LIMIT_SEARCHES: usize = 1024;
-pub(super) const LIMIT_BATCH: usize = 1024;
-pub(super) const LIMIT_THREADS: usize = 1024;
-
 /// `--version` を頼まれた印（parse_args の誤りの代わりに返し、run_args が版を出して終了コード 0 にする。GDR-DEV-017）
 pub(super) const VERSION_ASKED: &str = "\u{1}version";
-/// -e の途中の SVG の枚数
-pub(super) const LIMIT_STEPS: usize = 1000;
 
 /// 何回でも書けるオプション（書いた順に足されていく。GDR-CLI-009）
 pub(super) const REPEATABLE: &[&str] = &["--effect-under", "--effect-at", "--effect-sway", "--effect-motion", "--parts-finale-text", "--parts-script"];
@@ -145,14 +135,14 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
     let mut o = Opt {
         input: String::new(),
         output: String::new(),
-        shapes: 45000,
+        shapes: SHAPES_DEFAULT,
         every: None,
         size: None,
-        alpha: 0.5,
-        seed: 0,
+        alpha: ALPHA_DEFAULT,
+        seed: SEED_DEFAULT,
         searches: None,
         batch: None,
-        pow: 12.0,
+        pow: POW_DEFAULT,
         threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
         frame_threads: None,
         frame_memory: 1 << 30,
@@ -248,7 +238,7 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
         region: None,
         holes: None,
         fill: Fill::Horizontal,
-        grow: 3.0,
+        grow: GROW_DEFAULT,
         kinds: Kinds::default(),
         colors: None,
         palette: None,
@@ -310,11 +300,7 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
                 o.given.pow = true;
             }
             "--colors" => {
-                let n: usize = num(&a, it.next())?;
-                if !(2..=64).contains(&n) {
-                    return Err("--colors は 2〜64 です".into());
-                }
-                o.colors = Some(n);
+                o.colors = Some(COLORS.check(num(&a, it.next())?)?);
                 o.per_layer = true;
             }
             "--palette" => {
@@ -327,19 +313,8 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
                     format!("--style は {} です: {v}", STYLES.iter().map(|st| st.name).collect::<Vec<_>>().join("・"))
                 })?);
             }
-            "-j" | "--threads" => {
-                o.threads = num(&a, it.next())?;
-                if !(1..=LIMIT_THREADS).contains(&o.threads) {
-                    return Err(format!("--threads は 1〜{LIMIT_THREADS} です"));
-                }
-            }
-            "--frame-threads" => {
-                let n: usize = num(&a, it.next())?;
-                if !(1..=LIMIT_THREADS).contains(&n) {
-                    return Err(format!("--frame-threads は 1〜{LIMIT_THREADS} です"));
-                }
-                o.frame_threads = Some(n);
-            }
+            "-j" | "--threads" => o.threads = THREADS.check(num(&a, it.next())?)?,
+            "--frame-threads" => o.frame_threads = Some(FRAME_THREADS.check(num(&a, it.next())?)?),
             "--frame-memory" => o.frame_memory = memory_size(&a, &text(&a, it.next())?)?,
             "--draft" => set_quality(&mut o, "draft")?,
             "-q" | "--quality" => {
@@ -395,7 +370,8 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
             "--effect-pick" => o.effect_pick = Some(text(&a, it.next())?),
             "--effect-count" => {
                 let v = text(&a, it.next())?;
-                o.effect_count = Some(v.trim().parse::<usize>().ok().filter(|n| (1..=10000).contains(n)).ok_or(format!("--effect-count は 1〜10000 の整数（画面の中に同時に出ている枚数の平均）です: {v}"))?);
+                // 読めない値も範囲の外と同じ文（0 は範囲の外）
+                o.effect_count = Some(EFFECT_COUNT.check(v.trim().parse().unwrap_or(0)).map_err(|e| format!("{e}: {v}"))?);
             }
             "--effect-slide" => {
                 let v = text(&a, it.next())?;
@@ -435,20 +411,8 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
             }
             "--parts-texts" => o.parts_texts = Some(text(&a, it.next())?),
             "--quiz-texts" => o.quiz_words = Some(quiz_words(&text(&a, it.next())?)?),
-            "--parts-pause" => {
-                let v: f64 = num(&a, it.next())?;
-                if !(v.is_finite() && (0.0..=5.0).contains(&v)) {
-                    return Err("--parts-pause は 0〜5（秒）です".into());
-                }
-                o.parts_pause = v;
-            }
-            "--quiz-color-len" => {
-                let v: f64 = num(&a, it.next())?;
-                if !(v.is_finite() && (0.5..=3.0).contains(&v)) {
-                    return Err("--quiz-color-len は 0.5〜3 です".into());
-                }
-                o.quiz_color_len = Some(v);
-            }
+            "--parts-pause" => o.parts_pause = PARTS_PAUSE.check(num(&a, it.next())?)?,
+            "--quiz-color-len" => o.quiz_color_len = Some(QUIZ_COLOR_LEN.check(num(&a, it.next())?)?),
             "--quiz-from" => {
                 o.quiz_lines = match it.next().as_deref() {
                     Some("lines") => true,
@@ -629,6 +593,3 @@ pub(super) fn quiz_words(v: &str) -> Result<[String; 3], String> {
     let w: Vec<String> = v.split(',').map(|x| x.trim().to_string()).collect();
     <[String; 3]>::try_from(w).map_err(|w| format!("--quiz-texts は 3 つの文言をカンマで並べます（ヒント 1・ヒント 2・正解は…。空なら文字なしで止める。今は {} 個）", w.len()))
 }
-
-/// 砂で絵が流れる既定の速さ（絵の幅の割合毎秒。GDR-ANIM-023）
-pub(super) const SLIDE_SPEED: f64 = 0.09;

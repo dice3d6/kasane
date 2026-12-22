@@ -1,6 +1,6 @@
 //! コマンドラインの読み方と、描く・書き出すの流れ（GDR-DEV-003 で src/main.rs から移した）。入口のコードの層（GDR-DEV-007）。
 //! 役割ごとのファイル: `args`（引数の読み方）・`check`（検査）・`digits`（字の図形の組み立て）・`grid`（数字の格子）・`run`（描く流れ）・
-//! `video`（動画の出口）・`svg`（SVG と metadata）・`tests`。共有する型（`Opt`・`Work`・`Drawn`・`Common` など）はここに置き、子のファイルは `use super::*` で読む
+//! `video`（動画の出口）・`svg`（SVG と metadata）・`usage`（使い方）・`limits`（数の範囲と既定）・`tests`。共有する型（`Opt`・`Work`・`Drawn`・`Common` など）はここに置き、子のファイルは `use super::*` で読む
 
 use crate::effect::Fx as _;
 use crate::{anim, audio, bmp, breathe, camera, film, replay, dgrid, digit, effect, finale, fit, glyph, order, grain, ground, hype, iocheck, layers, mask, morph, movie, opts, orbit, palette, parts, platform, prep, quiz, raster, rng, scenario, share, silhouette, song, synth, textblock, textsrc, toss};
@@ -25,6 +25,7 @@ mod grid;
 mod run;
 mod video;
 mod effects;
+mod limits;
 mod shows;
 mod svg;
 mod usage;
@@ -35,6 +36,7 @@ use grid::*;
 use run::*;
 use video::*;
 use effects::*;
+use limits::*;
 use shows::*;
 use svg::*;
 use usage::*;

@@ -314,6 +314,6 @@ pub fn default_len(name: &str) -> f64 {
     if name == "blackhole-move" {
         24.0
     } else {
-        15.0
+        crate::effect::LEN_DEFAULT
     }
 }

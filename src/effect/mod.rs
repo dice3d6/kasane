@@ -40,6 +40,13 @@ pub use sweep::{place as sweep_place, Sweep};
 
 /// コマの数（毎秒）
 pub const FPS: f64 = 30.0;
+/// 長さ（秒）・量・背景を暗くする割合の範囲と既定。入口の検査と使い方・層の設定も使う（GDR-DEV-018）。野火と blackhole-move の長さの既定は別（`fire`・`hole`）
+pub const LEN: (f64, f64) = (10.0, 60.0);
+pub const LEN_DEFAULT: f64 = 15.0;
+pub const AMOUNT: (f64, f64) = (0.1, 5.0);
+pub const AMOUNT_DEFAULT: f64 = 1.0;
+pub const DIM: (f64, f64) = (0.0, 1.0);
+pub const DIM_DEFAULT: f64 = 0.0;
 /// 種の上限（量で増やす分は種ではなく出る数で増やす。GDR-ANIM-018）
 pub const MAX_SEEDS: usize = 5000;
 /// 色を指定したとき、塗りの色とこの距離（RGB）以内の図形を種にする
@@ -152,7 +159,7 @@ pub struct Opts {
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { wind: 180.0, amount: 1.0, len: 15.0, seed: 0, dim: 0.0 }
+        Opts { wind: 180.0, amount: AMOUNT_DEFAULT, len: LEN_DEFAULT, seed: 0, dim: DIM_DEFAULT }
     }
 }
 

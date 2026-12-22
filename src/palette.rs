@@ -2,6 +2,9 @@
 
 use crate::rng::{mix, seed_for};
 
+/// 選ぶ色の数の範囲（`--colors` と層の設定の `colors=`）
+pub const COUNT: (usize, usize) = (2, 64);
+
 /// `rrggbb,rrggbb,…`（`#` は付けても付けなくてもよい）を読む。2〜64 色。重なった色は 1 つにまとめる
 pub fn parse(s: &str) -> Result<Vec<[f64; 3]>, String> {
     let mut out: Vec<[f64; 3]> = Vec::new();

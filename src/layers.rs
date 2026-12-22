@@ -152,7 +152,7 @@ pub fn parse(text: &str, base: &std::path::Path, default_n: usize, default_grow:
                 "fill" => ly.fill = Fill::parse(v).ok_or_else(bad)?,
                 "grow" => ly.grow = v.parse().ok().filter(|g: &f64| g.is_finite() && *g >= 0.0).ok_or_else(bad)?,
                 "shape" => ly.kinds = Kinds::parse(v).map_err(at)?,
-                "colors" => ly.colors = Some(v.parse().ok().filter(|n| (2..=64).contains(n)).ok_or_else(bad)?),
+                "colors" => ly.colors = Some(v.parse().ok().filter(|n| (crate::palette::COUNT.0..=crate::palette::COUNT.1).contains(n)).ok_or_else(bad)?),
                 "palette" => ly.palette = Some(crate::palette::parse(v).map_err(at)?),
                 "depth" => ly.depth = v.parse().ok().filter(|d: &f64| (0.0..=1.0).contains(d)).ok_or_else(bad)?,
                 "move" => ly.mv = crate::anim::Move::parse(v).ok_or_else(bad)?,
@@ -174,7 +174,7 @@ pub fn parse(text: &str, base: &std::path::Path, default_n: usize, default_grow:
                 "effect-color" => ly.film.color = Some(crate::effect::parse_colors(v, "effect-color ").map_err(at)?),
                 "effect-region" if v.is_empty() => return Err(bad()),
                 "effect-region" => ly.film.region = Some(path(v)),
-                "effect-amount" => ly.film.amount = Some(v.parse().ok().filter(|a: &f64| (0.1..=5.0).contains(a)).ok_or_else(|| at(format!("effect-amount は 0.1〜5 です: {kv}")))?),
+                "effect-amount" => ly.film.amount = Some(v.parse().ok().filter(|a: &f64| (crate::effect::AMOUNT.0..=crate::effect::AMOUNT.1).contains(a)).ok_or_else(|| at(format!("effect-amount は {}〜{} です: {kv}", crate::effect::AMOUNT.0, crate::effect::AMOUNT.1)))?),
                 "effect-wind" => ly.film.wind = Some(v.parse().ok().filter(|a: &f64| a.is_finite()).ok_or_else(bad)?),
                 "effect-at" => {
                     let (x, y) = v.split_once(',').ok_or_else(bad)?;

@@ -300,7 +300,7 @@ impl Params {
         let ovs: Vec<f64> = (0..n.saturating_sub(1)).map(|k| at(&self.overlaps, k)).collect();
         let osum: f64 = ovs.iter().sum();
         let (spreads, len) = if self.spreads.is_empty() {
-            let l = given.unwrap_or(15.0 * n as f64);
+            let l = given.unwrap_or(crate::effect::LEN_DEFAULT * n as f64);
             let s = (l - hsum - n as f64 * e + osum) / n as f64;
             if s < SPREAD_MIN {
                 let need = hsum + n as f64 * (e + SPREAD_MIN);
@@ -315,7 +315,7 @@ impl Params {
             let need = ((hsum + sp.iter().sum::<f64>() + n as f64 * e - osum) * 30.0).ceil() / 30.0;
             match given {
                 None if need > 180.0 => return Err(format!("野火の長さが 180 秒を超えます（見せる {hsum} 秒 + 燃え広がる {} 秒 + 終わり {e} 秒 × {n} 段 = {need:.1} 秒）。--effect-fire-spread を短く", sp.iter().sum::<f64>())),
-                None => (sp, need.max(10.0)),
+                None => (sp, need.max(crate::effect::LEN.0)),
                 Some(l) if l + 1e-9 < need => {
                     return Err(format!("野火の長さが足りません（見せる {hsum} 秒 + 燃え広がる {} 秒 + 終わり {e} 秒 × {n} 段 = {need:.2} 秒 > --effect-len {l}）。--effect-len を延ばすか、--effect-len を付けずに長さを合わせる", sp.iter().sum::<f64>()));
                 }

@@ -572,22 +572,13 @@ pub(super) fn digit_grid_check(o: &Opt) -> Result<(), String> {
 
 /// 検査: 不透明度・数の上限（GDR-CLI-009）・層とプレビュー・`--no-paper`・カメラ・まばたき・モーフィング（`parse_args` から。引数を読んだ時の名前だけの検査）
 pub(super) fn check_basics(o: &Opt) -> Result<(), String> {
-    if !(o.alpha > 0.0 && o.alpha <= 1.0) {
-        return Err("--alpha は 0 より大きく 1 以下です".into());
+    if !(o.alpha > 0.0 && o.alpha <= ALPHA_MAX) {
+        return Err(format!("--alpha は 0 より大きく {ALPHA_MAX} 以下です"));
     }
-    // 上限は打ち間違い（桁違い）を止める高さ（GDR-CLI-009）
-    if !(1..=LIMIT_SHAPES).contains(&o.shapes) {
-        return Err(format!("--shapes は 1〜{LIMIT_SHAPES} です"));
-    }
-    if o.searches.is_some_and(|k| !(1..=LIMIT_SEARCHES).contains(&k)) {
-        return Err(format!("--searches は 1〜{LIMIT_SEARCHES} です"));
-    }
-    if o.size.is_some_and(|s| !(s.is_finite() && (1.0..=LIMIT_SIZE).contains(&s))) {
-        return Err(format!("--size は 1〜{LIMIT_SIZE} の数です"));
-    }
-    if o.batch.is_some_and(|b| !(1..=LIMIT_BATCH).contains(&b)) {
-        return Err(format!("--batch は 1〜{LIMIT_BATCH} です"));
-    }
+    SHAPES.check(o.shapes)?;
+    o.searches.map(|k| SEARCHES.check(k)).transpose()?;
+    o.size.map(|s| SIZE.check(s)).transpose()?;
+    o.batch.map(|b| BATCH.check(b)).transpose()?;
     if !(o.pow.is_finite() && o.pow > 0.0) {
         return Err("--pow は 0 より大きい数です".into());
     }
@@ -899,15 +890,9 @@ pub(super) fn check_effect(o: &Opt) -> Result<(), String> {
         if o.effect_slide.is_some() && !name.starts_with("sand") && !matches!(name, "sakura" | "petals" | "leaves") {
             return Err(format!("{name} は --effect-slide を使いません（絵が流れる。sand・sand-away・sakura・petals・leaves）"));
         }
-        if o.effect_dim.is_some_and(|v| !(0.0..=1.0).contains(&v)) {
-            return Err("--effect-dim は 0〜1 です".into());
-        }
-        if o.effect_amount.is_some_and(|v| !(0.1..=5.0).contains(&v)) {
-            return Err("--effect-amount は 0.1〜5 です".into());
-        }
-        if o.effect_len.is_some_and(|v| !(10.0..=60.0).contains(&v)) {
-            return Err("--effect-len は 10〜60（秒）です".into());
-        }
+        o.effect_dim.map(|v| EFFECT_DIM.check(v)).transpose()?;
+        o.effect_amount.map(|v| EFFECT_AMOUNT.check(v)).transpose()?;
+        o.effect_len.map(|v| EFFECT_LEN.check(v)).transpose()?;
         if o.effect_wind.is_some_and(|v| !v.is_finite()) {
             return Err("--effect-wind は角度（度）です".into());
         }
@@ -1238,8 +1223,8 @@ pub(super) fn check_outputs(o: &Opt) -> Result<(), String> {
     if let Some(e) = o.every {
         let lv = &LEVELS[o.quality];
         let steps = (o.shapes * lv.num / lv.den).max(1) / e.max(1);
-        if e == 0 || steps > LIMIT_STEPS {
-            return Err(format!("-e は途中の SVG が {LIMIT_STEPS} 枚までになる数です（今は {steps} 枚）"));
+        if e == 0 || steps > STEPS_MAX {
+            return Err(format!("-e は途中の SVG が {STEPS_MAX} 枚までになる数です（今は {steps} 枚）"));
         }
     }
     // 書き出しの拡張子と、名前の字面の重なり（ファイルシステムに触る確かめは run の頭。GDR-CLI-007）
