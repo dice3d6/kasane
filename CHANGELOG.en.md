@@ -6,6 +6,16 @@ This is a translation; the Japanese `CHANGELOG.md` is primary.
 
 Versions follow [SemVer](https://semver.org/). The yardstick for compatibility is what the usage (`kasane -h`, the README, and `docs/`) describes: breaking it raises the major number (2.0.0), adding to it raises the minor number (1.1.0), and fixes and speed-ups raise the patch number (1.0.1). The same version, the same environment, and the same settings give the same result (a new version may change the picture through fixes to the search; such changes are noted here).
 
+## 1.11.0 (2026-12-22)
+
+### Added
+
+- **The landed picture clears in the tossing video:** on landing the fragments dissolve into the original picture or video, and they come back before the launch (`--toss-clear`, 0.3 seconds by default; 0 keeps the fragments as before)
+
+### Changed
+
+- **Defaults of the tossing video:** the screen is 4K (long side up to 3840, up to 3840×2160 pixels in all), with 60000 fragments (12000 before) at 1.3 times the size (1 before). For something close to the previous version, use `--toss-long 1920 -n 12000 --toss-size 1 --toss-clear 0`
+
 ## 1.10.0 (2026-12-22)
 
 ### Added
