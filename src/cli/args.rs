@@ -1,4 +1,4 @@
-//! 引数の読み方（作風・精度の段階・数の上限・手書きのオプションを読む `read_args`・作風の既定 `apply_style`・それと検査を順に呼ぶ `parse_args`。検査の関数は `check.rs`。GDR-DEV-012）。`src/cli.rs` から移した（GDR-DEV-007）
+//! 引数の読み方（作風・精度の段階・数の上限・手書きのオプションを読む `read_args`・作風の既定 `apply_style`・それと検査を順に呼ぶ `parse_args`。検査の関数は `check/`。GDR-DEV-012）。`src/cli.rs` から移した（GDR-DEV-007）
 
 use super::*;
 
