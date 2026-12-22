@@ -1,4 +1,4 @@
-//! 描いてから動画にする出口（彫刻 `--orbit`・曲 `--song`・息 `--breathe`。GDR-ANIM-052〜054）: 引数の検査と、描き直して動画のモジュールに渡す流れ
+//! 描いてから動画にする出口（彫刻 `--orbit`・投げる `--toss`・曲 `--song`・息 `--breathe`。GDR-ANIM-052〜054・059）: 引数の検査と、描き直して動画のモジュールに渡す流れ
 
 use super::*;
 
@@ -8,12 +8,12 @@ pub(super) fn show(o: &Opt) -> Option<(&'static str, &str, usize)> {
 }
 
 fn shows(o: &Opt) -> Vec<(&'static str, &str, usize)> {
-    [("--orbit", &o.orbit, orbit::DEFAULT_SHAPES), ("--song", &o.song, song::DEFAULT_SHAPES), ("--breathe", &o.breathe, breathe::DEFAULT_SHAPES)].into_iter().filter_map(|(k, p, n)| p.as_deref().map(|p| (k, p, n))).collect()
+    [("--orbit", &o.orbit, orbit::DEFAULT_SHAPES), ("--toss", &o.toss, toss::DEFAULT_SHAPES), ("--song", &o.song, song::DEFAULT_SHAPES), ("--breathe", &o.breathe, breathe::DEFAULT_SHAPES)].into_iter().filter_map(|(k, p, n)| p.as_deref().map(|p| (k, p, n))).collect()
 }
 
 /// 検査: 親のオプション・一緒に使えないもの・図形の数の既定
 pub(super) fn check_shows(o: &mut Opt) -> Result<(), String> {
-    for (set, on, k) in [(&o.orbit_set, o.orbit.is_some(), "--orbit"), (&o.song_set, o.song.is_some(), "--song"), (&o.breathe_set, o.breathe.is_some(), "--breathe")] {
+    for (set, on, k) in [(&o.orbit_set, o.orbit.is_some(), "--orbit"), (&o.toss_set, o.toss.is_some(), "--toss"), (&o.song_set, o.song.is_some(), "--song"), (&o.breathe_set, o.breathe.is_some(), "--breathe")] {
         if let Some(g) = set.given()
             && !on
         {
@@ -69,6 +69,32 @@ pub(super) fn check_shows(o: &mut Opt) -> Result<(), String> {
             return Err("--orbit-to-shape に digit は使えません".into());
         }
         orbit::Cfg::from(&o.orbit_set)?;
+    }
+    if o.toss.is_some() {
+        // 破片を並べて色を式で決めるので、探索と色を寄せる処理・範囲は当てられない（GDR-FIT-029）
+        let no = [
+            ("--region", o.region.is_some()),
+            ("--holes", o.holes.is_some()),
+            ("--ground（まわりの色は --toss-back）", ground::parse(&o.ground) != ground::Src::Auto),
+            ("--style", o.style.is_some()),
+            ("--colors", o.colors.is_some()),
+            ("--palette", o.palette.is_some()),
+            ("-k・--searches（探索を使わない）", o.given.searches),
+            ("--batch（探索を使わない）", o.given.batch),
+            ("--pow（探索を使わない）", o.given.pow),
+        ];
+        if let Some((x, _)) = no.iter().find(|x| x.1) {
+            return Err(format!("--toss は {x} と一緒に使えません"));
+        }
+        if !o.given.kinds {
+            o.kinds = Kinds::parse("rect")?;
+        } else if !matches!(o.kinds.only(), Some(Kind::Rect | Kind::Ellipse)) {
+            return Err(format!("--toss の --shape は rect か ellipse のどちらか 1 つです: {}", o.kinds.label()));
+        }
+        if !o.given.alpha {
+            o.alpha = toss::DEFAULT_ALPHA;
+        }
+        toss::Cfg::from(&o.toss_set)?;
     }
     if o.song.is_some() {
         if o.song_set.str("music").trim().is_empty() {
@@ -153,6 +179,48 @@ pub(super) fn write_orbit(cm: &Common, work: &Work, d: &Drawn, b: &OrbitBack, mp
     say!("彫刻の動画を書きます（図形 {} + {}・{frames} コマ）", d.placed.len(), b.shapes.len());
     orbit::write(&sc, &scr, o.aspect.is_some(), &frame_cfg(o), movie::open(mp4)).map_err(|e| format!("彫刻の動画: {e}"))?;
     say!("→ {mp4}（彫刻の動画。{:.1} 秒）", frames as f64 / 30.0);
+    Ok(())
+}
+
+/// 投げる動画（GDR-ANIM-059）: 絵を全部読み、1 組の破片を作り、SVG（入力の絵）と動画を書く
+pub(super) fn run_toss(cm: &Common, work: &Work, mp4: &str, ly: &Layer) -> Result<(), String> {
+    let o = cm.o;
+    let started = std::time::Instant::now();
+    let cfg = toss::Cfg::from(&o.toss_set)?;
+    let mut pics = vec![share::Pic { w: work.w, h: work.h, px: work.px.clone() }];
+    for p in &cfg.to {
+        // 縦横比のまま、長い辺を評価の大きさに（透明は見ない）
+        let img = bmp::Image { opaque: None, ..bmp::load(p)? };
+        let (w, h, _, px, _) = raster::shrink(&img, cm.size);
+        pics.push(share::Pic { w, h, px });
+    }
+    if o.show_shapes {
+        say!("破片の数は --toss の既定の {} です（-n で変えられます）", toss::DEFAULT_SHAPES);
+    }
+    let c = share::Cfg { n: ly.n, size: cfg.size, alpha: o.alpha, rect: o.kinds.only() == Some(Kind::Rect), side: cfg.side, mix: cfg.mix, back: cfg.back, seed: o.seed, threads: o.threads };
+    let v = share::make(&pics, &c);
+    let errs = share::errors(&v, &pics, &c);
+    say!("破片 {} で絵 {} 枚。評価の中の PSNR {}（{:.1} 秒）", v.len(), pics.len(), errs.iter().map(|e| format!("{:.2}", psnr(*e))).collect::<Vec<_>>().join(" / "), started.elapsed().as_secs_f64());
+    let mut d = Drawn { name: String::new(), depth: 0.0, avg: cfg.back, ground: None, clip: String::new(), shapes: String::new(), count: v.len(), by_kind: [0; 4], discarded: 0, rmse: errs[0], movie: None, quiz: None, palette: String::new(), canvas: None, placed: Vec::new(), start: Vec::new(), film: None };
+    for p in &v {
+        d.shapes.push_str(&shape_svg_id(&p.shape(0, &c), ""));
+    }
+    write_file(&o.output, &svg(cm, work, &[(ly, &d)]))?;
+    say!("→ {}（入力の絵。動画と同じ破片）", o.output);
+    let sizes: Vec<(usize, usize)> = pics.iter().map(|p| (p.w, p.h)).collect();
+    drop(pics);
+    let sc = toss::Scene::new(v, &sizes, c, cfg, o.aspect);
+    let view = sc.view(o.aspect);
+    let (times, cut) = sc.times(&view);
+    if view.k < 1.0 {
+        say!("画面が大きくなりすぎるので、動画は {:.2} 倍に縮めます（1 枚目の絵は {:.0}×{:.0}）", view.k, sizes[0].0 as f64 * view.k, sizes[0].1 as f64 * view.k);
+    }
+    if cut {
+        say!("--toss-arc が小さいので、破片が画面に残ったまま始まります（止まった絵から始めるなら --toss-start rest）");
+    }
+    say!("投げる動画を書きます（{}×{}・{} コマ）", view.w, view.h, times.len());
+    toss::write(&sc, &view, &times, &frame_cfg(o), movie::open(mp4)).map_err(|e| format!("投げる動画: {e}"))?;
+    say!("→ {mp4}（投げる動画。{:.1} 秒。{:.1} 秒かかりました）", times.len() as f64 / 30.0, started.elapsed().as_secs_f64());
     Ok(())
 }
 

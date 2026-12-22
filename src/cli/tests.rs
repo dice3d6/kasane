@@ -1129,6 +1129,32 @@ fn orbit_args() {
     err("--orbit d.mp4 --orbit-to d.mp4", "d.mp4");
 }
 
+/// 投げる動画 `--toss`（GDR-ANIM-059）の引数
+#[test]
+fn toss_args() {
+    let err = |s: &str, want: &str| {
+        let e = args(&format!("a.png b.svg {s}")).unwrap_err();
+        assert!(e.contains(want), "{s}: {e}");
+    };
+    let k = "--toss c.mp4 --toss-to d.png,e.png";
+    let o = args(&format!("a.png b.svg {k}")).unwrap();
+    assert_eq!((o.shapes, show(&o).unwrap().0, o.alpha, o.kinds.label()), (12000, "--toss", 0.94, "rect".into()));
+    let o = args(&format!("a.png b.svg {k} --shape ellipse -a 0.8 -n 500 --aspect 16:9 --seed 3 --toss-dir left,up")).unwrap();
+    assert_eq!((o.shapes, o.alpha, o.kinds.label()), (500, 0.8, "ellipse".into()));
+    err("--toss c.mp4", "--toss-to 絵");
+    err("--toss-to d.png", "--toss-to は --toss と一緒に使います");
+    err("--toss c.mov --toss-to d.png", ".mp4");
+    err(&format!("{k} --orbit e.mp4 --orbit-to f.png"), "一緒に使えません");
+    for x in ["--region r.txt", "--holes r.txt", "--ground 000000", "--style brush", "--colors 4", "--palette ff0000,00ff00", "-k 3", "--batch 2", "--pow 2", "--movie m.mp4", "--layers l.txt", "-e 10"] {
+        err(&format!("{k} {x}"), "一緒に使えません");
+    }
+    for x in ["triangle", "ellipse,rect"] {
+        err(&format!("{k} --shape {x}"), "どちらか 1 つ");
+    }
+    err(&format!("{k} --shape digit"), "使えません");
+    err("--toss e.mp4 --toss-to d.png,e.mp4", "e.mp4");
+}
+
 /// 曲が描く絵 `--song`（GDR-ANIM-053）の引数
 #[test]
 fn song_args() {

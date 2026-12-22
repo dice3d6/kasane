@@ -81,8 +81,9 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
     let start0 = if o.video_out.is_some() { o.grain_set.num("start") } else { o.video_set.nums("start")[0] };
     let mut src = if effect::video::is_video(&o.input) { video_poster(&o.input, start0)? } else { bmp::load(&o.input)? };
     if src.opaque.is_some() {
-        if o.morph.is_some() || o.orbit.is_some() {
-            say!("入力に透明な所がありますが、{} では透明を見ずに描きます", if o.morph.is_some() { "--morph" } else { "--orbit" });
+        if o.morph.is_some() || o.orbit.is_some() || o.toss.is_some() {
+            let k = if o.morph.is_some() { "--morph" } else if o.orbit.is_some() { "--orbit" } else { "--toss" };
+            say!("入力に透明な所がありますが、{k} では透明を見ずに描きます");
             src.opaque = None;
         } else if src.opaque.as_ref().is_some_and(|op| !op.contains(&true)) {
             return Err("入力の絵に不透明な画素がありません（全部が透明です）".into());
@@ -185,6 +186,9 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
     let scale = |n: usize| (n * lv.num / lv.den).max(1);
     if let Some(mp4) = &o.video_out {
         return run_grain(&cm, &work, mp4, scale(o.shapes));
+    }
+    if let Some(mp4) = &o.toss {
+        return run_toss(&cm, &work, mp4, &Layer { n: scale(ls[0].n), ..ls[0].clone() });
     }
 
     // 層だけの目標の絵（GDR-LAYER-006）: 描く前に全部読み、大きさの違いで長い探索を無駄にしない

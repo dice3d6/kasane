@@ -50,11 +50,13 @@ mod raster;
 mod replay;
 mod rng;
 mod scenario;
+mod share;
 mod silhouette;
 mod song;
 mod synth;
 mod textblock;
 mod textsrc;
+mod toss;
 
 pub use cli::{cli_main, run_args};
 
@@ -88,6 +90,7 @@ mod arch {
         ("bits", 1),
         ("digit", 1),
         ("dgrid", 1),
+        ("share", 1),
         // 2 演出
         ("movie", 2),
         ("replay", 2),
@@ -108,6 +111,7 @@ mod arch {
         ("layers", 2),
         ("breathe", 2),
         ("orbit", 2),
+        ("toss", 2),
         ("song", 2),
         // 3 入口
         ("cli", 3),

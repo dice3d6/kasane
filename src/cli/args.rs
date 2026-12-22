@@ -98,7 +98,7 @@ pub(super) fn hand_name(a: &str) -> Option<&'static str> {
         "--ground", "--grow", "--help", "--holes", "--layers", "--morph", "--movie", "--no-paper", "--no-parts-cues", "--orbit", "--palette", "--parts", "--parts-avalanche", "--parts-burst", "--parts-cues",
         "--parts-finale-cta", "--parts-finale-text", "--parts-hype", "--parts-jingle", "--parts-jingle-extend", "--parts-music", "--parts-music-loop", "--parts-pause", "--parts-quiz",
         "--parts-reverse", "--parts-script", "--parts-se", "--parts-texts", "--parts-ui", "--pow", "--preview", "--preview-mode", "--quality", "--quiz", "--quiz-color-len",
-        "--quiz-from", "--quiz-texts", "--region", "--searches", "--seed", "--shape", "--shapes", "--size", "--song", "--style", "--threads", "--title", "--to", "--version", "--video",
+        "--quiz-from", "--quiz-texts", "--region", "--searches", "--seed", "--shape", "--shapes", "--size", "--song", "--style", "--threads", "--title", "--to", "--toss", "--version", "--video",
     ];
     let a = ALIAS.iter().find(|(s, _)| *s == a).map_or(a, |(_, l)| l);
     HAND.iter().find(|&&h| h == a).copied()
@@ -164,6 +164,8 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
         movie_set: crate::replay::defaults(),
         orbit: None,
         orbit_set: orbit::defaults(),
+        toss: None,
+        toss_set: toss::defaults(),
         song: None,
         song_set: song::defaults(),
         show_shapes: false,
@@ -341,6 +343,7 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
             "--video" => o.video_out = Some(text(&a, it.next())?),
             "--breathe" => o.breathe = Some(text(&a, it.next())?),
             "--orbit" => o.orbit = Some(text(&a, it.next())?),
+            "--toss" => o.toss = Some(text(&a, it.next())?),
             "--song" => o.song = Some(text(&a, it.next())?),
             "--digit-read" => return Err("--digit-read はそれだけで使います（kasane --digit-read 絵.svg）".into()),
             "--quiz" => o.quiz = Some(text(&a, it.next())?),
@@ -517,6 +520,7 @@ pub(super) fn read_args(args: impl Iterator<Item = String>) -> Result<Opt, Strin
             s if o.movie_set.take(s, &mut it)? => {}
             s if o.song_set.take(s, &mut it)? => {}
             s if o.orbit_set.take(s, &mut it)? => {}
+            s if o.toss_set.take(s, &mut it)? => {}
             s if o.digit_set.take(s, &mut it)? => {}
             s if o.stream_set.take(s, &mut it)? => {}
             s if o.order_set.take(s, &mut it)? => {}

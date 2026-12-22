@@ -136,6 +136,13 @@ pub(super) fn metadata(cm: &Common, layers: &[(&Layer, &Drawn)]) -> String {
             if let Some(st) = o.style {
                 write!(m, " style={}", st.name).unwrap();
             }
+            // 投げる動画（GDR-FIT-029）: 破片は全部の絵で決まるので、絵の名前と、SVG に効く値を書く
+            if o.toss.is_some() {
+                let s = &o.toss_set;
+                let names: Vec<String> = s.str("to").split(',').map(|p| base(p.trim())).collect();
+                let b = s.color("back").map(|v| v as u8);
+                write!(m, " toss-to={} toss-side={} toss-size={} toss-mix={} toss-back={:02x}{:02x}{:02x}", names.join(","), s.str("side"), s.num("size"), s.num("mix"), b[0], b[1], b[2]).unwrap();
+            }
             if o.no_paper {
                 m.push_str(" no-paper");
             }
