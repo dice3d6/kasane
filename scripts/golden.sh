@@ -211,15 +211,32 @@ case_ song "$img" a.svg "${sg[@]}"
 case_ song_j1 "$img" a.svg "${sg[@]}" -j 1
 case_ song_part "$img" a.svg "${sg[@]}" --song-start 1 --song-len 1.5 --song-split 50,60 --song-tail 0 --region "$work/fg.txt" --ground "$img" --shape triangle --aspect 1:1
 case_ song_flat "$img" a.svg "${sg[@]}" --song-onset 1 --song-calm 0
+# 制作の過程の当て直し（GDR-IO-028）: 透明付きの .mov・地を fade・紙の色。sway・motion の透明付き（GDR-ANIM-057）
+mv=(-n 200 -s 160 --movie-paint 1 --movie-hold 0.2)
+case_ movie_mov "$img" a.svg "${mv[@]}" --region "$work/fg.txt" --movie m.mov --movie-base fade
+case_ movie_fade "$img" a.svg "${mv[@]}" --movie m.mp4 --movie-base fade --movie-paper 203040 --movie-pow 2
+case_ sway_alpha "$img" a.svg -q draft -n 150 -s 160 --region "$work/fg.txt" --effect e.mov --effect-alpha --effect-type sway --effect-sway d8665e:tol=120 --effect-len 10
+# 層を順に描く動画と層の演出（GDR-ANIM-058）: 降る・sway／motion・光る（全部の後）と透明付き・-j
+lay4=$work/layers4.txt
+printf 'bg n=120 paint=1 effect=snow\nfg n=60 region=fg.txt paint=1 effect=sway effect-sway=d8665e:tol=120 effect-fade=0.3\n' > "$lay4"
+lay5=$work/layers5.txt
+printf 'bg n=120 paint=1 effect=motion effect-motion=d8665e:tol=120:move=pulse:sec=0.5\nfg n=60 region=fg.txt effect=fireflies effect-start=end\n' > "$lay5"
+fl=(-s 160 --movie-hold 0.5 --movie-gap 0.2)
+case_ film "$img" a.svg --layers "$lay4" "${fl[@]}" --movie m.mp4
+case_ film_j3 "$img" a.svg --layers "$lay4" "${fl[@]}" --movie m.mp4 -j 3
+case_ film_mov "$img" a.svg --layers "$lay5" "${fl[@]}" --movie m.mov --movie-paint 1 --movie-base flat
 wait
 cat "$part"/* > "$sums"
 # 読み戻し
 "$k" "$img" "$work/m.svg" --style binary --digit-grid 24 --digit-message かさね > /dev/null 2>&1
 echo "read_back $("$k" --digit-read "$work/m.svg" 2>&1 | shasum -a 256 | cut -d' ' -f1)" >> "$sums"
 # 誤りの文（全文で）
+printf 'bg effect-amount=2\n' > "$work/bad1.txt"
+printf 'bg effect=ripple\n' > "$work/bad2.txt"
+printf 'bg effect=snow effect-color=ffffff\n' > "$work/bad3.txt"
 while IFS= read -r line; do
   [ -z "$line" ] && continue
-  msg=$(eval "\"$k\" \"$img\" \"$work/e.svg\" $line" 2>&1 | head -1)
+  msg=$(eval "\"$k\" \"$img\" \"$work/e.svg\" $line" 2>&1 | head -1 | sed "s|$work/||g")
   echo "err [$line] $msg" >> "$sums"
 done <<'EOF'
 --shape digit --digit-chars ／＼ --digit-order pi
@@ -262,6 +279,14 @@ done <<'EOF'
 --song s.mp4 --song-music /dev/null
 --song s.mp4 --song-music "$work/song.wav" --song-start 5
 --song s.mp4 --song-music "$work/song.wav" --song-start 1 --song-len 5
+--movie m.mov --movie-paper ffffff
+--movie m.mp4 --movie-gap 1
+--movie-paint 3
+--movie m.mov --ground "$img"
+--effect e.mov --effect-alpha --effect-type ripple
+--layers "$work/bad1.txt"
+--layers "$work/bad2.txt"
+--layers "$work/bad3.txt"
 EOF
 
 mkdir -p "$base"

@@ -6,6 +6,20 @@ This is a translation; the Japanese `CHANGELOG.md` is primary.
 
 Versions follow [SemVer](https://semver.org/). The yardstick for compatibility is what the usage (`kasane -h`, the README, and `docs/`) describes: breaking it raises the major number (2.0.0), adding to it raises the minor number (1.1.0), and fixes and speed-ups raise the patch number (1.0.1). The same version, the same environment, and the same settings give the same result (a new version may change the picture through fixes to the search; such changes are noted here).
 
+## 1.7.0 (2026-12-22)
+
+### Added
+
+- **A video that paints the layers in order:** with `--layers` and `--movie`, one video that paints layers of pictures with transparency (distant view, near view, person, and so on) from back to front. Per-layer length `paint=`, the gap between layers `--movie-gap`, and the hold length `--movie-hold`
+- **Effects per layer:** `effect=` in the layer settings (`sway`, `motion`, and the scatter, fall, and light families) and `effect-*` (`effect-sway`, `effect-motion`, `effect-color`, `effect-region`, `effect-amount`, `effect-wind`, `effect-at`, `effect-start`, `effect-fade`). An effect starts after its layer has been painted and its strength rises as it begins to move
+- **Drawing process with transparency:** `--movie out.mov` writes ProRes 4444 that is transparent outside the drawn area. How the ground appears `--movie-base flat|fade`, lengths `--movie-paint`, `--movie-hold`, `--movie-pow`, and the color outside the drawn area `--movie-paper`
+- **Transparency for `sway` and `motion`:** `.mov` with `--effect-alpha` (transparent outside the drawn area)
+
+### Changed
+
+- The drawing-process video is made by re-applying the shapes after drawing finishes. The default `.mp4` has the same frames as before
+- Keys beginning with `effect` and `paint` in the layer settings are checked even without `--movie` (until now they were "unknown keys")
+
 ## 1.6.0 (2026-12-22)
 
 ### Added

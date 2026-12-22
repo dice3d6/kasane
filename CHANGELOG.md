@@ -4,6 +4,20 @@
 
 版の付け方は [SemVer](https://semver.org/lang/ja/) です。約束の物差しは使い方（`kasane -h`・README・`docs/`）に書いたもので、壊すと大きい数（2.0.0）、足すと 2 つ目の数（1.1.0）、直しと速さは 3 つ目の数（1.0.1）を上げます。同じ版・同じ環境・同じ設定なら同じ結果になります（版が変わると、探索の直しで絵が変わることがあります。そのときはここに書きます）。
 
+## 1.7.0（2026-12-22）
+
+### 足したもの
+
+- **層を順に描く動画:** `--layers` と `--movie` で、透明のある絵の層（遠景・近景・人物など）を奥から順に描く 1 本の動画。層ごとの長さ `paint=`・層の間 `--movie-gap`・止める長さ `--movie-hold`
+- **層ごとの演出:** 層の設定の `effect=`（`sway`・`motion` と散る・降る・光る族）と `effect-*`（`effect-sway`・`effect-motion`・`effect-color`・`effect-region`・`effect-amount`・`effect-wind`・`effect-at`・`effect-start`・`effect-fade`）。層を描き終えてから始まり、強さを上げて動き出す
+- **透明付きの制作の過程:** `--movie out.mov` で、描く所の外が透明な ProRes 4444。地の出し方 `--movie-base flat|fade`・長さ `--movie-paint`・`--movie-hold`・`--movie-pow`・描く所の外の色 `--movie-paper`
+- **`sway`・`motion` の透明付き:** `--effect-alpha` で `.mov` に（描く所の外が透明）
+
+### 変えたもの
+
+- 制作の過程の動画は、描き終えた後に図形を当て直して作ります。既定の `.mp4` は今までと同じコマです
+- 層の設定の `effect` で始まるキーと `paint` は、`--movie` がなくても確かめます（今まで「知らないキー」だったもの）
+
 ## 1.6.0（2026-12-22）
 
 ### 足したもの

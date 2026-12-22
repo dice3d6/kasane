@@ -134,7 +134,7 @@ kasane in.jpg out.svg -e 5000
 kasane in.jpg out.svg --shape triangle
 ```
 
-Files to read and files to write are checked before drawing. The output must be `.svg` (it cannot write to `/dev/null` and the like), videos must be `.mp4` (`.mov` with `--effect-alpha`), and `--preview` must be `.html`. If an output is the same as a file being read (the input, a text file, etc.), if two outputs are the same (including differences only in `./` or letter case), or if an output folder or an input file does not exist, it stops without drawing. The segment table `NAME.txt` and the cue table `NAME.cues.txt` written next to a parts box video are also compared. Giving the same option twice is an error (a value from an `--args` file cannot be overridden on the command line either; the options that can be given any number of times are `--effect-under`, `--effect-at`, `--effect-sway`, `--effect-motion`, `--parts-finale-text`, and `--parts-script`). On an error, it prints only a one-line error and a pointer to `kasane -h`; the usage from `kasane -h` is printed to standard output (you can read it with `kasane -h | less`).
+Files to read and files to write are checked before drawing. The output must be `.svg` (it cannot write to `/dev/null` and the like), videos must be `.mp4` (`.mov` is also allowed with `--effect-alpha` and `--movie`), and `--preview` must be `.html`. If an output is the same as a file being read (the input, a text file, etc.), if two outputs are the same (including differences only in `./` or letter case), or if an output folder or an input file does not exist, it stops without drawing. The segment table `NAME.txt` and the cue table `NAME.cues.txt` written next to a parts box video are also compared. Giving the same option twice is an error (a value from an `--args` file cannot be overridden on the command line either; the options that can be given any number of times are `--effect-under`, `--effect-at`, `--effect-sway`, `--effect-motion`, `--parts-finale-text`, and `--parts-script`). On an error, it prints only a one-line error and a pointer to `kasane -h`; the usage from `kasane -h` is printed to standard output (you can read it with `kasane -h | less`).
 
 When the long side of the input exceeds 800, it is shrunk to 800 for evaluation (change this with `-s`). The SVG is displayed at the original picture's size. The settings needed to recreate it (version, input file name, options) are written into the SVG's `<metadata>`.
 
@@ -156,7 +156,7 @@ These are the main options. The options for videos, the parts box, effects, and 
 | `-V, --version` | Print the version (e.g. `kasane 1.0.0`) | — |
 | `-q, --quality LEVEL` | Quality level (table below). The level's multiplier is applied to `-n` and to a layer's `n` | `normal` |
 | `--draft` | Alias for `-q draft` | — |
-| `--movie FILE.mp4` | Also write a video of the drawing process (see "Video" below) | none |
+| `--movie FILE.mp4` | Also write a video of the drawing process (with `.mov`, outside the drawn area is transparent; with `--layers`, one video that paints the layers from back to front; see "Video" below) | none |
 | `--quiz FILE.mp4` | Also write a quiz staging video (see "Quiz" below) | none |
 | `--title TEXT` / `--answer TEXT` | The quiz title and answer. In a parts box video (`--parts`), shown in the margin around the picture (`"top line\|bottom line"` for 2 lines; above and below the picture in landscape, in a band above the picture in portrait) | 「これは何でしょう？」 / none |
 | `--aspect W:H` | Screen aspect ratio of videos (`--movie`, `--quiz`, `--camera`, `--morph`, `--effect`, `--orbit`, `--song`, `--breathe`) (1:3 to 3:1). The picture is not enlarged and is centered; the margins are filled with a blurred picture. For `--parts`, `9:16` (default) or `16:9` (landscape 1280×720) | the picture's shape |
@@ -262,7 +262,32 @@ With `--movie out.mp4`, the process of shapes layering into a picture is written
 - Frames are written directly to MP4 with macOS AVFoundation (nothing else needs to be installed). Available only on macOS (and iOS)
 - While writing, it writes to a temporary name in the same place as the output (`OUTPUT.mp4.kasane-NUMBER.tmp.mp4`) and renames it to the output name when finished (if interrupted, the previous output remains; when interrupted, the file with the temporary name may be left behind)
 - Video reduces colors, so it looks a little coarser than the SVG. The size stays at the evaluation size (220px with `--draft`)
-- Available only when drawing a single picture (cannot be used with `--layers`). Adding `--movie` does not change the SVG
+- Adding `--movie` does not change the SVG
+- **With transparency:** `--movie out.mov` writes ProRes 4444 in which everything outside the drawn area (transparent parts of the input, outside `--region`, the `--aspect` margins) is transparent. You can layer it with other pictures or videos in an editing app (straight alpha; normal blending). It cannot be used with `--movie-paper` or with an image or video `--ground`
+- **How the ground appears:** `--movie-base flat` (the default for a single picture; the ground covers everything from the start) or `fade` (the picture appears where shapes have landed, and the ground grows denser in proportion to time, so the picture emerges from white paper or from transparency)
+- **Lengths:** painting length `--movie-paint SECONDS` (default 10 for a single picture), hold length `--movie-hold SECONDS` (default 1), the exponent that slows the early part `--movie-pow` (default 3), and the color outside the drawn area `--movie-paper rrggbb` (`.mp4` only). See "Video of the drawing process" in `kasane -h` for the values
+
+### A video that paints the layers in order (`--layers` with `--movie`)
+
+Make layers from pictures with transparency, such as the distant view, the near view, and a person, and write one video that paints them in order from the back layer. A layer that has been painted can get its own effect (flowers swaying, snow falling, fireflies flying, and so on).
+
+```text
+# From the back: night sky (stars) → hill of flowers (red and cream flowers sway) → person (fireflies once everything is painted)
+far  n=2500 input=far.png effect=stars effect-amount=2
+near n=3500 input=near.png effect=sway effect-color=ad5250,c0b8b2 effect-fade=2
+fig  n=2500 input=fig.png effect=fireflies effect-amount=2.5 effect-start=end
+```
+
+```sh
+kasane far.png out.svg --layers layers.txt --movie out.mp4    # out.mov for transparency
+```
+
+- The length to paint a layer is `paint=SECONDS` in the layer settings (default `--movie-paint`, which is 6 in the layered video). Between layers it waits `--movie-gap` (default 0.5 seconds), and after all layers are painted it holds for `--movie-hold` (default 5 seconds). The ground is `fade` by default (a layer appears where shapes have landed, over the layers behind it). Where no layer is drawn is white (`--movie-paper`), or transparent with `.mov`
+- **Layer effects** `effect=TYPE`: `sway` and `motion` (move that layer's shapes), and the scatter, fall, and light families (they appear above that layer and below the next one, and are hidden by the layers in front). The sway family's `mirage` and `ripple` and the collapse family cannot be used. One per layer
+- Effect values are written in the layer settings with the `effect-` prefix: `effect-sway` and `effect-motion` (groups; any number of times), `effect-color`, `effect-region`, `effect-amount`, `effect-wind`, and `effect-at` (they mean the same as the `--effect-*` options of the same name in [docs/effects.en.md](docs/effects.en.md)). Files are relative to the layer settings file
+- An effect starts when its layer has been painted (`effect-start=end` starts it when all layers have been painted; the default is `--movie-effect-start`), and its strength rises from 0 over `effect-fade` seconds (default 1). The seconds per cycle of `sway` and `motion` are as given (not rounded to fit a loop)
+- A layer with no colors to move or no shapes to copy gets a notice and is written without the effect. Writing `effect-*` on a layer without `effect=`, or a value the type does not use, is an error (the layer settings are checked even without `--movie`)
+- The layered video does not use `depth` or `move` (they are values for `--camera` and `--anim`). Without effects, the last frame is the same as the layers stacked together (`--camera` before shifting)
 
 ### Morphing
 
@@ -459,6 +484,8 @@ It writes `out.svg` (all layers; one `<g id="name">` per layer), `out_name.svg` 
 
 - **Camera video:** `--camera cam.mp4` writes a video (about 8 seconds) in which layers drift sideways according to their depth (`depth`) while the whole view slowly zooms in. `--aspect 9:16` can also be used. Because layers in front are shifted, filled holes (faint horizontal streaks or blur in patterned areas) and thin lines from polygons that hug the outline may become visible (expand polygons slightly outward)
 - **Web image that moves on scroll:** `--preview-mode scroll` writes a sample page in which layers move up and down with scrolling. The layer SVGs are loaded with `<img>`, so what you embed is small (about 2KB) and you can put any number on the same page. To embed in another page, copy from "ここから写す" to "ここまで" on the sample page, and place the layer SVGs in the same location relative to the HTML. When putting it on the web, reducing shapes (`-q low`, etc.) makes it lighter. The `<metadata>` of the layer SVGs contains the input file name. With the reduced-motion setting (`prefers-reduced-motion`), it does not move
+
+- **A video that paints the layers in order:** together with `--movie`. For `paint=`, `effect=`, and `effect-*` in the layer settings, see "A video that paints the layers in order" above
 
 With `--layers`, write `-n`, `--region`, `--holes`, `--fill`, `--grow`, and `--shape` in the layer settings.
 

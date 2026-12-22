@@ -134,7 +134,7 @@ kasane in.jpg out.svg -e 5000
 kasane in.jpg out.svg --shape triangle
 ```
 
-読むファイルと書き出すファイルは描く前に確かめます。出力は `.svg`（`/dev/null` などには書けません）、動画は `.mp4`（`--effect-alpha` のときは `.mov`）、`--preview` は `.html` です。書き出しが読むファイル（入力・文のファイルなど）と同じとき、書き出しどうしが同じとき（`./` や大文字小文字だけの違いも）、書き出し先のフォルダや読むファイルが無いときは、描かずに止まります。部品箱の動画の横に書く区切りの表 `名前.txt`・合図の表 `名前.cues.txt` も比べます。同じオプションを 2 回書くと誤りです（`--args` のファイルの値もコマンドで上書きできません。何回でも書けるのは `--effect-under`・`--effect-at`・`--effect-sway`・`--effect-motion`・`--parts-finale-text`・`--parts-script`）。誤りのときは誤りの 1 行と `kasane -h` の案内だけを出し、`kasane -h` の使い方は標準出力に出します（`kasane -h | less` で読めます）。
+読むファイルと書き出すファイルは描く前に確かめます。出力は `.svg`（`/dev/null` などには書けません）、動画は `.mp4`（`--effect-alpha` と `--movie` は `.mov` も）、`--preview` は `.html` です。書き出しが読むファイル（入力・文のファイルなど）と同じとき、書き出しどうしが同じとき（`./` や大文字小文字だけの違いも）、書き出し先のフォルダや読むファイルが無いときは、描かずに止まります。部品箱の動画の横に書く区切りの表 `名前.txt`・合図の表 `名前.cues.txt` も比べます。同じオプションを 2 回書くと誤りです（`--args` のファイルの値もコマンドで上書きできません。何回でも書けるのは `--effect-under`・`--effect-at`・`--effect-sway`・`--effect-motion`・`--parts-finale-text`・`--parts-script`）。誤りのときは誤りの 1 行と `kasane -h` の案内だけを出し、`kasane -h` の使い方は標準出力に出します（`kasane -h | less` で読めます）。
 
 入力の長い辺が 800 を超えるときは、800 に縮めて評価します（`-s` で変えられます）。SVG は元の絵の大きさで表示されます。作り直しに要る設定（版・入力のファイル名・オプション）を SVG の `<metadata>` に書きます。
 
@@ -156,7 +156,7 @@ kasane in.jpg out.svg --shape triangle
 | `-V, --version` | 版を出す（例 `kasane 1.0.0`） | — |
 | `-q, --quality 段階` | 精度の段階（下の表）。`-n` と層の `n` には段階の倍率がかかる | `normal` |
 | `--draft` | `-q draft` の別名 | — |
-| `--movie FILE.mp4` | 制作の過程の動画も書く（下の「動画」） | なし |
+| `--movie FILE.mp4` | 制作の過程の動画も書く（`.mov` なら描く所の外が透明。`--layers` と一緒なら層を奥から順に描く 1 本の動画。下の「動画」） | なし |
 | `--quiz FILE.mp4` | クイズの演出の動画も書く（下の「クイズ」） | なし |
 | `--title 文字` / `--answer 文字` | クイズの題と答え。部品箱の動画（`--parts`）では絵のまわりの余白に出す（`"上の行\|下の行"` で 2 行。横長は絵の上下、縦長は絵の上の帯） | 「これは何でしょう？」/ なし |
 | `--aspect 幅:高さ` | 動画（`--movie`・`--quiz`・`--camera`・`--morph`・`--effect`・`--orbit`・`--song`・`--breathe`）の画面の比（1:3〜3:1）。絵は拡大せず真ん中に置き、余白はぼかした絵で埋める。`--parts` は `9:16`（既定）か `16:9`（横長 1280×720） | 絵の形 |
@@ -262,7 +262,32 @@ out.svg
 - macOS の AVFoundation で、コマを直接 MP4 に書きます（ほかに入れる物はありません）。macOS（と iOS）でだけ使えます
 - 書いている間は、出力と同じ場所の一時の名前（`出力.mp4.kasane-番号.tmp.mp4`）に書き、できあがったら出力の名前に替えます（途中で止めても前の出力は残ります。止めたときは一時の名前のファイルが残ることがあります）
 - 動画は色を間引くので、SVG より少し粗く見えます。大きさは評価の大きさのまま（`--draft` なら 220px）
-- 1 枚で描くときだけ使えます（`--layers` とは一緒に使えません）。`--movie` を付けても SVG は変わりません
+- `--movie` を付けても SVG は変わりません
+- **透明付き:** `--movie out.mov` で、描く所の外（入力の透明な所・`--region` の外・`--aspect` の余白）が透明な ProRes 4444 を書きます。編集ソフトで別の絵や動画と重ねられます（straight の透明。重ね方は通常）。`--movie-paper` と、絵・動画の `--ground` とは一緒に使えません
+- **地の出し方:** `--movie-base flat`（1 枚の既定。地が最初から覆う）・`fade`（図形の当たった所から見え、地は時刻に比例して濃くなる。白い紙や透明から絵が現れる）
+- **長さ:** 描く長さ `--movie-paint 秒`（1 枚の既定 10）・止める長さ `--movie-hold 秒`（既定 1）・序盤をゆっくり見せる指数 `--movie-pow`（既定 3）・描く所の外の色 `--movie-paper rrggbb`（`.mp4` だけ）。値は `kasane -h` の「制作の過程の動画」
+
+### 層を順に描く動画（`--layers` と `--movie`）
+
+遠景・近景・人物のように透明のある絵を層にして、奥の層から順に描いていく 1 本の動画を書きます。描き終えた層には、層ごとの演出（花がそよぐ・雪が降る・蛍が飛ぶなど）を付けられます。
+
+```text
+# 奥から: 夜空（星）→ 花の丘（赤とクリームの花がそよぐ）→ 人物（描き終えたら蛍）
+far  n=2500 input=far.png effect=stars effect-amount=2
+near n=3500 input=near.png effect=sway effect-color=ad5250,c0b8b2 effect-fade=2
+fig  n=2500 input=fig.png effect=fireflies effect-amount=2.5 effect-start=end
+```
+
+```sh
+kasane far.png out.svg --layers layers.txt --movie out.mp4    # 透明付きなら out.mov
+```
+
+- 層を描く長さは層の設定の `paint=秒`（既定は `--movie-paint`、層の動画では 6）。層の間は `--movie-gap`（既定 0.5 秒）、全部を描き終えてから `--movie-hold`（既定 5 秒）止めます。地は既定で `fade`（層は図形の当たった所から現れ、奥の層の上に重なる）。どの層も描かない所は白（`--movie-paper`）か、`.mov` なら透明
+- **層の演出** `effect=種類`: `sway`・`motion`（その層の図形を動かす）と、散る・降る・光る族（その層の上・次の層の下に出る。手前の層に隠れる）。揺らす族の `mirage`・`ripple` と崩す族は使えません。1 つの層に 1 つ
+- 演出の値は層の設定に `effect-` を付けて書きます: `effect-sway`・`effect-motion`（組。何回でも）・`effect-color`・`effect-region`・`effect-amount`・`effect-wind`・`effect-at`（意味は [docs/effects.md](docs/effects.md) の同じ名前の `--effect-*`）。ファイルは層の設定からの相対です
+- 演出はその層を描き終えた時に始まり（`effect-start=end` で全部の層を描き終えた時。既定は `--movie-effect-start`）、強さを `effect-fade` 秒（既定 1）で 0 から上げます。`sway`・`motion` の 1 回の秒は指定どおりです（ループに合わせて丸めない）
+- 動かす色・写しにする図形がない層は、知らせて演出なしで書きます。`effect=` のない層に `effect-*` を書く・種類の使わない値を書くと誤りです（`--movie` がなくても層の設定は確かめます）
+- 層の動画では `depth`・`move` は使いません（`--camera`・`--anim` の値です）。最後のコマは、演出がなければ層を重ねた絵（`--camera` のずらす前）と同じです
 
 ### モーフィング
 
@@ -459,6 +484,8 @@ kasane in.jpg out.svg --layers layers.txt --preview out.html           # 仕上�
 
 - **カメラの動画:** `--camera cam.mp4` で、層の奥行き（`depth`）に応じて層が横に流れ、全体がゆっくり寄る動画（8 秒ほど）を書きます。`--aspect 9:16` も使えます。手前の層をずらすので、穴を埋めた所（模様の所では弱い横の筋・ぼやけ）や、輪郭ぎりぎりの多角形の細い線が見えることがあります（多角形は少し外へ広げてください）
 - **スクロールで動く Web 画像:** `--preview-mode scroll` で、スクロールに合わせて層が上下に動く見本のページを書きます。層の SVG を `<img>` で読むので、貼るものは小さく（2KB ほど）、同じページに何枚でも貼れます。ほかのページに貼るときは、見本のページの「ここから写す」から「ここまで」を写し、層の SVG を HTML から見た同じ場所に置いてください。Web に置くときは図形を減らす（`-q low` など）と軽くなります。層の SVG の `<metadata>` には入力のファイル名が入ります。動きが苦手な人の設定（`prefers-reduced-motion`）では動きません
+
+- **層を順に描く動画:** `--movie` と一緒に。層の設定の `paint=`・`effect=`・`effect-*` は上の「層を順に描く動画」
 
 `--layers` のときは、`-n`・`--region`・`--holes`・`--fill`・`--grow`・`--shape` は層の設定に書きます。
 
