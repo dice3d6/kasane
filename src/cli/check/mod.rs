@@ -1,4 +1,5 @@
-//! 引数の検査（読む・書き出すファイルの一覧、字の図形・音・下地の一緒に使えないもの、`parse_args` から順に呼ぶ区間ごとの検査。GDR-DEV-012）。`src/cli.rs` から移した（GDR-DEV-007）
+//! 引数の検査。`parse_args` から順に呼ぶ区間ごとの検査（GDR-DEV-012）のうち、基本・画面の比・動画・書き出しの名前と、下地の検査・使わない指定の知らせはここ。
+//! 読み書きのファイルの一覧は `files`、字の図形・部品箱・音・エフェクトの検査は `*_opts`（GDR-DEV-019）
 
 use super::*;
 
@@ -65,7 +66,7 @@ pub(super) fn check_ground(o: &Opt) -> Result<(), String> {
     Ok(())
 }
 
-// ---- 引数を読んだ時の検査（`parse_args` から今の順に呼ぶ。名前だけで、ファイルシステムに触る検査は上の `check_audio` など `run` の頭。GDR-CLI-007・GDR-DEV-012）
+// ---- 引数を読んだ時の検査（`parse_args` から今の順に呼ぶ。名前だけで、ファイルシステムに触る検査は `check_audio`（`sound_opts`）など `run` の頭。GDR-CLI-007・GDR-DEV-012）
 
 /// 検査: 不透明度・数の上限（GDR-CLI-009）・層とプレビュー・`--no-paper`・カメラ・まばたき・モーフィング（`parse_args` から。引数を読んだ時の名前だけの検査）
 pub(super) fn check_basics(o: &Opt) -> Result<(), String> {

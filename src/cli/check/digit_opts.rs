@@ -201,7 +201,6 @@ pub(in crate::cli) fn check_digit(o: &mut Opt) -> Result<(), String> {
     Ok(())
 }
 
-/// 数字の格子（GDR-FIT-018）の検査: 列の数・付けたオプションの組み合わせ
 /// 置いた文の字に掛かるオプション（`--digit-order-text-*`。GDR-FIT-026）の検査: 文の順のときだけ・格子では使えない・
 /// tail・spread・block は図形で補うときだけ・上限は下限より小さくない
 pub(in crate::cli) fn text_at_check(ds: &opts::Set, text: bool, grid: bool) -> Result<(), String> {
@@ -268,6 +267,7 @@ pub(in crate::cli) fn text_color(ds: &opts::Set) -> Result<digit::TextColor, Str
     }
 }
 
+/// 数字の格子（GDR-FIT-018）の検査: 列の数・付けたオプションの組み合わせ
 pub(in crate::cli) fn digit_grid_check(o: &Opt) -> Result<(), String> {
     let ds = &o.digit_set;
     let g = ds.num("grid");
