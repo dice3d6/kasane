@@ -6,6 +6,13 @@ This is a translation; the Japanese `CHANGELOG.md` is primary.
 
 Versions follow [SemVer](https://semver.org/). The yardstick for compatibility is what the usage (`kasane -h`, the README, and `docs/`) describes: breaking it raises the major number (2.0.0), adding to it raises the minor number (1.1.0), and fixes and speed-ups raise the patch number (1.0.1). The same version, the same environment, and the same settings give the same result (a new version may change the picture through fixes to the search; such changes are noted here).
 
+## 1.10.0 (2026-12-22)
+
+### Added
+
+- **Sound of the videos in the tossing video:** `--toss-video-audio on` adds the sound of the videos used as pictures, which passes to the next one during the flight. The level is `--toss-video-volume`, the fades are `--toss-video-audio-fade-in` and `--toss-video-audio-fade-out` (all per picture), and the curve is `--toss-video-audio-curve`. Without it there is still no sound
+- **Screen size of the tossing video:** `--toss-long 240–3840` (3840 is 4K). Unchanged without it
+
 ## 1.9.0 (2026-12-22)
 
 ### Added
