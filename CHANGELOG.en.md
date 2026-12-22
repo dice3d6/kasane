@@ -4,7 +4,21 @@
 
 This is a translation; the Japanese `CHANGELOG.md` is primary.
 
-Versions follow [SemVer](https://semver.org/). The yardstick for compatibility is what the usage (`kasane -h`, the README, and `docs/`) describes: breaking it raises the major number (2.0.0), adding to it raises the minor number (1.1.0), and fixes and speed-ups raise the patch number (1.0.1). The same version, the same environment, and the same settings give the same result (a new version may change the picture through fixes to the search; such changes are noted here).
+Versions follow [SemVer](https://semver.org/). The yardstick for compatibility is what the usage (`kasane -h all`, the README, and `docs/`) describes: breaking it raises the major number (2.0.0), adding to it raises the minor number (1.1.0), and fixes and speed-ups raise the patch number (1.0.1). The same version, the same environment, and the same settings give the same result (a new version may change the picture through fixes to the search; such changes are noted here).
+
+## 1.13.0 (2026-12-23)
+
+### Added
+
+- **Usage by topic:** with a topic name, as in `kasane -h toss` or `kasane -h parts-sound`, kasane prints every option of that feature (ranges, defaults, and descriptions). There are 18 topics
+
+### Changed
+
+- **`kasane -h` is now a short guide:** it shows only the common options and the list of topics by what you want to make (35 lines instead of 650). The former full text is `kasane -h all`
+
+### Fixed
+
+- **Speed of `--grow`:** the time to widen the holes no longer depends on the width (`--grow 300` on the sample picture went from 55 to 0.2 seconds). Drawing without holes is also a little faster at a large `-s`. The picture is unchanged
 
 ## 1.12.0 (2026-12-23)
 

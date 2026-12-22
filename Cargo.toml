@@ -1,6 +1,6 @@
 [package]
 name = "kasane"
-version = "1.12.0"
+version = "1.13.0"
 edition = "2024"
 description = "画像を、半透明の回転した図形（楕円・三角形・長方形・字）を重ねて模写し、SVG と動画に書き出す"
 license = "MIT OR Apache-2.0"
