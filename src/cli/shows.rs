@@ -94,7 +94,8 @@ pub(super) fn check_shows(o: &mut Opt) -> Result<(), String> {
         if !o.given.alpha {
             o.alpha = toss::DEFAULT_ALPHA;
         }
-        toss::Cfg::from(&o.toss_set)?;
+        let cfg = toss::Cfg::from(&o.toss_set)?;
+        cfg.check_movies(&o.toss_set, &toss_paths(o, &cfg).map(effect::video::is_video).collect::<Vec<_>>())?;
     }
     if o.song.is_some() {
         if o.song_set.str("music").trim().is_empty() {
@@ -182,23 +183,62 @@ pub(super) fn write_orbit(cm: &Common, work: &Work, d: &Drawn, b: &OrbitBack, mp
     Ok(())
 }
 
+/// 投げる動画の絵のファイル（入力から）
+fn toss_paths<'a>(o: &'a Opt, cfg: &'a toss::Cfg) -> impl Iterator<Item = &'a str> {
+    std::iter::once(o.input.as_str()).chain(cfg.to.iter().map(String::as_str))
+}
+
+/// 投げる動画の設定・動画の絵の情報（絵は None）・止まる長さを上限で切った絵と残りの秒
+type TossMovies = (toss::Cfg, Vec<Option<platform::VideoInfo>>, Vec<(usize, f64)>);
+
+/// 投げる動画の設定と動画の絵の情報を読む。読めない動画・使い始めの誤りはここで出す（GDR-ANIM-060）
+pub(super) fn toss_movies(o: &Opt) -> Result<TossMovies, String> {
+    let mut cfg = toss::Cfg::from(&o.toss_set)?;
+    let infos: Vec<_> = toss_paths(o, &cfg).map(|p| if effect::video::is_video(p) { platform::video_info(p).map(Some) } else { Ok(None) }).collect::<Result<_, _>>()?;
+    let cuts = cfg.set_movies(&o.toss_set, &infos.iter().map(|i| i.as_ref().map(|i| i.dur)).collect::<Vec<_>>())?;
+    Ok((cfg, infos, cuts))
+}
+
 /// 投げる動画（GDR-ANIM-059）: 絵を全部読み、1 組の破片を作り、SVG（入力の絵）と動画を書く
 pub(super) fn run_toss(cm: &Common, work: &Work, mp4: &str, ly: &Layer) -> Result<(), String> {
     let o = cm.o;
     let started = std::time::Instant::now();
-    let cfg = toss::Cfg::from(&o.toss_set)?;
-    let mut pics = vec![share::Pic { w: work.w, h: work.h, px: work.px.clone() }];
-    for p in &cfg.to {
+    let (cfg, infos, cuts) = toss_movies(o)?;
+    let paths: Vec<String> = toss_paths(o, &cfg).map(String::from).collect();
+    for (k, left) in cuts {
+        say!("{} 枚目の動画は残り {left:.1} 秒ですが、止まるのは --toss-video-max の {} 秒までです（--toss-hold でも決められます）", k + 1, o.toss_set.num("video-max"));
+    }
+    let mut pics = vec![share::Pic { w: work.w, h: work.h, px: work.px.clone(), looks: Vec::new() }];
+    for (k, p) in cfg.to.iter().enumerate() {
         // 縦横比のまま、長い辺を評価の大きさに（透明は見ない）
-        let img = bmp::Image { opaque: None, ..bmp::load(p)? };
+        let img = bmp::Image { opaque: None, ..if let Some(m) = &cfg.movies[k + 1] { video_poster(p, m.start)? } else { bmp::load(p)? } };
         let (w, h, _, px, _) = raster::shrink(&img, cm.size);
-        pics.push(share::Pic { w, h, px });
+        pics.push(share::Pic { w, h, px, looks: Vec::new() });
+    }
+    // 動画の絵は、使い始めのコマを絵にし、何コマかの細かさで破片を並べる（後のコマと同じ読み方で）
+    let clip = |k: usize, (w, h): (usize, usize), tm: effect::video::Timing| {
+        infos[k].as_ref().map(|i| {
+            let g = effect::video::Geom::new(i, w, h);
+            effect::video::Clip::new(Box::new(effect::video::OsSource::new(&paths[k], &g)), g, i.dur, tm)
+        })
+    };
+    let bad = |k: usize, e: String| format!("{}: {e}", paths[k]);
+    for (k, p) in pics.iter_mut().enumerate() {
+        let Some(m) = &cfg.movies[k] else { continue };
+        let Some(mut c) = clip(k, (p.w, p.h), effect::video::Timing { start: m.start, begin: 0.0, looped: false }) else { continue };
+        p.looks = cfg.looks(k).into_iter().map(|t| c.frame_at(t).map(|f| f.1)).collect::<Result<_, _>>().map_err(|e| bad(k, e))?;
+        p.px = p.looks[0].iter().map(|&v| v as f64).collect();
     }
     if o.show_shapes {
         say!("破片の数は --toss の既定の {} です（-n で変えられます）", toss::DEFAULT_SHAPES);
     }
     let c = share::Cfg { n: ly.n, size: cfg.size, alpha: o.alpha, rect: o.kinds.only() == Some(Kind::Rect), side: cfg.side, mix: cfg.mix, back: cfg.back, seed: o.seed, threads: o.threads };
-    let v = share::make(&pics, &c);
+    let mut v = share::make(&pics, &c);
+    // 動画の絵の色は、動画のコマと同じ解き方にそろえる
+    for (k, p) in pics.iter().enumerate().filter(|(_, p)| !p.looks.is_empty()) {
+        let col = share::Tones::new(&v, k, p.w, p.h, &c).solve(&p.looks[0]);
+        v.iter_mut().zip(col).for_each(|(q, x)| q.colors[k] = x.map(f64::from));
+    }
     let errs = share::errors(&v, &pics, &c);
     say!("破片 {} で絵 {} 枚。評価の中の PSNR {}（{:.1} 秒）", v.len(), pics.len(), errs.iter().map(|e| format!("{:.2}", psnr(*e))).collect::<Vec<_>>().join(" / "), started.elapsed().as_secs_f64());
     let mut d = Drawn { name: String::new(), depth: 0.0, avg: cfg.back, ground: None, clip: String::new(), shapes: String::new(), count: v.len(), by_kind: [0; 4], discarded: 0, rmse: errs[0], movie: None, quiz: None, palette: String::new(), canvas: None, placed: Vec::new(), start: Vec::new(), film: None };
@@ -209,9 +249,14 @@ pub(super) fn run_toss(cm: &Common, work: &Work, mp4: &str, ly: &Layer) -> Resul
     say!("→ {}（入力の絵。動画と同じ破片）", o.output);
     let sizes: Vec<(usize, usize)> = pics.iter().map(|p| (p.w, p.h)).collect();
     drop(pics);
-    let sc = toss::Scene::new(v, &sizes, c, cfg, o.aspect);
+    let mut sc = toss::Scene::new(v, &sizes, c, cfg, o.aspect);
     let view = sc.view(o.aspect);
     let (times, cut) = sc.times(&view);
+    for (k, &size) in sizes.iter().enumerate() {
+        let Some(mut c) = sc.timing(&times, k).and_then(|tm| clip(k, size, tm)) else { continue };
+        let n = sc.load(&times, k, size, &mut c).map_err(|e| bad(k, e))?;
+        say!("{} 枚目の動画: {n} コマの色を決めました（{:.1} 秒）", k + 1, started.elapsed().as_secs_f64());
+    }
     if view.k < 1.0 {
         say!("画面が大きくなりすぎるので、動画は {:.2} 倍に縮めます（1 枚目の絵は {:.0}×{:.0}）", view.k, sizes[0].0 as f64 * view.k, sizes[0].1 as f64 * view.k);
     }

@@ -1145,8 +1145,8 @@ pub(super) fn settle_parts(o: &mut Opt) -> Result<(), String> {
 pub(super) fn check_video(o: &mut Opt) -> Result<(), String> {
     // 動画の層（GDR-ANIM-036）: 入力の動画は野火だけ・--effect-video-* は動画の層が要る
     let wild = o.effect.is_some() && o.effect_type.as_deref().is_some_and(|t| t.starts_with("wildfire"));
-    if effect::video::is_video(&o.input) && !wild && o.video_out.is_none() {
-        return Err(format!("動画の入力は --video か野火のエフェクトで使います（--video 出力.mp4 ／ --effect 出力.mp4 --effect-type wildfire・wildfire-away）: {}", o.input));
+    if effect::video::is_video(&o.input) && !wild && o.video_out.is_none() && o.toss.is_none() {
+        return Err(format!("動画の入力は --video・--toss か野火のエフェクトで使います（--video 出力.mp4 ／ --toss 出力.mp4 --toss-to 絵 ／ --effect 出力.mp4 --effect-type wildfire・wildfire-away）: {}", o.input));
     }
     // 動画を図形で描く（GDR-ANIM-037）
     if let Some(k) = o.grain_set.given()
@@ -1188,7 +1188,8 @@ pub(super) fn check_video(o: &mut Opt) -> Result<(), String> {
             o.shapes = grain::DEFAULT_SHAPES;
         }
     }
-    let videos = effect::video::is_video(&o.input) as usize + o.effect_under.iter().filter(|u| effect::video::is_video(u)).count();
+    // 投げる動画の動画の絵は --toss-video-*（GDR-ANIM-060）
+    let videos = (effect::video::is_video(&o.input) && o.toss.is_none()) as usize + o.effect_under.iter().filter(|u| effect::video::is_video(u)).count();
     if let Some(k) = o.video_set.given()
         && videos == 0
     {

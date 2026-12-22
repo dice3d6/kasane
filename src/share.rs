@@ -6,6 +6,7 @@ use crate::geom::{Ellipse, Geom};
 use crate::raster;
 use crate::rng::{Rng, hash01, seed_for};
 use std::f64::consts::PI;
+use std::sync::Arc;
 
 /// 大きさの段（大・中・小。この順に重ねる）: 数の割合・面積の和（いちばん広い絵の倍数）・長さ ÷ 幅
 const CLASSES: [(usize, f64, f64); 3] = [(1000, 2.9, 1.65), (3400, 1.75, 2.3), (8000, 1.2, 2.7)];
@@ -57,6 +58,8 @@ pub struct Pic {
     pub w: usize,
     pub h: usize,
     pub px: Vec<f64>,
+    /// 動画のときの、細かさと筆目を見るコマ（空なら px で見る。GDR-ANIM-060）
+    pub looks: Vec<Arc<Vec<u8>>>,
 }
 
 /// 破片の置き場所（絵の左上から）と向き
@@ -138,15 +141,11 @@ struct Laid {
     c: [f64; 3],
 }
 
-/// 1 枚の絵に、段ごとに破片を並べる。小さい段ほど細かい所に多く、向きは筆目（勾配に直角）にそろえる
-fn lay(p: &Pic, counts: &[usize; 3], seed: u64) -> [Vec<Laid>; 3] {
-    let (w, h) = (p.w, p.h);
-    let u = w.max(h) as f64 / RULE;
-    let r = |v: f64| ((v * u).round() as i64).max(1);
-    let fine = raster::box_blur(&p.px, w, h, r(1.0));
-    // 構造テンソル（xx・yy・xy）を RGB の 3 つの面に入れてぼかす
+/// 構造テンソル（xx・yy・xy）を RGB の 3 つの面に入れたもの（ぼかす前）
+fn tensor(px: &[f64], w: usize, h: usize) -> Vec<f64> {
+    let d = ((w.max(h) as f64 / RULE).round() as usize).max(1);
+    let fine = raster::box_blur(px, w, h, d as i64);
     let mut st = vec![0.0; w * h * 3];
-    let d = r(1.0) as usize;
     for y in 0..h {
         for x in 0..w {
             let at = |x: usize, y: usize| luma(&fine[(y * w + x) * 3..]);
@@ -155,6 +154,25 @@ fn lay(p: &Pic, counts: &[usize; 3], seed: u64) -> [Vec<Laid>; 3] {
             st[(y * w + x) * 3..][..3].copy_from_slice(&[gx * gx, gy * gy, gx * gy]);
         }
     }
+    st
+}
+
+/// 1 枚の絵に、段ごとに破片を並べる。小さい段ほど細かい所に多く、向きは筆目（勾配に直角）にそろえる
+fn lay(p: &Pic, counts: &[usize; 3], seed: u64) -> [Vec<Laid>; 3] {
+    let (w, h) = (p.w, p.h);
+    let u = w.max(h) as f64 / RULE;
+    let r = |v: f64| ((v * u).round() as i64).max(1);
+    // 動画は、コマごとに求めてから平均する（絵を平均すると、動く物がぼけて細かさが消える）
+    let st = if p.looks.is_empty() {
+        tensor(&p.px, w, h)
+    } else {
+        let mut sum = vec![0.0; w * h * 3];
+        for f in &p.looks {
+            let px: Vec<f64> = f.iter().map(|&v| v as f64).collect();
+            sum.iter_mut().zip(tensor(&px, w, h)).for_each(|(a, b)| *a += b / p.looks.len() as f64);
+        }
+        sum
+    };
     let st = raster::box_blur(&st, w, h, r(4.0));
     let mut rng = Rng::new(seed_for(seed ^ KEY_LAY, 1, 0));
     let mut k = 0;
@@ -268,9 +286,9 @@ struct Weights {
     rest: Vec<f32>,
 }
 
-fn weights(v: &[Piece], k: usize, p: &Pic, c: &Cfg) -> Weights {
-    let t = canvas(p.w, p.h, c.alpha);
-    let mut rest = vec![1f32; p.w * p.h];
+fn weights(v: &[Piece], k: usize, w: usize, h: usize, c: &Cfg) -> Weights {
+    let t = canvas(w, h, c.alpha);
+    let mut rest = vec![1f32; w * h];
     let mut l: Vec<Vec<(u32, f32)>> = v
         .iter()
         .rev()
@@ -297,7 +315,7 @@ fn solve(v: &[Piece], ks: &[usize], pics: &[Pic], c: &Cfg, threads: usize) -> Ve
     let mut col = start.clone();
     let long = pics.iter().map(|p| p.w.max(p.h)).max().unwrap_or(1) as f64;
     let pull = PULL * (long / RULE).powi(2);
-    let ws: Vec<Weights> = over(ks, threads, |&k| weights(v, k, &pics[k], c));
+    let ws: Vec<Weights> = over(ks, threads, |&k| weights(v, k, pics[k].w, pics[k].h, c));
     let idx: Vec<usize> = (0..ks.len()).collect();
     for _ in 0..ROUNDS {
         // 絵ごとに、破片ごとの (重みの和・重み × 残り) を求め、絵の順に足す（スレッドの数によらない）
@@ -331,8 +349,117 @@ fn solve(v: &[Piece], ks: &[usize], pics: &[Pic], c: &Cfg, threads: usize) -> Ve
     col
 }
 
+/// 動画のコマの色を決めるくり返しの数
+const STEPS: usize = 2;
+
+/// 動画の絵 1 本の、コマごとの色を解く道具（GDR-ANIM-060）。破片の場所は動かないので、重みは 1 回だけ求める
+pub struct Tones {
+    ws: Weights,
+    back: [f64; 3],
+    pull: f64,
+    /// 破片ごとの、その場所の色を拾う 9 点（RGB の面の番号）
+    near: Vec<[u32; 9]>,
+    /// 破片ごとの、引き戻しを足した対角の値
+    diag: Vec<f64>,
+}
+
+impl Tones {
+    pub fn new(v: &[Piece], k: usize, w: usize, h: usize, c: &Cfg) -> Tones {
+        let ws = weights(v, k, w, h, c);
+        let u = w.max(h) as f64 / RULE;
+        let pull = PULL * u * u;
+        let [a, b, _] = split(v.len());
+        let near = v
+            .iter()
+            .enumerate()
+            .map(|(i, q)| {
+                let r = BLUR[(i >= a) as usize + (i >= a + b) as usize] * u;
+                let at = |p: f64, d: usize, n: usize| (p + r * (d as f64 - 1.0)).clamp(0.0, n as f64 - 1.0) as usize;
+                std::array::from_fn(|j| ((at(q.spots[k].y, j / 3, h) * w + at(q.spots[k].x, j % 3, w)) * 3) as u32)
+            })
+            .collect();
+        let diag = ws.l.iter().map(|l| l.iter().map(|x| (x.1 * x.1) as f64).sum::<f64>() + pull).collect();
+        Tones { ws, back: c.back, pull, near, diag }
+    }
+
+    /// 破片の色 q（の a 倍）で塗った分を、r から引く
+    fn take(&self, r: &mut [f32], q: &[[f64; 3]], a: f64) {
+        for (l, q) in self.ws.l.iter().zip(q) {
+            let q = q.map(|x| (x * a) as f32);
+            for &(j, w) in l {
+                let p = &mut r[j as usize * 3..][..3];
+                (0..3).for_each(|z| p[z] -= w * q[z]);
+            }
+        }
+    }
+
+    /// 破片ごとの、重み × r の和
+    fn gather(&self, r: &[f32]) -> Vec<[f64; 3]> {
+        let one = |l: &Vec<(u32, f32)>| {
+            let mut s = [0f32; 3];
+            for &(j, w) in l {
+                let p = &r[j as usize * 3..][..3];
+                (0..3).for_each(|z| s[z] += w * p[z]);
+            }
+            s.map(|v| v as f64)
+        };
+        self.ws.l.iter().map(one).collect()
+    }
+
+    /// 始めの色: 見えている所の色の和に、その場所の色を引き戻しの重さで混ぜた平均。
+    /// ほとんど隠れた破片は、その場所の色になる（飛んでいる間は丸ごと見えるので、すき間の色だけでは外れる）
+    fn start(&self, px: &[u8]) -> Vec<[f64; 3]> {
+        let one = |(l, near): (&Vec<(u32, f32)>, &[u32; 9])| {
+            let mut s: [f64; 3] = std::array::from_fn(|z| near.iter().map(|&i| px[i as usize + z] as f64).sum::<f64>() / 9.0 * self.pull);
+            let mut m = self.pull;
+            for &(j, w) in l {
+                m += w as f64;
+                (0..3).for_each(|z| s[z] += w as f64 * px[j as usize * 3 + z] as f64);
+            }
+            s.map(|v| v / m)
+        };
+        self.ws.l.iter().zip(&self.near).map(one).collect()
+    }
+
+    /// コマ px の、破片ごとの色。始めの色から、対角で割る共役勾配を STEPS 回
+    pub fn solve(&self, px: &[u8]) -> Vec<[u8; 3]> {
+        self.refine(px, STEPS).into_iter().map(|c| c.map(|v| v.round().clamp(0.0, 255.0) as u8)).collect()
+    }
+
+    fn refine(&self, px: &[u8], steps: usize) -> Vec<[f64; 3]> {
+        let mut x = self.start(px);
+        let mut r: Vec<f32> = px.iter().enumerate().map(|(j, &v)| v as f32 - self.ws.rest[j / 3] * self.back[j % 3] as f32).collect();
+        self.take(&mut r, &x, 1.0);
+        let mut g = self.gather(&r);
+        let mut p: Vec<[f64; 3]> = g.iter().zip(&self.diag).map(|(g, d)| g.map(|v| v / d)).collect();
+        let size = |g: &[[f64; 3]]| g.iter().zip(&self.diag).fold([0.0; 3], |s, (g, d)| std::array::from_fn(|z| s[z] + g[z] * g[z] / d));
+        let ratio = |a: f64, b: f64| if b > 0.0 { a / b } else { 0.0 };
+        let mut now = size(&g);
+        for _ in 0..steps {
+            r.fill(0.0);
+            self.take(&mut r, &p, -1.0);
+            let mut q = self.gather(&r);
+            q.iter_mut().zip(&p).for_each(|(q, p)| (0..3).for_each(|z| q[z] += self.pull * p[z]));
+            let pq = p.iter().zip(&q).fold([0.0; 3], |s: [f64; 3], (p, q)| std::array::from_fn(|z| s[z] + p[z] * q[z]));
+            for i in 0..x.len() {
+                for z in 0..3 {
+                    let a = ratio(now[z], pq[z]);
+                    x[i][z] += a * p[i][z];
+                    g[i][z] -= a * q[i][z];
+                }
+            }
+            let next = size(&g);
+            for i in 0..p.len() {
+                (0..3).for_each(|z| p[i][z] = g[i][z] / self.diag[i] + ratio(next[z], now[z]) * p[i][z]);
+            }
+            now = next;
+        }
+        x
+    }
+}
+
 /// 順を保って並列に計算する
-fn over<T: Sync, R: Send>(v: &[T], threads: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub fn over<T: Sync, R: Send>(v: &[T], threads: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let mut out = Vec::with_capacity(v.len());
     for part in v.chunks(threads.max(1)) {
         let f = &f;
@@ -404,7 +531,7 @@ pub(crate) mod tests {
                 px.extend(c);
             }
         }
-        Pic { w, h, px }
+        Pic { w, h, px, looks: Vec::new() }
     }
 
     pub(crate) fn cfg(n: usize, side: Side) -> Cfg {
@@ -470,5 +597,47 @@ pub(crate) mod tests {
         };
         let (a, b) = (far(0.0), far(0.4));
         assert!(a < 6.0 && b > 15.0, "{a} {b}");
+    }
+
+    /// 動画のコマの色: くり返しなしより悪くない・隠れた破片はその場所の色から離れない・元の解き方に近い
+    #[test]
+    fn tones_of_a_frame() {
+        let p = pic(120, 90, 1);
+        let c = Cfg { n: 400, size: 1.0, alpha: 0.94, rect: true, side: Side::Each, mix: 0.2, back: [18.0; 3], seed: 5, threads: 3 };
+        let mut v = make(std::slice::from_ref(&p), &c);
+        let base = rmse(&v, 0, &p, &c);
+        let t = Tones::new(&v, 0, 120, 90, &c);
+        let px: Vec<u8> = p.px.iter().map(|x| x.round() as u8).collect();
+        let mut err = |col: &[[f64; 3]]| {
+            v.iter_mut().zip(col).for_each(|(q, k)| q.colors[0] = *k);
+            rmse(&v, 0, &p, &c)
+        };
+        let (e0, e2) = (err(&t.refine(&px, 0)), err(&t.refine(&px, STEPS)));
+        assert!(e2 <= e0 && e2 < base * 1.1, "{e0} {e2} {base}");
+        let col = t.solve(&px);
+        let mut hidden = 0;
+        for (i, l) in t.ws.l.iter().enumerate() {
+            if l.iter().map(|x| x.1).sum::<f32>() < 0.2 * t.pull as f32 {
+                hidden += 1;
+                for z in 0..3 {
+                    let near = t.near[i].iter().map(|&j| px[j as usize + z] as f64).sum::<f64>() / 9.0;
+                    assert!((col[i][z] as f64 - near).abs() < 40.0, "{i}: {} {near}", col[i][z]);
+                }
+            }
+        }
+        assert!(hidden > 0);
+    }
+
+    /// 細かさを見るコマが px の 1 枚だけなら、並べ方は絵と同じ。2 枚なら両方の細かい所に置く
+    #[test]
+    fn looks_of_a_video() {
+        let p = pic(60, 60, 0);
+        let px: Vec<u8> = p.px.iter().map(|x| x.round() as u8).collect();
+        let f: Vec<f64> = px.iter().map(|&x| x as f64).collect();
+        let n = split(300);
+        let at = |looks: Vec<Arc<Vec<u8>>>| lay(&Pic { w: 60, h: 60, px: f.clone(), looks }, &n, 9).concat().iter().map(|l| l.s).collect::<Vec<_>>();
+        let a = Arc::new(px);
+        assert_eq!(at(vec![]), at(vec![a.clone()]));
+        assert_ne!(at(vec![]), at(vec![a, Arc::new(pic(60, 60, 2).px.iter().map(|x| x.round() as u8).collect())]));
     }
 }

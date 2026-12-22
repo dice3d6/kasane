@@ -378,7 +378,7 @@ fn video_grain_args() {
         let e = args(s).unwrap_err();
         assert!(e.contains(want), "{s}: {e}");
     };
-    err("a.mp4 b.svg", "--video か野火");
+    err("a.mp4 b.svg", "--video・--toss か野火");
     err("a.png b.svg --video c.mp4", "入力は動画");
     err("a.mp4 b.svg --video-renew 0.5 --effect c.mp4 --effect-type wildfire", "--video と一緒に");
     err("a.mp4 b.svg --video c.mp4 --video-grain 0:2", "0〜1");
@@ -1153,6 +1153,14 @@ fn toss_args() {
     }
     err(&format!("{k} --shape digit"), "使えません");
     err("--toss e.mp4 --toss-to d.png,e.mp4", "e.mp4");
+    // 動画の絵（GDR-ANIM-060）
+    for x in ["a.mov b.svg --toss c.mp4 --toss-to d.png", "a.png b.svg --toss c.mp4 --toss-to d.m4v,e.png --toss-video-end loop"] {
+        assert!(args(x).is_ok(), "{x}");
+    }
+    err(&format!("{k} --toss-video-from fly"), "動画の絵（");
+    err("--toss c.mp4 --toss-to d.mp4 --toss-side one", "動画の絵と一緒に使えません");
+    let e = args("a.mp4 b.svg --toss c.mp4 --toss-to d.png --effect-video-start 1").unwrap_err();
+    assert!(e.contains("--effect-video-start は動画の層"), "{e}");
 }
 
 /// 曲が描く絵 `--song`（GDR-ANIM-053）の引数

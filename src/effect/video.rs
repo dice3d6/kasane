@@ -168,8 +168,17 @@ pub struct Clip {
 const EPS: f64 = 1e-6;
 
 impl Clip {
-    /// 動画の時刻 v のコマ（v 以前の最後のコマ。なければ最初に来たコマ）
-    fn frame_at(&mut self, v: f64) -> Result<Arc<Vec<u8>>, String> {
+    pub fn new(src: Box<dyn Source>, geom: Geom, dur: f64, timing: Timing) -> Clip {
+        Clip { src, geom, dur, timing, cur: None, ahead: None, ended: false }
+    }
+
+    /// 書き出しの時刻 t のコマと、そのコマの動画の時刻
+    pub fn at(&mut self, t: f64) -> Result<(f64, Arc<Vec<u8>>), String> {
+        self.frame_at(self.timing.clip_time(t, self.dur))
+    }
+
+    /// 動画の時刻 v のコマ（v 以前の最後のコマ。なければ最初に来たコマ）と、そのコマの時刻
+    pub fn frame_at(&mut self, v: f64) -> Result<(f64, Arc<Vec<u8>>), String> {
         // 開き直す所は時刻だけで決める: 最初・戻るとき（loop の折り返し）
         if self.cur.as_ref().is_none_or(|c| v + EPS < c.0) {
             self.src.open((v - 1.0).max(0.0))?;
@@ -190,7 +199,7 @@ impl Clip {
             self.cur = Some((t, Arc::new(self.geom.fit(&b))));
             self.pull()?;
         }
-        self.cur.as_ref().map(|c| c.1.clone()).ok_or_else(|| "動画にコマがありません".to_string())
+        self.cur.clone().ok_or_else(|| "動画にコマがありません".to_string())
     }
 
     fn pull(&mut self) -> Result<(), String> {
@@ -240,7 +249,7 @@ impl Feed {
     }
 
     pub fn video_from(src: Box<dyn Source>, geom: Geom, dur: f64, timing: Timing, need: (f64, f64)) -> Layer {
-        Layer::Video { clip: Mutex::new(Clip { src, geom, dur, timing, cur: None, ahead: None, ended: false }), need }
+        Layer::Video { clip: Mutex::new(Clip::new(src, geom, dur, timing)), need }
     }
 
     /// 組の時刻 ts（昇順）のコマを前もって読む（1 本のスレッドで。描いている組と並んで次の組を読むので、
@@ -256,8 +265,7 @@ impl Feed {
                 if t + EPS < need.0 || t >= need.1 || self.cache.lock().unwrap().contains_key(&(k, frame_no(t))) {
                     continue;
                 }
-                let v = c.timing.clip_time(t, c.dur);
-                let fr = c.frame_at(v)?;
+                let fr = c.at(t)?.1;
                 self.cache.lock().unwrap().insert((k, frame_no(t)), fr);
             }
         }

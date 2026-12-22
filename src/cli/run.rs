@@ -78,7 +78,11 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
     let song = song_read(o)?;
     // 動画の入力は、--effect-video-start の最初の値の秒のコマで描く（GDR-ANIM-036）
     // --video は --video-start の秒のコマ（大きさを決める。GDR-ANIM-037）
-    let start0 = if o.video_out.is_some() { o.grain_set.num("start") } else { o.video_set.nums("start")[0] };
+    // --toss は --toss-video-start の最初の値（GDR-ANIM-060）。動画の誤りは先に全部出す
+    if o.toss.is_some() {
+        toss_movies(o)?;
+    }
+    let start0 = if o.video_out.is_some() { o.grain_set.num("start") } else if o.toss.is_some() { o.toss_set.nums("video-start")[0] } else { o.video_set.nums("start")[0] };
     let mut src = if effect::video::is_video(&o.input) { video_poster(&o.input, start0)? } else { bmp::load(&o.input)? };
     if src.opaque.is_some() {
         if o.morph.is_some() || o.orbit.is_some() || o.toss.is_some() {
@@ -107,7 +111,7 @@ pub(super) fn run(o: &Opt) -> Result<(), String> {
     let starts = o.video_set.nums("start");
     let mut has_audio = Vec::new();
     for (k, path) in std::iter::once(&o.input).chain(&o.effect_under).enumerate() {
-        if !effect::video::is_video(path) {
+        if !effect::video::is_video(path) || o.toss.is_some() {
             has_audio.push(false);
             continue;
         }

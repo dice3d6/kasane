@@ -194,6 +194,9 @@ case_ toss "$img" a.svg "${to[@]}" --toss-to "$work/flip.png"
 case_ toss_j1 "$img" a.svg "${to[@]}" --toss-to "$work/flip.png" -j 1
 case_ toss_way "$img" a.svg "${to[@]}" --toss-to "$work/flip.png,$img,$work/flip.png" --toss-dir right,left --toss-side two
 case_ toss_rest "$img" a.svg "${to[@]}" --toss-to "$work/flip.png,$img" --toss-start rest --toss-side one --toss-flip 2 --shape ellipse --toss-dir up
+case_ toss_video "$mov" a.svg "${to[@]}" --toss-to "$img,$mov" --toss-video-start 0,0,1 --toss-video-from land,land,fly
+case_ toss_video_j1 "$mov" a.svg "${to[@]}" --toss-to "$img,$mov" --toss-video-start 0,0,1 --toss-video-from land,land,fly -j 1
+case_ toss_video_loop "$img" a.svg -q draft -n 900 -s 120 --toss t.mp4 --toss-sec 0.5 --toss-to "$mov" --toss-start rest --toss-video-end loop --toss-video-max 1.5
 case_ toss_at "$img" a.svg "${to[@]}" --toss-to "$work/flip.png,$img" --toss-at 0,0/100,100/50,50 --toss-screen 2,1 --aspect 16:9 --toss-back 203040
 # 息をする静止画（GDR-ANIM-054）: 既定の作り・全部を替える・色を絵から選ぶ・範囲・画面の比・-j
 br=(-q draft -n 400 -s 160 --breathe b.mp4 --breathe-count 3 --breathe-len 1)
@@ -276,6 +279,9 @@ done <<'EOF'
 --toss t.mp4 --toss-to x.png --toss-at 0,0 --toss-dir left
 --toss t.mp4 --toss-to x.png, --toss-dir left
 --toss-arc 1
+--toss t.mp4 --toss-to x.png --toss-video-end loop
+--toss t.mp4 --toss-to x.mp4 --toss-side two
+--toss t.mp4 --toss-to x.mp4 --toss-hold 2 --toss-video-max 9
 --orbit o.mp4
 --orbit o.mp4 --orbit-to x.png --region r.txt
 --orbit o.mp4 --orbit-to x.png --orbit-camera 1
