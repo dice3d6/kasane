@@ -182,6 +182,17 @@ case_ hole_build "$img" a.svg "${fx[@]}" --effect-type blackhole-build --effect-
 case_ hole_move "$img" a.svg "${fx[@]}" --effect-type blackhole-move --effect-hole-to "$img" --effect-hole-path straight --effect-hole-streak 0.8
 # そよぐ（GDR-ANIM-047 の段 0）: 色の組 2 つ・組の範囲・近くの図形（選ぶ処理を分け合う前後で同じか）
 case_ sway_groups "$img" a.svg -q low -n 400 -s 200 --effect e.mp4 --effect-type sway --effect-len 10 --effect-sway "d8665e,c85a55:tol=55:speed=0.75:region=$eye" --effect-sway 2f8597,3f95a0:tol=62:near=0.03
+# エフェクトの種類と書き出しの出口（GDR-DEV-018 の段 1）: 砂・竜巻で崩れる・色の動き・選ぶ図形の確かめ・花びらの流れと枚数（長さは既定）・光る種類、野火と砂と光る種類の透明。使わない指定の知らせも出す
+fxa=(-q draft -n 100 -s 200 --effect e.mov --effect-alpha --effect-len 10)
+case_ fx_sand "$img" a.svg "${fx[@]}" --effect-type sand --effect-len 10 --effect-dim 0.5
+case_ fx_sand_alpha "$img" a.svg "${fxa[@]}" --effect-type sand-away --effect-color ffffff --effect-at 300,200
+case_ fx_fire_alpha "$img" a.svg "${fxa[@]}" --effect-type wildfire --effect-dim 0.5 --effect-fire-tint 0.5
+case_ fx_tornado_away "$img" a.svg "${fx[@]}" --effect-type tornado-away --effect-len 10 --effect-wind 90 --effect-dim 0.5
+case_ fx_hole_unused "$img" a.svg "${fx[@]}" --effect-type blackhole-away --effect-len 12 --effect-wind 90 --effect-amount 2
+case_ fx_motion "$img" a.svg "${fx[@]}" --effect-type motion --effect-len 10 --effect-motion d8665e:tol=120:move=swing --effect-wind 90
+case_ fx_pick "$img" a.svg "${fx[@]}" --effect-type motion --effect-motion d8665e:tol=120:move=spin --effect-pick p.svg
+case_ fx_petals "$img" a.svg -q low -n 400 -s 200 --effect e.mp4 --effect-type petals --effect-color d8665e,c85a55,2f8597 --effect-slide 270 --effect-count 30
+case_ fx_light_alpha "$img" a.svg "${fxa[@]}" --effect-type fireflies --effect-region "$eye" --effect-wind 90
 # 曲: 0.5 秒ごとに低い音・中くらいの音・高い音を鳴らす 3 秒の WAV（16 bit・モノラル・8000 Hz）
 python3 -I - "$work/song.wav" <<'PY'
 import math, struct, sys

@@ -146,6 +146,57 @@ fn twice_and_limits() {
     err("a.png b.svg --fill", "--fill に値がありません");
 }
 
+/// 手書きのオプションの数の範囲: 誤りの文・境目・読めない値・誤りの順・既定（GDR-DEV-018）
+#[test]
+fn hand_numbers() {
+    let q = "--quiz q.mp4 --quiz-from lines --quiz-color-len";
+    let e = "--effect e.mp4 --effect-len";
+    let (am, di, co) = ("--effect e.mp4 --effect-amount", "--effect e.mp4 --effect-dim", "--effect e.mp4 --effect-count");
+    // 書き方・通る値（境目）・範囲の外の値・誤りの文
+    let table: &[(&str, &[&str], &[&str], &str)] = &[
+        ("-n", &["1", "1000000"], &["0", "1000001"], "--shapes は 1〜1000000 です"),
+        ("-s", &["1", "8192"], &["0.5", "8193", "nan", "inf"], "--size は 1〜8192 の数です"),
+        ("-k", &["1", "1024"], &["0", "1025"], "--searches は 1〜1024 です"),
+        ("--batch", &["1", "1024"], &["0", "1025"], "--batch は 1〜1024 です"),
+        ("-j", &["1", "1024"], &["0", "1025"], "--threads は 1〜1024 です"),
+        ("--frame-threads", &["1", "1024"], &["0", "1025"], "--frame-threads は 1〜1024 です"),
+        ("--colors", &["2", "64"], &["1", "65"], "--colors は 2〜64 です"),
+        ("--parts p.mp4 -n 100 --parts-pause", &["0", "5"], &["-1", "5.1", "nan"], "--parts-pause は 0〜5（秒）です"),
+        (q, &["0.5", "3"], &["0.4", "3.1", "nan"], "--quiz-color-len は 0.5〜3 です"),
+        (am, &["0.1", "5"], &["0.05", "5.1", "nan"], "--effect-amount は 0.1〜5 です"),
+        (di, &["0", "1"], &["-0.1", "1.1", "nan"], "--effect-dim は 0〜1 です"),
+        (e, &["10", "60"], &["9", "61", "nan"], "--effect-len は 10〜60（秒）です"),
+        ("-a", &["0.001", "1"], &["0", "1.1", "nan"], "--alpha は 0 より大きく 1 以下です"),
+        ("--pow", &["0.1"], &["0", "nan", "inf"], "--pow は 0 より大きい数です"),
+        ("--holes h.txt --grow", &["0"], &["-1", "nan", "inf"], "--grow は 0 以上の数です"),
+    ];
+    for (o, ok, ng, want) in table {
+        for v in *ok {
+            let r = args(&format!("a.png b.svg {o} {v}"));
+            assert!(r.is_ok(), "{o} {v}: {:?}", r.err());
+        }
+        for v in *ng {
+            assert_eq!(args(&format!("a.png b.svg {o} {v}")).unwrap_err(), *want, "{o} {v}");
+        }
+        let name = o.split(' ').next_back().unwrap();
+        assert_eq!(args(&format!("a.png b.svg {o} x")).unwrap_err(), format!("{name} の値が読めません: x"));
+    }
+    for v in ["1", "10000"] {
+        assert!(args(&format!("a.png b.svg {co} {v}")).is_ok());
+    }
+    for v in ["0", "10001", "x"] {
+        assert_eq!(args(&format!("a.png b.svg {co} {v}")).unwrap_err(), format!("--effect-count は 1〜10000 の整数（画面の中に同時に出ている枚数の平均）です: {v}"));
+    }
+    // 誤りの順: 種類ごとの検査は範囲より先・読む時に見るものは書いた順
+    let err = |s: &str| args(&format!("a.png b.svg {s}")).unwrap_err();
+    assert!(err("--effect e.mp4 --effect-type wildfire --effect-len 5").starts_with("野火の広がる時間が足りません"));
+    assert!(err("--effect-len 61").contains("--effect と一緒に"));
+    assert_eq!(err("--colors 1 --effect-dim 3"), "--colors は 2〜64 です");
+    // 既定
+    let o = args("a.png b.svg").unwrap();
+    assert_eq!((o.shapes, o.alpha, o.pow, o.grow, o.seed, o.parts_pause), (45000, 0.5, 12.0, 3.0, 0, 0.5));
+}
+
 /// 手書きのオプションの一覧（hand_name）が read_args の腕と同じか（足し忘れると 2 回の誤りが効かない）
 #[test]
 fn hand_names_match_arms() {

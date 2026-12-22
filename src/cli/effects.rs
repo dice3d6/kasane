@@ -116,364 +116,424 @@ pub(super) fn drawn_hi(placed: &[Shape], t: &Target, avg: [f64; 3], iw: usize, i
     full
 }
 
+/// `write_effect` が種類ごとの関数に渡すもの（評価の大きさの絵と図形・その縦横と元の絵に対する倍率 k）
+#[derive(Clone, Copy)]
+struct Scene<'a> {
+    o: &'a Opt,
+    mp4: &'a str,
+    work: &'a Work,
+    placed: &'a [Shape],
+    t: &'a Target,
+    avg: [f64; 3],
+    name: &'a str,
+    inf: &'a effect::Info,
+    w: usize,
+    h: usize,
+    k: f64,
+}
+
+impl Scene<'_> {
+    /// 元の写真（評価の大きさ。下ごしらえの前。透明な所は白）
+    fn photo(&self) -> Vec<f64> {
+        let mut p = self.work.orig.clone().unwrap_or_else(|| self.work.px.clone());
+        if let Some(op) = &self.work.opaque {
+            for i in (0..self.w * self.h).filter(|&i| !op[i]) {
+                p[i * 3..i * 3 + 3].copy_from_slice(&[255.0; 3]);
+            }
+        }
+        p
+    }
+}
+
+/// 知らせの文の終わりに付ける、使わない指定の一覧（無ければ空）
+fn unused_note(unused: &[&str]) -> String {
+    if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) }
+}
+
 /// second は組み上がる 2 枚目（図形・写真・地の色。blackhole-move。GDR-ANIM-045）
 pub(super) fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t: &Target, avg: [f64; 3], second: Option<(&[Shape], &[f64], [f64; 3])>) -> Result<(), String> {
     let (w, h, k) = (work.w, work.h, work.k);
     let name = o.effect_type.as_deref().unwrap_or("sakura");
     let inf = effect::info(name).ok_or("--effect-type が分かりません")?;
-    let photo0 = || {
-        let mut p = work.orig.clone().unwrap_or_else(|| work.px.clone());
-        if let Some(op) = &work.opaque {
-            for i in (0..w * h).filter(|&i| !op[i]) {
-                p[i * 3..i * 3 + 3].copy_from_slice(&[255.0; 3]);
-            }
-        }
-        p
-    };
+    let c = Scene { o, mp4, work, placed, t, avg, name, inf, w, h, k };
     // 崩す族: 評価の大きさで、描いた図形を全部使う（GDR-ANIM-020）
     if inf.family == effect::Family::Sweep {
-        let photo = photo0();
-        let opts = effect::Opts { wind: 180.0, amount: 1.0, len: o.effect_len.unwrap_or(effect::hole::default_len(name)), seed: o.seed, dim: 0.0 };
-        let (scr, pl, region) = effect::sweep_place(w, h, o.aspect);
-        let base = scr.render(&photo);
-        // 野火（GDR-ANIM-031）: 写真に 1 点から火が付いて燃え広がり、描いた絵（wildfire）か焼け野原（wildfire-away）が現れる。長い辺 1280 で描く
         if name.starts_with("wildfire") {
-            let mut fp = effect::FireParams::from(&o.fire_set);
-            let wind = o.effect_wind.unwrap_or(90.0);
-            let n = fire_stages(o, &fp);
-            let (plan, len) = fp.plan(n, o.effect_len)?;
-            let opts = effect::Opts { wind, amount: o.effect_amount.unwrap_or(1.0), len, seed: o.seed, dim: 0.0 };
-            let total = opts.frames().1;
-            let (iw, ih, ks, img) = hi_photo(work, &photo);
-            let (scr, pl, _) = effect::sweep_place(iw, ih, o.aspect);
-            // 段ごとの火の付く所: 書いた順（足りない段は最後の値）。書かなければ 下の真ん中 → 左下 → 右下 を回す（GDR-ANIM-032）
-            const CYCLE: [(f64, f64); 3] = [(0.5, 0.9), (0.15, 0.85), (0.85, 0.85)];
-            let at = |k: usize| match o.effect_ats.len() {
-                0 => (CYCLE[k % 3].0 * iw as f64, CYCLE[k % 3].1 * ih as f64),
-                m => {
-                    let (x, y) = o.effect_ats[k.min(m - 1)];
-                    (x * iw as f64 / work.ow as f64, y * ih as f64 / work.oh as f64)
-                }
-            };
-            // 段 k の natural の炎の色: --effect-color の k 番目（足りない段は最後。GDR-ANIM-033）
-            let flame = |k: usize| o.effect_color.as_ref().map_or([255.0, 140.0, 40.0], |c| c[k.min(c.len() - 1)]);
-            let fronts: Vec<effect::FireFront> = plan.iter().enumerate().map(|(k, &(st, sp))| effect::FireFront::new(iw, ih, at(k), wind, &fp.stage(st, sp), o.seed + k as u64, total)).collect();
-            // 燃える音と合図の表のための段の燃え方（GDR-IO-023）
-            let stage_ends: Vec<f64> = plan.iter().map(|&(st, sp)| st + sp + fp.end()).collect();
-            let burns: Vec<effect::fire_sound::StageBurn> = plan
-                .iter()
-                .enumerate()
-                .map(|(k, &(st, _))| {
-                    let fade = (k > 0 && st < stage_ends[k - 1]).then_some(fp.fadein);
-                    let spots = fronts[k].ignitions.iter().filter(|g| !g.3).map(|g| g.2).collect();
-                    effect::fire_sound::StageBurn::new(&fronts[k].tc, fp.burn, st, stage_ends[k], fade, spots)
-                })
-                .collect();
-            if fp.cues {
-                let path = iocheck::sidecar(mp4, ".cues.txt");
-                let rows = effect::fire_sound::cues(&burns);
-                write_file(&path, &parts::cue_text(&rows, 2))?;
-                say!("→ {path}（合図の表。{} 行）", rows.len());
-            }
-            let mut unused = Vec::new();
-            if o.effect_color.is_some() && (0..n).all(|k| fp.clone().nth(k).palette() != "natural") {
-                unused.push("--effect-color（natural の段がない）");
-            }
-            // 絵の色に寄せる: 焼け野原の段・透明では寄せる先がない（GDR-ANIM-033）
-            let away_only = name == "wildfire-away" && o.effect_under.is_empty();
-            if fp.tint > 0.0 && (o.effect_alpha || away_only) {
-                unused.push("--effect-fire-tint");
-                fp.tint = 0.0;
-            }
-            if o.effect_dim.is_some() {
-                unused.push("--effect-dim");
-            }
-            if o.effect_ats.len() > n {
-                unused.push("段より多い --effect-at");
-            }
-            if o.effect_under.is_empty() && o.fire_set.is_given("last") {
-                unused.push("--effect-fire-last");
-            }
-            let se = effect::fire_sound::parse_se(o.fire_set.str("se"))?;
-            if se.is_empty() && ["se-volume", "se-follow", "se-xfade", "se-fade-in", "se-fade-out"].iter().any(|k| o.fire_set.is_given(k)) {
-                unused.push("差し込む音の値（--effect-fire-se と一緒に）");
-            }
-            // 最後の段の end は動画の終わりなので鳴らない（GDR-IO-024）
-            if se.iter().any(|f| f.kind == "end") && stage_ends.last().is_some_and(|&e| e + 1e-9 >= total) {
-                unused.push("--effect-fire-se の最後の段の end（動画の終わり）");
-            }
-            if n == 1 && o.fire_set.is_given("overlap") {
-                unused.push("--effect-fire-overlap（段が 1 つ）");
-            }
-            let overlapped = plan.windows(2).any(|q| q[1].0 < q[0].0 + q[0].1 + fp.end());
-            if !overlapped && o.fire_set.is_given("fadein") {
-                unused.push("--effect-fire-fadein（重ねた段がない）");
-            }
-            if o.effect_alpha {
-                if o.fire_set.is_given("ground") {
-                    unused.push("--effect-fire-ground");
-                }
-                let p0 = fp.stage(plan[0].0, plan[0].1);
-                let mk = |c: f64| effect::Wildfire::new(&fronts[0], &img, vec![c; iw * ih * 3], scr, &p0, flame(0), wind, opts.amount, o.seed).with_margin([c; 3]);
-                // 入力が動画なら、黒と白の 2 本で動画の層を共有する（GDR-ANIM-036）
-                let feed = effect::video::Feed::new(vec![video_layer(o, 0, &o.input, iw, ih, 0.0, (0.0, f64::INFINITY))?]);
-                let end0 = vec![plan[0].0 + plan[0].1 + fp.end()];
-                let (fb, fwh) = (effect::fire::Stages::new(vec![mk(0.0)], end0.clone(), fp.fadein).with_feed(&feed), effect::fire::Stages::new(vec![mk(255.0)], end0, fp.fadein).with_feed(&feed));
-                let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
-                say!("エフェクト {name}（{}）: {}・透明では wildfire と wildfire-away は同じ{extra}", inf.ja, fb.note());
-                effect::write_matte(&pl, &fb, &fwh, &opts, o.threads, movie::open_alpha(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
-                say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}・透明。燃え尽きた所は透明・下のものは入れない・重ね方は通常・ProRes 4444。絵は左上 ({}, {}) に {}×{}）", total, scr.fw, scr.fh, scr.ox, scr.oy, iw, ih);
-                return Ok(());
-            }
-            // 層: 入力の写真 → 下に現れる絵（書いた順）→（下の絵がないか、最後も燃やすとき）描いた絵か焼け野原
-            let mut layers = vec![img.clone()];
-            for u in &o.effect_under {
-                // 動画は start 秒のコマを代わりの絵に（動画のコマは Feed から。GDR-ANIM-036）
-                let im = if effect::video::is_video(u) { video_poster(u, 0.0)? } else { bmp::load(u)? };
-                layers.push(raster::cover(&im, iw, ih));
-            }
-            if o.effect_under.is_empty() || fp.burn_last {
-                layers.push(if name == "wildfire" { drawn_hi(placed, t, avg, iw, ih, ks) } else { (0..iw * ih * 3).map(|i| fp.ground[i % 3]).collect() });
-            }
-            let stages: Vec<effect::Wildfire> = (0..n)
-                .map(|k| {
-                    // 最後も燃やす wildfire-away の焼け野原の段は、寄せる先がない
-                    let mut pk = fp.stage(plan[k].0, plan[k].1).nth(k);
-                    if name == "wildfire-away" && k + 1 == n && (o.effect_under.is_empty() || fp.burn_last) {
-                        pk.tint = 0.0;
-                    }
-                    effect::Wildfire::new(&fronts[k], &layers[k], layers[k + 1].clone(), scr, &pk, flame(k), wind, opts.amount, o.seed + k as u64)
-                })
-                .collect();
-            let ends: Vec<f64> = plan.iter().map(|&(st, sp)| st + sp + fp.end()).collect();
-            // 動画の層（GDR-ANIM-036）: 層 k は段 k − 1 の火から（層 0 は頭から）、段 k の終わりまで（最後の層は終わりまで）読む
-            let paths: Vec<&String> = std::iter::once(&o.input).chain(&o.effect_under).collect();
-            let mut feed_layers = Vec::new();
-            for k in 0..layers.len() {
-                let from = if k == 0 { 0.0 } else { plan[k - 1].0 };
-                let until = if k < n { ends[k] } else { f64::INFINITY };
-                feed_layers.push(match paths.get(k) {
-                    Some(path) if effect::video::is_video(path) => video_layer(o, k, path, iw, ih, from, (from, until))?,
-                    _ => effect::video::Layer::Still,
-                });
-            }
-            let feed = effect::video::Feed::new(feed_layers);
-            let fx = effect::fire::Stages::new(stages, ends, fp.fadein).with_feed(&feed);
-            for (k, path) in paths.iter().enumerate().filter(|(_, p)| effect::video::is_video(p)) {
-                let i = platform::video_info(path)?;
-                let tm = effect::video::Timing::of(&o.video_set, k, if k == 0 { 0.0 } else { plan[k - 1].0 });
-                say!("  層 {k}: 動画 {}×{}・{:.1} 秒・向き {} 度・{:.1} 秒から・{:.1} 秒に流し始め・{}", i.w, i.h, i.dur, i.rot, tm.start, tm.begin, if tm.looped { "繰り返す" } else { "最後で止める" });
-            }
-            let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
-            say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fx.note());
-            if n > 1 {
-                for (k, &(st, sp)) in plan.iter().enumerate() {
-                    let (x, y) = at(k);
-                    say!("  段 {}: 火 {:.1} 秒・({:.0}, {:.0})・燃え広がる {:.1} 秒・終わり {:.1} 秒", k + 1, st, x / iw as f64 * work.ow as f64, y / ih as f64 * work.oh as f64, sp, st + sp + fp.end());
-                }
-            }
-            let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
-            effect::write(&scr.render(&img), &pl, &fx, &opts, o.threads, movie::open_with_audio(mp4, video_audio(o, &plan, &paths, &burns, Some(fp.se_cfg)))).map_err(|e| format!("エフェクト: {e}"))?;
-            say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}・{n} 段）", total, scr.fw, scr.fh);
-            return Ok(());
+            return write_fire(&c);
         }
-        // 砂（GDR-ANIM-023）: 写真が 1 点から砂になって崩れ、描いた絵（sand）か地（sand-away）が現れる。長い辺 1280 で描く
         if name.starts_with("sand") {
-            let (sdir, sspd) = o.effect_slide.unwrap_or((180.0, SLIDE_SPEED));
-            let opts = effect::Opts { wind: o.effect_wind.unwrap_or(if sspd > 0.0 { sdir } else { 180.0 }), amount: o.effect_amount.unwrap_or(1.0), len: o.effect_len.unwrap_or(15.0), seed: o.seed, dim: 0.0 };
-            let (iw, ih, ks, img) = hi_photo(work, &photo);
-            let (scr, pl, _) = effect::sweep_place(iw, ih, o.aspect);
-            let base = scr.render(&img);
-            let g = o.effect_at.map_or((0.5 * iw as f64, 0.5 * ih as f64), |(x, y)| (x * iw as f64 / work.ow as f64, y * ih as f64 / work.oh as f64));
-            let under = if name == "sand" {
-                drawn_hi(placed, t, avg, iw, ih, ks)
-            } else {
-                // 地: 既定は暗い地（元の試作の色）。--effect-color で替えられる
-                let c = o.effect_color.as_ref().map_or([15.0, 17.0, 21.0], |c| c[0]);
-                (0..iw * ih * 3).map(|i| c[i % 3]).collect()
-            };
-            let glow = (name == "sand").then(|| o.effect_color.as_ref().map_or([255.0, 150.0, 60.0], |c| c[0]));
-            let slide = (sdir, sspd * iw as f64);
-            let mut unused = Vec::new();
-            if o.effect_dim.is_some() {
-                unused.push("--effect-dim");
-            }
-            // 透明（GDR-ANIM-024）: 下のものを黒と白にした 2 つの砂の差から透明を求める（下のものは入れない）
-            if o.effect_alpha {
-                if name == "sand-away" && o.effect_color.is_some() {
-                    unused.push("--effect-color");
-                }
-                let mk = |c: f64| effect::Sand::new(&img, vec![c; iw * ih * 3], iw, ih, scr, g, glow, slide, &opts).with_margin([c; 3]);
-                let (fb, fwh) = (mk(0.0), mk(255.0));
-                let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
-                say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fb.note());
-                effect::write_matte(&pl, &fb, &fwh, &opts, o.threads, movie::open_alpha(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
-                say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}・透明。崩れた所は透明・下のものは入れない・ProRes 4444。絵は左上 ({}, {}) に {}×{}）", opts.frames().1, scr.fw, scr.fh, scr.ox, scr.oy, iw, ih);
-                if sspd > 0.0 {
-                    say!("  絵が流れるので、編集ソフトで下に置いた絵とは崩れた後の位置がずれます（同じ絵にするなら --effect-slide none）");
-                }
-                return Ok(());
-            }
-            let fx = effect::Sand::new(&img, under, iw, ih, scr, g, glow, slide, &opts);
-            let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
-            say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fx.note());
-            effect::write(&base, &pl, &fx, &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
-            say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}）", opts.frames().1, scr.fw, scr.fh);
-            return Ok(());
+            return write_sand(&c);
         }
         if placed.is_empty() {
             say!("エフェクト: {}で動かす図形がないので、動画は書きません", if name.starts_with("blackhole") { "黒い穴" } else { "竜巻" });
             return Ok(());
         }
-        // 黒い穴（GDR-ANIM-041）: 穴の中心は既定で絵の真ん中。blackhole-move（GDR-ANIM-043）は書いた順に 吸い込む穴・組み上げる穴
-        //（既定は横 30%・縦 50% と、それを左右に返した所）
-        if name.starts_with("blackhole") {
-            let ats: Vec<(f64, f64)> = o.effect_ats.iter().map(|&(x, y)| (x * k, y * k)).collect();
-            let mvg = name == "blackhole-move";
-            let g = ats.first().copied().unwrap_or(if mvg { (0.3 * w as f64, 0.5 * h as f64) } else { (0.5 * w as f64, 0.5 * h as f64) });
-            let mut fx = effect::BlackHole::with_move(name, t, placed, &photo, avg, scr, g, ats.get(1).copied(), &opts, effect::HoleParams::from(&o.hole_set));
-            if let Some((sb, pb, ab)) = second {
-                fx = fx.with_second(sb, pb, ab, o.seed);
-            }
-            let mut unused = Vec::new();
-            for (given, n) in [
-                (o.effect_wind.is_some(), "--effect-wind"),
-                (o.effect_amount.is_some(), "--effect-amount"),
-                (o.effect_dim.is_some(), "--effect-dim"),
-                (mvg && o.hole_set.is_given("close"), "--effect-hole-close"),
-                (mvg && o.hole_set.is_given("hold"), "--effect-hole-hold"),
-                (mvg && o.hole_set.str("flow") == "overlap" && o.hole_set.is_given("move"), "--effect-hole-move（overlap では穴がずっと動く。sequential で使う）"),
-            ] {
-                if given {
-                    unused.push(n);
-                }
-            }
-            let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
-            say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fx.note());
-            effect::write(&base, &pl, &fx, &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
-            say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}）", opts.frames().1, scr.fw, scr.fh);
-            return Ok(());
-        }
-        let g = o.effect_at.map_or((0.5 * w as f64, 0.95 * h as f64), |(x, y)| (x * k, y * k));
-        let c = effect::Ctx { name, seeds: &[], pl, o: opts.clone(), region, colors: vec![], base: &base, at: None };
-        let fx = effect::Sweep::new(&c, t, placed, &photo, avg, scr, g, &opts);
-        let mut unused = Vec::new();
-        if o.effect_wind.is_some() {
-            unused.push("--effect-wind");
-        }
-        if o.effect_amount.is_some() {
-            unused.push("--effect-amount");
-        }
-        if o.effect_dim.is_some() {
-            unused.push("--effect-dim");
-        }
-        let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
-        say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fx.note());
-        effect::write(&base, &pl, &fx, &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
-        say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}）", opts.frames().1, scr.fw, scr.fh);
-        return Ok(());
+        return if name.starts_with("blackhole") { write_hole(&c, second) } else { write_sweep(&c) };
     }
     let area = o.effect_region.as_ref().map(|p| mask::Area::read(p, work.ow, work.oh)).transpose()?;
-    // そよぐ（GDR-ANIM-027）と色の動き（GDR-ANIM-047）: 描いた絵を長い辺 1280 で毎コマ描き直し、指定の色の図形（と近くの図形）を動かす
     if name == "sway" || name == "motion" {
-        let opts = effect::Opts { wind: o.effect_wind.unwrap_or(180.0), amount: o.effect_amount.unwrap_or(1.0), len: o.effect_len.unwrap_or(15.0), seed: o.seed, dim: 0.0 };
-        let ks = 1280.0 / w.max(h) as f64;
-        let (iw, ih) = (((w as f64 * ks).round() as usize).max(1), ((h as f64 * ks).round() as usize).max(1));
-        let (scr, pl, _) = effect::sweep_place(iw, ih, o.aspect);
-        let region = area.as_ref().map(|a| effect::Region::new(&pl, |x, y| a.contains(x * work.ow as f64 / iw as f64, y * work.oh as f64 / ih as f64)));
-        let big: Vec<_> = placed.iter().map(|s| effect::scaled(s, ks)).collect();
-        // 組ごとの範囲（GDR-ANIM-027）
-        let regions_of = |files: Vec<&Vec<String>>| {
-            files
-                .into_iter()
-                .map(|fs| -> Result<Option<effect::Region>, String> {
-                    if fs.is_empty() {
-                        return Ok(None);
-                    }
-                    let areas = fs.iter().map(|p| mask::Area::read(p, work.ow, work.oh)).collect::<Result<Vec<_>, _>>()?;
-                    Ok(Some(effect::Region::new(&pl, |x, y| areas.iter().any(|a| a.contains(x * work.ow as f64 / iw as f64, y * work.oh as f64 / ih as f64)))))
-                })
-                .collect::<Result<Vec<_>, _>>()
-        };
-        let mut base = vec![0u8; scr.fw * scr.fh * 3];
-        let (fx, picks, boxes, what): (Box<dyn effect::Fx>, Vec<effect::choose::Pick>, Vec<[f64; 4]>, &str) = if name == "sway" {
-            let groups = match &o.effect_color {
-                Some(cs) => vec![effect::SwayGroup::of(cs.clone())],
-                None => o.effect_sway.clone(),
-            };
-            let regions = regions_of(groups.iter().map(|g| &g.region).collect())?;
-            let fx = effect::Sway::new(t, &big, avg, scr, groups, region.as_ref(), &regions, &opts);
-            let chosen = fx.chosen();
-            if chosen.iter().all(|&c| c == 0) && o.effect_pick.is_none() {
-                say!("エフェクト: そよがせる色の図形がないので、動画は書きません（--effect-sway の色・tol・region を見直してください）");
-                return Ok(());
-            }
-            for (i, _) in chosen.iter().enumerate().filter(|(_, c)| **c == 0) {
-                say!("エフェクト: 組 {} の色の図形がありません（その組はそよぎません）", i + 1);
-            }
-            let unused = if o.effect_dim.is_some() { vec!["--effect-dim"] } else { vec![] };
-            say!("エフェクト {name}（{}）: {}{}", inf.ja, fx.note(), if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) });
-            for line in fx.groups_note() {
-                say!("  {line}");
-            }
-            let picks = fx.picks().to_vec();
-            (Box::new(fx), picks, Vec::new(), "そよがせる")
-        } else {
-            let mut groups = match &o.effect_color {
-                Some(cs) => vec![effect::MotionGroup::of(cs.clone(), effect::motion::Move::Spin)],
-                None => o.effect_motion.clone(),
-            };
-            for g in &mut groups {
-                g.clip_boxes(work.ow as f64, work.oh as f64)?;
-            }
-            let kb = iw as f64 / work.ow as f64;
-            let groups: Vec<_> = groups.iter().map(|g| g.scaled(kb)).collect();
-            let boxes = groups.iter().flat_map(|g| g.boxes.clone()).collect();
-            let regions = regions_of(groups.iter().map(|g| &g.region).collect())?;
-            let fx = effect::Motion::new(t, &big, avg, scr, groups, region.as_ref(), &regions, &opts);
-            let chosen = fx.chosen();
-            if chosen.iter().all(|&c| c == 0) && o.effect_pick.is_none() {
-                say!("エフェクト: 動かす色の図形がないので、動画は書きません（--effect-motion の色・tol・soft・big・region・box を見直してください）");
-                return Ok(());
-            }
-            for (i, _) in chosen.iter().enumerate().filter(|(_, c)| **c == 0) {
-                say!("エフェクト: 組 {} の色の図形がありません（その組は動きません）", i + 1);
-            }
-            let mut unused = Vec::new();
-            for (given, n) in [(o.effect_wind.is_some(), "--effect-wind"), (o.effect_dim.is_some(), "--effect-dim"), (o.effect_amount.is_some() && fx.amount_unused(), "--effect-amount（spin・turn には効かない）")] {
-                if given {
-                    unused.push(n);
-                }
-            }
-            say!("エフェクト {name}（{}）: {}{}", inf.ja, fx.note(), if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) });
-            for line in fx.groups_note() {
-                say!("  {line}");
-            }
-            let picks = fx.picks().to_vec();
-            (Box::new(fx), picks, boxes, "動かす")
-        };
-        // 選ぶ図形を確かめる SVG だけを書く（GDR-ANIM-048）
-        if let Some(p) = &o.effect_pick {
-            std::fs::write(p, pick_svg(t, &big, &picks, &boxes, avg, iw, ih)).map_err(|e| format!("--effect-pick を書けません: {p}: {e}"))?;
-            say!("→ {p}（{what}図形の確かめの SVG。動画は書きません）");
-            return Ok(());
+        return write_groups(&c, area.as_ref());
+    }
+    write_ambient(&c, area.as_ref())
+}
+
+/// 野火（GDR-ANIM-031）: 写真に 1 点から火が付いて燃え広がり、描いた絵（wildfire）か焼け野原（wildfire-away）が現れる。長い辺 1280 で描く
+fn write_fire(c: &Scene) -> Result<(), String> {
+    let Scene { o, mp4, work, placed, t, avg, name, inf, .. } = *c;
+    let photo = c.photo();
+    let mut fp = effect::FireParams::from(&o.fire_set);
+    let wind = o.effect_wind.unwrap_or(90.0);
+    let n = fire_stages(o, &fp);
+    let (plan, len) = fp.plan(n, o.effect_len)?;
+    let opts = effect::Opts { wind, amount: o.effect_amount.unwrap_or(1.0), len, seed: o.seed, dim: 0.0 };
+    let total = opts.frames().1;
+    let (iw, ih, ks, img) = hi_photo(work, &photo);
+    let (scr, pl, _) = effect::sweep_place(iw, ih, o.aspect);
+    // 段ごとの火の付く所: 書いた順（足りない段は最後の値）。書かなければ 下の真ん中 → 左下 → 右下 を回す（GDR-ANIM-032）
+    const CYCLE: [(f64, f64); 3] = [(0.5, 0.9), (0.15, 0.85), (0.85, 0.85)];
+    let at = |k: usize| match o.effect_ats.len() {
+        0 => (CYCLE[k % 3].0 * iw as f64, CYCLE[k % 3].1 * ih as f64),
+        m => {
+            let (x, y) = o.effect_ats[k.min(m - 1)];
+            (x * iw as f64 / work.ow as f64, y * ih as f64 / work.oh as f64)
         }
-        fx.draw(&mut base, 0.0);
-        if o.effect_alpha {
-            // 描く所（範囲 かつ 入力の不透明な所）の外を透明に（GDR-ANIM-057）。不透明は元の解像度から作り直す
-            let (mask, all) = draw_mask(o, work, iw, ih)?;
-            let wt = crate::camera::weights(&mask, iw, ih);
-            effect::write_masked(&base, &pl, fx.as_ref(), &opts, o.threads, &wt, movie::open_alpha(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
-            say!("→ {mp4}（エフェクト {name}。{:.1} 秒のループ・{}×{}・透明。描く所の外は透明・ProRes 4444。絵は左上 ({}, {}) に {}×{}）", opts.frames().1, scr.fw, scr.fh, scr.ox, scr.oy, iw, ih);
-            if all && o.aspect.is_none() {
-                say!("  入力に透明な所も範囲もないので、描く所は全部が不透明です");
-            }
-            return Ok(());
+    };
+    // 段 k の natural の炎の色: --effect-color の k 番目（足りない段は最後。GDR-ANIM-033）
+    let flame = |k: usize| o.effect_color.as_ref().map_or([255.0, 140.0, 40.0], |c| c[k.min(c.len() - 1)]);
+    let fronts: Vec<effect::FireFront> = plan.iter().enumerate().map(|(k, &(st, sp))| effect::FireFront::new(iw, ih, at(k), wind, &fp.stage(st, sp), o.seed + k as u64, total)).collect();
+    // 燃える音と合図の表のための段の燃え方（GDR-IO-023）
+    let stage_ends: Vec<f64> = plan.iter().map(|&(st, sp)| st + sp + fp.end()).collect();
+    let burns: Vec<effect::fire_sound::StageBurn> = plan
+        .iter()
+        .enumerate()
+        .map(|(k, &(st, _))| {
+            let fade = (k > 0 && st < stage_ends[k - 1]).then_some(fp.fadein);
+            let spots = fronts[k].ignitions.iter().filter(|g| !g.3).map(|g| g.2).collect();
+            effect::fire_sound::StageBurn::new(&fronts[k].tc, fp.burn, st, stage_ends[k], fade, spots)
+        })
+        .collect();
+    if fp.cues {
+        let path = iocheck::sidecar(mp4, ".cues.txt");
+        let rows = effect::fire_sound::cues(&burns);
+        write_file(&path, &parts::cue_text(&rows, 2))?;
+        say!("→ {path}（合図の表。{} 行）", rows.len());
+    }
+    let mut unused = Vec::new();
+    if o.effect_color.is_some() && (0..n).all(|k| fp.clone().nth(k).palette() != "natural") {
+        unused.push("--effect-color（natural の段がない）");
+    }
+    // 絵の色に寄せる: 焼け野原の段・透明では寄せる先がない（GDR-ANIM-033）
+    let away_only = name == "wildfire-away" && o.effect_under.is_empty();
+    if fp.tint > 0.0 && (o.effect_alpha || away_only) {
+        unused.push("--effect-fire-tint");
+        fp.tint = 0.0;
+    }
+    if o.effect_dim.is_some() {
+        unused.push("--effect-dim");
+    }
+    if o.effect_ats.len() > n {
+        unused.push("段より多い --effect-at");
+    }
+    if o.effect_under.is_empty() && o.fire_set.is_given("last") {
+        unused.push("--effect-fire-last");
+    }
+    let se = effect::fire_sound::parse_se(o.fire_set.str("se"))?;
+    if se.is_empty() && ["se-volume", "se-follow", "se-xfade", "se-fade-in", "se-fade-out"].iter().any(|k| o.fire_set.is_given(k)) {
+        unused.push("差し込む音の値（--effect-fire-se と一緒に）");
+    }
+    // 最後の段の end は動画の終わりなので鳴らない（GDR-IO-024）
+    if se.iter().any(|f| f.kind == "end") && stage_ends.last().is_some_and(|&e| e + 1e-9 >= total) {
+        unused.push("--effect-fire-se の最後の段の end（動画の終わり）");
+    }
+    if n == 1 && o.fire_set.is_given("overlap") {
+        unused.push("--effect-fire-overlap（段が 1 つ）");
+    }
+    let overlapped = plan.windows(2).any(|q| q[1].0 < q[0].0 + q[0].1 + fp.end());
+    if !overlapped && o.fire_set.is_given("fadein") {
+        unused.push("--effect-fire-fadein（重ねた段がない）");
+    }
+    if o.effect_alpha {
+        if o.fire_set.is_given("ground") {
+            unused.push("--effect-fire-ground");
         }
-        effect::write(&base, &pl, fx.as_ref(), &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
-        say!("→ {mp4}（エフェクト {name}。{:.1} 秒のループ・{}×{}）", opts.frames().1, scr.fw, scr.fh);
+        let p0 = fp.stage(plan[0].0, plan[0].1);
+        let mk = |c: f64| effect::Wildfire::new(&fronts[0], &img, vec![c; iw * ih * 3], scr, &p0, flame(0), wind, opts.amount, o.seed).with_margin([c; 3]);
+        // 入力が動画なら、黒と白の 2 本で動画の層を共有する（GDR-ANIM-036）
+        let feed = effect::video::Feed::new(vec![video_layer(o, 0, &o.input, iw, ih, 0.0, (0.0, f64::INFINITY))?]);
+        let end0 = vec![plan[0].0 + plan[0].1 + fp.end()];
+        let (fb, fwh) = (effect::fire::Stages::new(vec![mk(0.0)], end0.clone(), fp.fadein).with_feed(&feed), effect::fire::Stages::new(vec![mk(255.0)], end0, fp.fadein).with_feed(&feed));
+        let extra = unused_note(&unused);
+        say!("エフェクト {name}（{}）: {}・透明では wildfire と wildfire-away は同じ{extra}", inf.ja, fb.note());
+        effect::write_matte(&pl, &fb, &fwh, &opts, o.threads, movie::open_alpha(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+        say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}・透明。燃え尽きた所は透明・下のものは入れない・重ね方は通常・ProRes 4444。絵は左上 ({}, {}) に {}×{}）", total, scr.fw, scr.fh, scr.ox, scr.oy, iw, ih);
         return Ok(());
     }
+    // 層: 入力の写真 → 下に現れる絵（書いた順）→（下の絵がないか、最後も燃やすとき）描いた絵か焼け野原
+    let mut layers = vec![img.clone()];
+    for u in &o.effect_under {
+        // 動画は start 秒のコマを代わりの絵に（動画のコマは Feed から。GDR-ANIM-036）
+        let im = if effect::video::is_video(u) { video_poster(u, 0.0)? } else { bmp::load(u)? };
+        layers.push(raster::cover(&im, iw, ih));
+    }
+    if o.effect_under.is_empty() || fp.burn_last {
+        layers.push(if name == "wildfire" { drawn_hi(placed, t, avg, iw, ih, ks) } else { (0..iw * ih * 3).map(|i| fp.ground[i % 3]).collect() });
+    }
+    let stages: Vec<effect::Wildfire> = (0..n)
+        .map(|k| {
+            // 最後も燃やす wildfire-away の焼け野原の段は、寄せる先がない
+            let mut pk = fp.stage(plan[k].0, plan[k].1).nth(k);
+            if name == "wildfire-away" && k + 1 == n && (o.effect_under.is_empty() || fp.burn_last) {
+                pk.tint = 0.0;
+            }
+            effect::Wildfire::new(&fronts[k], &layers[k], layers[k + 1].clone(), scr, &pk, flame(k), wind, opts.amount, o.seed + k as u64)
+        })
+        .collect();
+    let ends: Vec<f64> = plan.iter().map(|&(st, sp)| st + sp + fp.end()).collect();
+    // 動画の層（GDR-ANIM-036）: 層 k は段 k − 1 の火から（層 0 は頭から）、段 k の終わりまで（最後の層は終わりまで）読む
+    let paths: Vec<&String> = std::iter::once(&o.input).chain(&o.effect_under).collect();
+    let mut feed_layers = Vec::new();
+    for k in 0..layers.len() {
+        let from = if k == 0 { 0.0 } else { plan[k - 1].0 };
+        let until = if k < n { ends[k] } else { f64::INFINITY };
+        feed_layers.push(match paths.get(k) {
+            Some(path) if effect::video::is_video(path) => video_layer(o, k, path, iw, ih, from, (from, until))?,
+            _ => effect::video::Layer::Still,
+        });
+    }
+    let feed = effect::video::Feed::new(feed_layers);
+    let fx = effect::fire::Stages::new(stages, ends, fp.fadein).with_feed(&feed);
+    for (k, path) in paths.iter().enumerate().filter(|(_, p)| effect::video::is_video(p)) {
+        let i = platform::video_info(path)?;
+        let tm = effect::video::Timing::of(&o.video_set, k, if k == 0 { 0.0 } else { plan[k - 1].0 });
+        say!("  層 {k}: 動画 {}×{}・{:.1} 秒・向き {} 度・{:.1} 秒から・{:.1} 秒に流し始め・{}", i.w, i.h, i.dur, i.rot, tm.start, tm.begin, if tm.looped { "繰り返す" } else { "最後で止める" });
+    }
+    let extra = unused_note(&unused);
+    say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fx.note());
+    if n > 1 {
+        for (k, &(st, sp)) in plan.iter().enumerate() {
+            let (x, y) = at(k);
+            say!("  段 {}: 火 {:.1} 秒・({:.0}, {:.0})・燃え広がる {:.1} 秒・終わり {:.1} 秒", k + 1, st, x / iw as f64 * work.ow as f64, y / ih as f64 * work.oh as f64, sp, st + sp + fp.end());
+        }
+    }
+    let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+    effect::write(&scr.render(&img), &pl, &fx, &opts, o.threads, movie::open_with_audio(mp4, video_audio(o, &plan, &paths, &burns, Some(fp.se_cfg)))).map_err(|e| format!("エフェクト: {e}"))?;
+    say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}・{n} 段）", total, scr.fw, scr.fh);
+    Ok(())
+}
+
+/// 砂（GDR-ANIM-023）: 写真が 1 点から砂になって崩れ、描いた絵（sand）か地（sand-away）が現れる。長い辺 1280 で描く
+fn write_sand(c: &Scene) -> Result<(), String> {
+    let Scene { o, mp4, work, placed, t, avg, name, inf, .. } = *c;
+    let photo = c.photo();
+    let (sdir, sspd) = o.effect_slide.unwrap_or((180.0, SLIDE_SPEED));
+    let opts = effect::Opts { wind: o.effect_wind.unwrap_or(if sspd > 0.0 { sdir } else { 180.0 }), amount: o.effect_amount.unwrap_or(1.0), len: o.effect_len.unwrap_or(15.0), seed: o.seed, dim: 0.0 };
+    let (iw, ih, ks, img) = hi_photo(work, &photo);
+    let (scr, pl, _) = effect::sweep_place(iw, ih, o.aspect);
+    let base = scr.render(&img);
+    let g = o.effect_at.map_or((0.5 * iw as f64, 0.5 * ih as f64), |(x, y)| (x * iw as f64 / work.ow as f64, y * ih as f64 / work.oh as f64));
+    let under = if name == "sand" {
+        drawn_hi(placed, t, avg, iw, ih, ks)
+    } else {
+        // 地: 既定は暗い地（元の試作の色）。--effect-color で替えられる
+        let c = o.effect_color.as_ref().map_or([15.0, 17.0, 21.0], |c| c[0]);
+        (0..iw * ih * 3).map(|i| c[i % 3]).collect()
+    };
+    let glow = (name == "sand").then(|| o.effect_color.as_ref().map_or([255.0, 150.0, 60.0], |c| c[0]));
+    let slide = (sdir, sspd * iw as f64);
+    let mut unused = Vec::new();
+    if o.effect_dim.is_some() {
+        unused.push("--effect-dim");
+    }
+    // 透明（GDR-ANIM-024）: 下のものを黒と白にした 2 つの砂の差から透明を求める（下のものは入れない）
+    if o.effect_alpha {
+        if name == "sand-away" && o.effect_color.is_some() {
+            unused.push("--effect-color");
+        }
+        let mk = |c: f64| effect::Sand::new(&img, vec![c; iw * ih * 3], iw, ih, scr, g, glow, slide, &opts).with_margin([c; 3]);
+        let (fb, fwh) = (mk(0.0), mk(255.0));
+        let extra = unused_note(&unused);
+        say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fb.note());
+        effect::write_matte(&pl, &fb, &fwh, &opts, o.threads, movie::open_alpha(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+        say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}・透明。崩れた所は透明・下のものは入れない・ProRes 4444。絵は左上 ({}, {}) に {}×{}）", opts.frames().1, scr.fw, scr.fh, scr.ox, scr.oy, iw, ih);
+        if sspd > 0.0 {
+            say!("  絵が流れるので、編集ソフトで下に置いた絵とは崩れた後の位置がずれます（同じ絵にするなら --effect-slide none）");
+        }
+        return Ok(());
+    }
+    let fx = effect::Sand::new(&img, under, iw, ih, scr, g, glow, slide, &opts);
+    let extra = unused_note(&unused);
+    say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fx.note());
+    effect::write(&base, &pl, &fx, &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+    say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}）", opts.frames().1, scr.fw, scr.fh);
+    Ok(())
+}
+
+/// 黒い穴（GDR-ANIM-041）: 穴の中心は既定で絵の真ん中。blackhole-move（GDR-ANIM-043）は書いた順に 吸い込む穴・組み上げる穴（既定は横 30%・縦 50% と、それを左右に返した所）。second は組み上がる 2 枚目
+fn write_hole(c: &Scene, second: Option<(&[Shape], &[f64], [f64; 3])>) -> Result<(), String> {
+    let Scene { o, mp4, placed, t, avg, name, inf, w, h, k, .. } = *c;
+    let photo = c.photo();
+    let opts = effect::Opts { wind: 180.0, amount: 1.0, len: o.effect_len.unwrap_or(effect::hole::default_len(name)), seed: o.seed, dim: 0.0 };
+    let (scr, pl, _) = effect::sweep_place(w, h, o.aspect);
+    let base = scr.render(&photo);
+    let ats: Vec<(f64, f64)> = o.effect_ats.iter().map(|&(x, y)| (x * k, y * k)).collect();
+    let mvg = name == "blackhole-move";
+    let g = ats.first().copied().unwrap_or(if mvg { (0.3 * w as f64, 0.5 * h as f64) } else { (0.5 * w as f64, 0.5 * h as f64) });
+    let mut fx = effect::BlackHole::with_move(name, t, placed, &photo, avg, scr, g, ats.get(1).copied(), &opts, effect::HoleParams::from(&o.hole_set));
+    if let Some((sb, pb, ab)) = second {
+        fx = fx.with_second(sb, pb, ab, o.seed);
+    }
+    let mut unused = Vec::new();
+    for (given, n) in [
+        (o.effect_wind.is_some(), "--effect-wind"),
+        (o.effect_amount.is_some(), "--effect-amount"),
+        (o.effect_dim.is_some(), "--effect-dim"),
+        (mvg && o.hole_set.is_given("close"), "--effect-hole-close"),
+        (mvg && o.hole_set.is_given("hold"), "--effect-hole-hold"),
+        (mvg && o.hole_set.str("flow") == "overlap" && o.hole_set.is_given("move"), "--effect-hole-move（overlap では穴がずっと動く。sequential で使う）"),
+    ] {
+        if given {
+            unused.push(n);
+        }
+    }
+    let extra = unused_note(&unused);
+    say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fx.note());
+    effect::write(&base, &pl, &fx, &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+    say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}）", opts.frames().1, scr.fw, scr.fh);
+    Ok(())
+}
+
+/// 竜巻で崩れる・組み上がる（GDR-ANIM-020）
+fn write_sweep(c: &Scene) -> Result<(), String> {
+    let Scene { o, mp4, placed, t, avg, name, inf, w, h, k, .. } = *c;
+    let photo = c.photo();
+    let opts = effect::Opts { wind: 180.0, amount: 1.0, len: o.effect_len.unwrap_or(effect::hole::default_len(name)), seed: o.seed, dim: 0.0 };
+    let (scr, pl, region) = effect::sweep_place(w, h, o.aspect);
+    let base = scr.render(&photo);
+    let g = o.effect_at.map_or((0.5 * w as f64, 0.95 * h as f64), |(x, y)| (x * k, y * k));
+    let c = effect::Ctx { name, seeds: &[], pl, o: opts.clone(), region, colors: vec![], base: &base, at: None };
+    let fx = effect::Sweep::new(&c, t, placed, &photo, avg, scr, g, &opts);
+    let mut unused = Vec::new();
+    if o.effect_wind.is_some() {
+        unused.push("--effect-wind");
+    }
+    if o.effect_amount.is_some() {
+        unused.push("--effect-amount");
+    }
+    if o.effect_dim.is_some() {
+        unused.push("--effect-dim");
+    }
+    let extra = unused_note(&unused);
+    say!("エフェクト {name}（{}）: {}{extra}", inf.ja, fx.note());
+    effect::write(&base, &pl, &fx, &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+    say!("→ {mp4}（エフェクト {name}。{:.1} 秒・{}×{}）", opts.frames().1, scr.fw, scr.fh);
+    Ok(())
+}
+
+/// そよぐ（GDR-ANIM-027）と色の動き（GDR-ANIM-047）: 描いた絵を長い辺 1280 で毎コマ描き直し、指定の色の図形（と近くの図形）を動かす
+fn write_groups(c: &Scene, area: Option<&mask::Area>) -> Result<(), String> {
+    let Scene { o, mp4, work, placed, t, avg, name, inf, w, h, .. } = *c;
+    let opts = effect::Opts { wind: o.effect_wind.unwrap_or(180.0), amount: o.effect_amount.unwrap_or(1.0), len: o.effect_len.unwrap_or(15.0), seed: o.seed, dim: 0.0 };
+    let ks = 1280.0 / w.max(h) as f64;
+    let (iw, ih) = (((w as f64 * ks).round() as usize).max(1), ((h as f64 * ks).round() as usize).max(1));
+    let (scr, pl, _) = effect::sweep_place(iw, ih, o.aspect);
+    let region = area.as_ref().map(|a| effect::Region::new(&pl, |x, y| a.contains(x * work.ow as f64 / iw as f64, y * work.oh as f64 / ih as f64)));
+    let big: Vec<_> = placed.iter().map(|s| effect::scaled(s, ks)).collect();
+    // 組ごとの範囲（GDR-ANIM-027）
+    let regions_of = |files: Vec<&Vec<String>>| {
+        files
+            .into_iter()
+            .map(|fs| -> Result<Option<effect::Region>, String> {
+                if fs.is_empty() {
+                    return Ok(None);
+                }
+                let areas = fs.iter().map(|p| mask::Area::read(p, work.ow, work.oh)).collect::<Result<Vec<_>, _>>()?;
+                Ok(Some(effect::Region::new(&pl, |x, y| areas.iter().any(|a| a.contains(x * work.ow as f64 / iw as f64, y * work.oh as f64 / ih as f64)))))
+            })
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let mut base = vec![0u8; scr.fw * scr.fh * 3];
+    let (fx, picks, boxes, what): (Box<dyn effect::Fx>, Vec<effect::choose::Pick>, Vec<[f64; 4]>, &str) = if name == "sway" {
+        let groups = match &o.effect_color {
+            Some(cs) => vec![effect::SwayGroup::of(cs.clone())],
+            None => o.effect_sway.clone(),
+        };
+        let regions = regions_of(groups.iter().map(|g| &g.region).collect())?;
+        let fx = effect::Sway::new(t, &big, avg, scr, groups, region.as_ref(), &regions, &opts);
+        let chosen = fx.chosen();
+        if chosen.iter().all(|&c| c == 0) && o.effect_pick.is_none() {
+            say!("エフェクト: そよがせる色の図形がないので、動画は書きません（--effect-sway の色・tol・region を見直してください）");
+            return Ok(());
+        }
+        for (i, _) in chosen.iter().enumerate().filter(|(_, c)| **c == 0) {
+            say!("エフェクト: 組 {} の色の図形がありません（その組はそよぎません）", i + 1);
+        }
+        let unused = if o.effect_dim.is_some() { vec!["--effect-dim"] } else { vec![] };
+        say!("エフェクト {name}（{}）: {}{}", inf.ja, fx.note(), unused_note(&unused));
+        for line in fx.groups_note() {
+            say!("  {line}");
+        }
+        let picks = fx.picks().to_vec();
+        (Box::new(fx), picks, Vec::new(), "そよがせる")
+    } else {
+        let mut groups = match &o.effect_color {
+            Some(cs) => vec![effect::MotionGroup::of(cs.clone(), effect::motion::Move::Spin)],
+            None => o.effect_motion.clone(),
+        };
+        for g in &mut groups {
+            g.clip_boxes(work.ow as f64, work.oh as f64)?;
+        }
+        let kb = iw as f64 / work.ow as f64;
+        let groups: Vec<_> = groups.iter().map(|g| g.scaled(kb)).collect();
+        let boxes = groups.iter().flat_map(|g| g.boxes.clone()).collect();
+        let regions = regions_of(groups.iter().map(|g| &g.region).collect())?;
+        let fx = effect::Motion::new(t, &big, avg, scr, groups, region.as_ref(), &regions, &opts);
+        let chosen = fx.chosen();
+        if chosen.iter().all(|&c| c == 0) && o.effect_pick.is_none() {
+            say!("エフェクト: 動かす色の図形がないので、動画は書きません（--effect-motion の色・tol・soft・big・region・box を見直してください）");
+            return Ok(());
+        }
+        for (i, _) in chosen.iter().enumerate().filter(|(_, c)| **c == 0) {
+            say!("エフェクト: 組 {} の色の図形がありません（その組は動きません）", i + 1);
+        }
+        let mut unused = Vec::new();
+        for (given, n) in [(o.effect_wind.is_some(), "--effect-wind"), (o.effect_dim.is_some(), "--effect-dim"), (o.effect_amount.is_some() && fx.amount_unused(), "--effect-amount（spin・turn には効かない）")] {
+            if given {
+                unused.push(n);
+            }
+        }
+        say!("エフェクト {name}（{}）: {}{}", inf.ja, fx.note(), unused_note(&unused));
+        for line in fx.groups_note() {
+            say!("  {line}");
+        }
+        let picks = fx.picks().to_vec();
+        (Box::new(fx), picks, boxes, "動かす")
+    };
+    // 選ぶ図形を確かめる SVG だけを書く（GDR-ANIM-048）
+    if let Some(p) = &o.effect_pick {
+        std::fs::write(p, pick_svg(t, &big, &picks, &boxes, avg, iw, ih)).map_err(|e| format!("--effect-pick を書けません: {p}: {e}"))?;
+        say!("→ {p}（{what}図形の確かめの SVG。動画は書きません）");
+        return Ok(());
+    }
+    fx.draw(&mut base, 0.0);
+    if o.effect_alpha {
+        // 描く所（範囲 かつ 入力の不透明な所）の外を透明に（GDR-ANIM-057）。不透明は元の解像度から作り直す
+        let (mask, all) = draw_mask(o, work, iw, ih)?;
+        let wt = crate::camera::weights(&mask, iw, ih);
+        effect::write_masked(&base, &pl, fx.as_ref(), &opts, o.threads, &wt, movie::open_alpha(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+        say!("→ {mp4}（エフェクト {name}。{:.1} 秒のループ・{}×{}・透明。描く所の外は透明・ProRes 4444。絵は左上 ({}, {}) に {}×{}）", opts.frames().1, scr.fw, scr.fh, scr.ox, scr.oy, iw, ih);
+        if all && o.aspect.is_none() {
+            say!("  入力に透明な所も範囲もないので、描く所は全部が不透明です");
+        }
+        return Ok(());
+    }
+    effect::write(&base, &pl, fx.as_ref(), &opts, o.threads, movie::open(mp4)).map_err(|e| format!("エフェクト: {e}"))?;
+    say!("→ {mp4}（エフェクト {name}。{:.1} 秒のループ・{}×{}）", opts.frames().1, scr.fw, scr.fh);
+    Ok(())
+}
+
+/// 散る・降る・光る・揺らす（ループの動画）
+fn write_ambient(c: &Scene, area: Option<&mask::Area>) -> Result<(), String> {
+    let Scene { o, mp4, work, placed, name, inf, w, h, k, .. } = *c;
     // 散る族と竜巻は種を選ぶ（GDR-ANIM-017・018）
     let seeds = if inf.family == effect::Family::Scatter {
         effect::pick(placed, |x, y| area.as_ref().is_none_or(|a| a.contains(x / k, y / k)), o.effect_color.as_deref(), effect::seed_rule(name), w.max(h) as f64, o.seed)
@@ -489,7 +549,7 @@ pub(super) fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t:
         return Ok(());
     }
     // 背景: 元の写真（下ごしらえの前。透明な所は白）。元の解像度があればそこから
-    let photo = photo0();
+    let photo = c.photo();
     let (sw, sh, src): (usize, usize, &[f64]) = match &work.hi {
         Some((hw, hh, px)) => (*hw, *hh, &px[..]),
         None => (w, h, &photo[..]),
@@ -559,7 +619,7 @@ pub(super) fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t:
     if o.effect_amount.is_some() && !inf.amount {
         unused.push("--effect-amount");
     }
-    let extra = if unused.is_empty() { String::new() } else { format!("・使わない指定: {}", unused.join("・")) };
+    let extra = unused_note(&unused);
     let cols = if matches!(name, "confetti" | "butterflies") && o.effect_color.is_none() { format!("・写真から取った色 {}", palette::label(&colors)) } else { String::new() };
     let picked = if inf.family == effect::Family::Scatter { format!("（{cond}）") } else { String::new() };
     let mut cnt = o.effect_count.map_or(String::new(), |n| format!("（--effect-count {n}。倍率 {:.3}）", opts.amount));
@@ -577,6 +637,7 @@ pub(super) fn write_effect(o: &Opt, mp4: &str, work: &Work, placed: &[Shape], t:
     }
     Ok(())
 }
+
 
 /// 選ぶ図形を確かめる SVG（GDR-ANIM-048）: 描く大きさ（iw×ih）の図形を描いた順に。選んだ図形は元の色・重みが 1 未満は半ば・ほかと地は薄い灰色。
 /// 組の四角は枠の線で
