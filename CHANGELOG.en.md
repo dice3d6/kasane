@@ -6,6 +6,12 @@ This is a translation; the Japanese `CHANGELOG.md` is primary.
 
 Versions follow [SemVer](https://semver.org/). The yardstick for compatibility is what the usage (`kasane -h`, the README, and `docs/`) describes: breaking it raises the major number (2.0.0), adding to it raises the minor number (1.1.0), and fixes and speed-ups raise the patch number (1.0.1). The same version, the same environment, and the same settings give the same result (a new version may change the picture through fixes to the search; such changes are noted here).
 
+## 1.9.0 (2026-12-22)
+
+### Added
+
+- **Videos in the tossing video:** the input of `--toss` and `--toss-to` can now be videos (`.mp4`, `.mov`, `.m4v`), mixed with photos if you like; each one plays inside the landed picture. The second to start from is `--toss-video-start`, when it starts moving `--toss-video-from land|fly`, what happens when it runs out `--toss-video-end stop|loop`, and the upper limit of the stop `--toss-video-max`. Videos made only from still pictures are unchanged
+
 ## 1.8.0 (2026-12-22)
 
 ### Added
